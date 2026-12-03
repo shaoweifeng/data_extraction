@@ -172,3 +172,45 @@ class PaymentTests(TestCase):
         response = self.client.post('/api/payments/orders/',{'kind':'addon','version_id':self.addon.pk},format='json',HTTP_IDEMPOTENCY_KEY='request-key-123456')
         self.assertEqual(response.status_code,400)
         self.assertIn('尚未配置',response.data['error'])
+
+
+class AlipayKeyFormatTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+
+    def test_pkcs1_and_pkcs8_private_formats_parse_same_key(self):
+        from core.payments.alipay import _key
+        for kind in (serialization.PrivateFormat.PKCS8,serialization.PrivateFormat.TraditionalOpenSSL):
+            pem = self.key.private_bytes(serialization.Encoding.PEM,kind,serialization.NoEncryption()).decode()
+            der = self.key.private_bytes(serialization.Encoding.DER,kind,serialization.NoEncryption())
+            for value in (pem,base64.b64encode(der).decode(),pem.replace('\n','\\n'),pem.replace('\n',''), '\ufeff'+pem,"'"+pem+"'"):
+                with self.subTest(format=kind,variant=len(value)):
+                    self.assertEqual(_key(value,True).private_numbers(),self.key.private_numbers())
+
+    def test_public_spki_and_pkcs1_formats(self):
+        from core.payments.alipay import _key
+        for kind in (serialization.PublicFormat.SubjectPublicKeyInfo,serialization.PublicFormat.PKCS1):
+            raw = self.key.public_key().public_bytes(serialization.Encoding.DER,kind)
+            pem = self.key.public_key().public_bytes(serialization.Encoding.PEM,kind).decode()
+            for value in (base64.b64encode(raw).decode(),pem,pem.replace('\n','\\r\\n')):
+                self.assertEqual(_key(value).public_numbers(),self.key.public_key().public_numbers())
+
+    def test_invalid_private_key_and_certificate_have_safe_named_errors(self):
+        from core.payments.alipay import _key
+        with self.assertRaisesMessage(PaymentError,'应用私钥格式无法解析') as caught:
+            _key('SECRET-INVALID-KEY',True)
+        self.assertNotIn('SECRET-INVALID',str(caught.exception))
+        with self.assertRaisesMessage(PaymentError,'支付宝公钥配置了证书'):
+            _key('-----BEGIN CERTIFICATE-----\nexample\n-----END CERTIFICATE-----')
+        pem = self.key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+        with self.assertRaisesMessage(PaymentError,'应用私钥格式无法解析'):
+            _key(pem,True)
+
+    def test_short_rsa_still_rejected_with_specific_length(self):
+        from core.payments.alipay import _key
+        key = rsa.generate_private_key(public_exponent=65537,key_size=1024)
+        raw = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+        with self.assertRaisesMessage(PaymentError,'长度为 1024 位'):
+            _key(raw)
