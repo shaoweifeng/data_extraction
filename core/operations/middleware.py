@@ -4,6 +4,7 @@ from .services import get_system_state, is_platform_admin
 
 
 _ALWAYS_ALLOWED_PREFIXES = (
+    '/api/payments/alipay/notify/',
     '/api/system/status/',
     '/api/health/',
     '/api/presence/heartbeat/',
@@ -32,6 +33,8 @@ def _starts_new_work(request):
         return True
     if request.method not in ('POST', 'PUT', 'PATCH'):
         return False
+    if path == '/api/payments/orders/' and request.method == 'POST':
+        return True
     if path == '/api/projects/' or path == '/api/files/' or path == '/api/tasks/':
         return True
     if any(path.startswith(prefix) for prefix in _DRAIN_BLOCKED_PREFIXES):

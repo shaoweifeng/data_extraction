@@ -1,0 +1,174 @@
+import base64
+from datetime import timedelta
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings, Client
+from django.utils import timezone
+from rest_framework.test import APIClient
+from core.models_billing import PlanPriceVersion, AddonProductVersion, RechargeCode, CreditGrantBatch
+from core.payments.alipay import canonical, payment_url, PaymentError
+from core.payments.models import PaymentOrder
+from core.payments.services import create_order, settle, reconcile
+
+
+@override_settings(PLAN_BILLING_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True, ACCOUNT_RATE_LIMIT_ENABLED=False,
+    ALIPAY_APP_ID='2021007130674034', ALIPAY_SELLER_ID='2088000000000000', ALIPAY_APP_PRIVATE_KEY_PATH='', ALIPAY_PUBLIC_KEY_PATH='',
+    ALIPAY_NOTIFY_URL='https://example.com/api/payments/alipay/notify/', ALIPAY_RETURN_URL='https://example.com/billing', ALIPAY_SANDBOX=True)
+class PaymentTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.app_key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        cls.alipay_key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        cls.keys = override_settings(ALIPAY_APP_PRIVATE_KEY=cls.app_key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode(),
+            ALIPAY_PUBLIC_KEY=cls.alipay_key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode())
+        cls.keys.enable()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.keys.disable()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('buyer',password='pw')
+        self.other = get_user_model().objects.create_user('other',password='pw')
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.plan = PlanPriceVersion.objects.filter(plan__code='LITE',status='published').first()
+        self.addon = AddonProductVersion.objects.get(product__code='TRIAL_5K')
+
+    def order(self,kind='addon',key='request-key-123456'):
+        return create_order(self.user,kind,self.plan.pk if kind=='plan' else self.addon.pk,key)
+
+    def receipt(self,order,**changes):
+        return dict(dict(out_trade_no=order.number,trade_no='20261203000001',trade_status='TRADE_SUCCESS',
+            total_amount=str(order.amount),app_id=order.app_id,seller_id=order.seller_id),**changes)
+
+    def sign(self,data):
+        data = dict(data,sign_type='RSA2')
+        data['sign'] = base64.b64encode(self.alipay_key.sign(canonical(data).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
+        return data
+
+    def test_server_pricing_ignores_client_amount_and_reuses_pending_order(self):
+        response = self.client.post('/api/payments/orders/',{'kind':'addon','version_id':self.addon.pk,'amount':'0.01'},format='json',HTTP_IDEMPOTENCY_KEY='request-key-123456')
+        self.assertEqual(response.status_code,201,response.data)
+        self.assertEqual(response.data['amount'],'99.00')
+        order = PaymentOrder.objects.get()
+        self.assertEqual(self.order(key='different-key-12345').pk,order.pk)
+        self.assertEqual(self.order().pk,order.pk)
+        with self.assertRaises(PaymentError):
+            create_order(self.user,'plan',self.plan.pk,'request-key-123456')
+
+    def test_page_pay_url_is_rsa2_signed_with_exact_server_amount(self):
+        order = self.order()
+        params = {k:v[0] for k,v in parse_qs(urlsplit(payment_url(order)).query).items()}
+        signature = base64.b64decode(params.pop('sign'))
+        content = '&'.join(f'{k}={v}' for k,v in sorted(params.items()))
+        self.app_key.public_key().verify(signature,content.encode(),padding.PKCS1v15(),hashes.SHA256())
+        self.assertEqual(params['method'],'alipay.trade.page.pay')
+        self.assertIn('99.00',params['biz_content'])
+        self.assertEqual(params['sign_type'],'RSA2')
+
+    def test_signed_notification_grants_credits_once(self):
+        order = self.order()
+        initial = self.user.credit_account.balance
+        data = self.sign(self.receipt(order))
+        client = Client(enforce_csrf_checks=True)
+        for _ in range(2):
+            response = client.post('/api/payments/alipay/notify/',data)
+            self.assertEqual(response.content,b'success')
+        order.refresh_from_db()
+        self.assertEqual(order.status,'fulfilled')
+        self.user.credit_account.refresh_from_db()
+        self.assertEqual(self.user.credit_account.balance,initial+5000)
+        self.assertTrue(order.source_code.is_used)
+        self.assertEqual(CreditGrantBatch.objects.filter(addon_version=self.addon).count(),1)
+
+    def test_plan_payment_uses_existing_entitlement_rules(self):
+        order = self.order('plan')
+        result = settle(order.number,self.receipt(order),notification=True)
+        self.assertEqual(result.status,'fulfilled')
+        self.assertTrue(self.user.plan_entitlements.exists())
+
+    def test_tampering_identity_amount_or_signature_never_grants(self):
+        order = self.order()
+        for changes in ({'total_amount':'0.01'},{'total_amount':'NaN'},{'seller_id':'wrong'},{'app_id':'wrong'}):
+            data = self.sign(self.receipt(order,**changes))
+            self.assertEqual(self.client.post('/api/payments/alipay/notify/',data).status_code,400)
+        data = self.sign(self.receipt(order)); data['total_amount']='0.01'
+        self.assertEqual(self.client.post('/api/payments/alipay/notify/',data).status_code,400)
+        order.refresh_from_db()
+        self.assertEqual(order.status,'pending')
+        self.assertFalse(RechargeCode.objects.exists())
+
+    def test_no_client_success_flag_can_fulfill_and_other_users_cannot_query(self):
+        order = self.order()
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.post(f'/api/payments/orders/{order.number}/check/').status_code,404)
+        self.assertEqual(self.client.get('/api/payments/orders/').data['results'],[])
+
+    def test_subscription_gating_and_unpublished_products_are_rejected(self):
+        version = AddonProductVersion.objects.get(product__code='CREDIT_50K')
+        with self.assertRaises(PaymentError):
+            create_order(self.user,'addon',version.pk,'request-key-123456')
+        AddonProductVersion.objects.filter(pk=self.addon.pk).update(status='revoked')
+        with self.assertRaises(PaymentError): self.order()
+
+    def test_paid_failure_is_preserved_and_retry_does_not_double_issue(self):
+        order = self.order()
+        with patch('core.services.billing_addon_service.redeem_addon_code',side_effect=ValueError('temporary')):
+            with self.assertLogs('core.payments.services',level='ERROR'):
+                result = settle(order.number,self.receipt(order),notification=True)
+        self.assertEqual(result.status,'paid')
+        self.assertTrue(result.fulfillment_error)
+        self.assertFalse(RechargeCode.objects.exists())
+        self.assertEqual(settle(order.number,self.receipt(order),notification=True).status,'fulfilled')
+        self.assertEqual(RechargeCode.objects.count(),1)
+
+    def test_query_uses_verified_adapter_and_is_throttled(self):
+        order = self.order()
+        with patch('core.payments.services.call',return_value=self.receipt(order)) as call:
+            self.assertEqual(reconcile(order).status,'fulfilled')
+            order.refresh_from_db()
+            reconcile(order)
+        self.assertEqual(call.call_count,1)
+
+    def test_expired_uncreated_trade_closes_only_after_signed_query(self):
+        order = self.order()
+        PaymentOrder.objects.filter(pk=order.pk).update(expires_at=timezone.now()-timedelta(minutes=1))
+        order.refresh_from_db()
+        with patch('core.payments.services.call',return_value={'trade_status':'WAIT_BUYER_PAY','not_found':True}):
+            self.assertEqual(reconcile(order).status,'closed')
+        # A verified delayed receipt is still honored; local closure cannot discard real money.
+        self.assertEqual(settle(order.number,self.receipt(order),notification=True).status,'fulfilled')
+
+    def test_gateway_response_is_verified_before_business_fields_are_used(self):
+        import json
+        from unittest.mock import MagicMock
+        from core.payments.alipay import call
+        raw = '{"code":"10000","out_trade_no":"MFtest","trade_status":"WAIT_BUYER_PAY","total_amount":"99.00"}'
+        sign = base64.b64encode(self.alipay_key.sign(raw.encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [('{"alipay_trade_query_response":'+raw+',"sign":'+json.dumps(sign)+'}').encode()]
+        with patch('core.payments.alipay.requests.post',return_value=response):
+            self.assertEqual(call('alipay.trade.query',{'out_trade_no':'MFtest'})['total_amount'],'99.00')
+        response.iter_content.return_value = [('{"alipay_trade_query_response":'+raw.replace('99.00','0.01')+',"sign":'+json.dumps(sign)+'}').encode()]
+        with patch('core.payments.alipay.requests.post',return_value=response):
+            with self.assertRaisesMessage(PaymentError,'验签失败'):
+                call('alipay.trade.query',{'out_trade_no':'MFtest'})
+
+    def test_notification_still_processes_during_maintenance(self):
+        order = self.order()
+        with patch('core.operations.middleware.get_system_state',return_value={'mode':'maintenance','message':'维护'}):
+            response = Client(enforce_csrf_checks=True).post('/api/payments/alipay/notify/', self.sign(self.receipt(order)))
+        self.assertEqual(response.content,b'success')
+
+    @override_settings(ALIPAY_SELLER_ID='')
+    def test_missing_configuration_is_explicit(self):
+        response = self.client.post('/api/payments/orders/',{'kind':'addon','version_id':self.addon.pk},format='json',HTTP_IDEMPOTENCY_KEY='request-key-123456')
+        self.assertEqual(response.status_code,400)
+        self.assertIn('尚未配置',response.data['error'])

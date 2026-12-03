@@ -738,3 +738,16 @@ LOGGING = {
         'level': 'INFO',
     },
 }
+
+# 支付宝电脑网站支付（RSA2 公钥模式）。私钥仅由后端读取。
+ALIPAY_APP_ID = os.getenv('ALIPAY_APP_ID', '2021007130674034')
+ALIPAY_SELLER_ID = os.getenv('ALIPAY_SELLER_ID', '')
+ALIPAY_APP_PRIVATE_KEY = os.getenv('ALIPAY_APP_PRIVATE_KEY', '')
+ALIPAY_PUBLIC_KEY = os.getenv('ALIPAY_PUBLIC_KEY', '')
+ALIPAY_APP_PRIVATE_KEY_PATH = os.getenv('ALIPAY_APP_PRIVATE_KEY_PATH', '')
+ALIPAY_PUBLIC_KEY_PATH = os.getenv('ALIPAY_PUBLIC_KEY_PATH', '')
+ALIPAY_SANDBOX = os.getenv('ALIPAY_SANDBOX', 'false').lower() == 'true'
+ALIPAY_NOTIFY_URL = os.getenv('ALIPAY_NOTIFY_URL', PUBLIC_BASE_URL.rstrip('/') + '/api/payments/alipay/notify/')
+ALIPAY_RETURN_URL = os.getenv('ALIPAY_RETURN_URL', PUBLIC_BASE_URL.rstrip('/') + '/billing?payment_return=1')
+
+CELERY_BEAT_SCHEDULE['reconcile-alipay-orders'] = {'task': 'core.payments.reconcile_orders', 'schedule': 60.0}

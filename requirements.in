@@ -20,3 +20,6 @@ bibtexparser
 rispy
 python-docx
 gunicorn
+
+# RSA2 signing and verification for official Alipay payments.
+cryptography>=46,<51

@@ -42,7 +42,9 @@ contourpy==1.3.0
 cron-descriptor==1.4.5
     # via django-celery-beat
 cryptography==50.0.1
-    # via pymysql
+    # via
+    #   -r requirements.in
+    #   pymysql
 cycler==0.12.1
     # via matplotlib
 django==5.2.17

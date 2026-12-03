@@ -16,3 +16,7 @@ export const fetchPlans = () => http.get('/billing/plans/')
 export const fetchCreditBatches = (params = {}) => http.get('/billing/batches/', { params })
 
 export const fetchServiceContact = () => http.get('/billing/service-contact/')
+
+export const paymentOrders = () => http.get('/payments/orders/')
+export const createPaymentOrder = (payload, key) => http.post('/payments/orders/', payload, { headers: { 'Idempotency-Key': key } })
+export const checkPaymentOrder = number => http.post(`/payments/orders/${encodeURIComponent(number)}/check/`)

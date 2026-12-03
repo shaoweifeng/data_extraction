@@ -54,7 +54,7 @@ class ServiceContactApiTests(TestCase):
         self.assertTrue(payload['enabled'])
         self.assertFalse(payload['configured'])
         self.assertEqual(payload['display_name'], 'MetaFlow 服务助手')
-        self.assertIn('申请使用', payload['description'])
+        self.assertIn('查询订单', payload['description'])
         self.assertFalse(payload['qr_available'])
 
     @override_settings(SERVICE_CONTACT_ENABLED=False)

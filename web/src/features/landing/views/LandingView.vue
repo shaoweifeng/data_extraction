@@ -181,7 +181,7 @@
         </nav>
       </div>
       <div class="landing-container footer-bottom">
-        <span>© {{ currentYear }} MetaFlow</span>
+        <span>© {{ currentYear }} MetaFlow · <SiteFiling /></span>
         <span>让研究过程更高效、更清晰、更可复核</span>
       </div>
     </footer>
@@ -189,6 +189,7 @@
 </template>
 
 <script setup>
+import SiteFiling from '@/shared/components/SiteFiling.vue'
 import { computed } from 'vue'
 import { useAuthStore } from '@/features/account/store'
 import LandingHeader from '@/features/landing/components/LandingHeader.vue'

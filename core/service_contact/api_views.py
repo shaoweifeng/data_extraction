@@ -15,7 +15,7 @@ DEFAULT_CONTACT = {
     'wechat_id': '',
     'contact_email': '',
     'service_hours': '',
-    'description': '当前处于内测阶段，暂不公开售卖。如需申请使用，请关注平台后续通知。',
+    'description': '如需购买服务、查询订单或处理售后，请联系 MetaFlow 服务助手。',
     'security_notice': '请勿向任何人提供密码、邮箱验证码或其他账户安全信息。',
     'qr_available': False,
     'qr_url': None,

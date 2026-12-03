@@ -52,14 +52,14 @@
 | `EXTERNAL_IMAGE_UPLOAD_MAX_IMAGE_BYTES` | 可选 | 单张外部图片上限，默认 10 MiB |
 | `EXTERNAL_IMAGE_UPLOAD_MAX_REQUEST_BYTES` | 可选 | 单次请求体上限，默认 12 MiB |
 | `EXTERNAL_IMAGE_UPLOAD_MAX_PIXELS` | 可选 | 解码后最大像素数，默认 2500 万 |
-| `SERVICE_CONTACT_ENABLED` | 可选 | 内测套餐咨询入口总开关，默认开启；关闭后接口不返回任何联系方式 |
+| `SERVICE_CONTACT_ENABLED` | 可选 | 购买与售后联系方式开关，默认开启；关闭后接口不返回任何联系方式 |
 | `SERVICE_CONTACT_UPLOAD_ROOT` | 可选 | 联系二维码私有目录；默认 `private_media/service_contact`，禁止映射为公开静态目录 |
 | `SERVICE_CONTACT_QR_MAX_BYTES` | 可选 | 联系二维码最大文件大小，默认 2 MiB |
 | `SERVICE_CONTACT_QR_MAX_PIXELS` | 可选 | 联系二维码最大像素数，默认 400 万 |
 
 完整示例见 `.env.example`。
 
-## 内测申请咨询入口
+## 购买与售后联系入口
 
 该入口只用于让已登录用户通过微信或邮箱联系平台，不是下单或支付系统。它不会保存用户填写内容，也不会创建申请、金额、订单、支付流水或退款记录。套餐开通仍由管理员发放套餐兑换码完成。
 
@@ -326,3 +326,7 @@ python manage.py backfill_rescreen_pdf_bibliography --project-id 71 --apply
 ```
 
 命令仅读取已提取的首页文本，无外网请求或模型调用。写入时创建新的文献输入、原始元数据和全文绑定版本，保留旧 AI 结果和人工审核历史；旧结果不再作为当前输入的有效结果，已有人工决定需要重新确认。项目存在活动复筛任务时拒绝写入。重复执行不会重复补全已填写的字段。无需数据库迁移或新增环境变量。
+
+## 支付宝在线支付
+
+部署与配置统一见 [支付宝支付部署说明](alipay-payment-setup.md)。0059/0060 迁移完成后填好 APPID、商户 PID、应用私钥及支付宝公钥，重启 Django、Worker 和 Beat。收款通知需允许公网匿名 POST；仅通知接口豁免 CSRF。禁止把私钥提交到仓库或前端。

@@ -499,7 +499,7 @@ class ServiceContactSetting(models.Model):
     description = models.CharField(
         max_length=500,
         blank=True,
-        default='当前处于内测阶段，暂不公开售卖。',
+        default='购买服务、订单到账或售后问题，请联系客服。',
         verbose_name='页面说明',
     )
     security_notice = models.CharField(
@@ -1307,3 +1307,5 @@ class QAChartSettings(models.Model):
 from core.screening import models as _screening_models  # noqa: E402,F401
 from core.fulltext import models as _fulltext_models  # noqa: E402,F401
 from core.rescreening import models as _rescreening_models  # noqa: E402,F401
+
+from core.payments import models as _payment_models  # noqa: E402,F401

@@ -95,3 +95,9 @@ web/node_modules/
 
 # 本地临时分析与渲染产物
 /tmp/
+
+# Local payment signing material (never commit private keys).
+private_keys/
+/appPrivateKey.txt
+/appPublicKey.txt
+/alipayPublicKey_RSA2.txt

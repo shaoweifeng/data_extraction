@@ -8,11 +8,11 @@
         <h3>{{ item.name }}</h3>
         <div class="addon-amount">{{ item.kind === 'CONCURRENCY' ? `提升至 ${item.target_slots} 并发` : `${number(item.credits)} 积分` }}</div>
         <div class="addon-price">¥{{ Number(item.reference_price_cny) }}<small>{{ item.kind === 'CONCURRENCY' ? '/ 自然月' : '/ 份' }}</small></div>
-        <small class="reference-label">正式服务参考价 · 暂不公开售卖</small>
+        <small class="reference-label">支付宝官方支付 · 自动到账</small>
         <p>{{ item.kind === 'CONCURRENCY' ? `有效 ${item.valid_months} 个自然月；不附送积分，不增加项目或存储额度。` : `兑换后有效 ${item.valid_months} 个月；不改变套餐及并发权益。` }}</p>
         <p v-if="!item.eligible" class="eligibility">{{ item.ineligible_reason }}</p>
         <button v-if="!item.eligible && item.ineligible_reason?.includes('先开通')" class="secondary" type="button" @click="$emit('show-plans')">查看个人套餐</button>
-        <button v-else-if="item.eligible && contactEnabled" type="button" @click="$emit('consult', item)">申请使用</button>
+        <button v-else-if="item.eligible" type="button" @click="$emit('consult', item)">立即购买</button>
       </article>
     </div>
     <p v-if="!visibleProducts.length" class="addon-note">暂无已上架商品。</p>

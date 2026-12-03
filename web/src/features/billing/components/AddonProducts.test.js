@@ -13,7 +13,7 @@ describe('add-on storefront rendering', () => {
     expect(html).toContain('5,000 积分')
     expect(html).toContain('¥99')
     expect(html).toContain('查看个人套餐')
-    expect(html.match(/>申请使用<\/button>/g)).toHaveLength(1)
+    expect(html.match(/>立即购买<\/button>/g)).toHaveLength(1)
     expect(html).not.toContain('成本')
   })
   it('shows a highest-tier explanation and does not offer ineligible concurrency', async () => {
@@ -21,6 +21,6 @@ describe('add-on storefront rendering', () => {
       { version: 'slots', name: '16 并发升级', kind: 'CONCURRENCY', target_slots: 16, valid_months: 1, reference_price_cny: 199, eligible: false, ineligible_reason: '当前基础并发已达到或超过此档位' },
     ] })
     expect(html).toContain('最高公开并发档位')
-    expect(html).not.toContain('>申请使用</button>')
+    expect(html).not.toContain('>立即购买</button>')
   })
 })

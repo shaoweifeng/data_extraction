@@ -351,6 +351,7 @@ def plans(request):
             'expires_at': item.expires_at.isoformat(),
         } for item in scheduled],
         'plans': [{
+            'id': row.pk,
             'plan_code': row.plan.code,
             'name': row.plan.name,
             'description': row.plan.description,

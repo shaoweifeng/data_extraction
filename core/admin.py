@@ -1006,3 +1006,5 @@ class CreditReservationAllocationAuditAdmin(BillingAuditAdmin):
 
 # 初筛数据库化模型按领域拆分，Admin 自动发现仍从 core.admin 进入。
 from core.screening import admin as _screening_admin  # noqa: E402,F401
+
+from core.payments import admin as _payment_admin  # noqa: E402,F401
