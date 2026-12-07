@@ -3,7 +3,7 @@
     <div class="step-header">
       <div
         class="step-icon-wrap"
-        style="background: linear-gradient(135deg, #6366f1, #8b5cf6)"
+        style="background: #eef2ff; color: #6366f1"
       >
         <i class="fas fa-link"></i>
       </div>
@@ -483,35 +483,24 @@ function safeLink(url) {
   margin: 0;
 }
 .status-cards {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 0 4px;
 }
 .status-card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 12px 14px;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
 }
 .status-num {
-  font-size: 1.35rem;
-  font-weight: 800;
-  color: #1e293b;
+  font-size: 15px;
+  font-weight: 600;
+  color: #334155;
 }
 .status-label {
-  font-size: 0.76rem;
+  font-size: 12px;
   color: #64748b;
-}
-.status-card--bound {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-}
-.status-card--failed {
-  border-color: #fecaca;
-  background: #fff7f7;
 }
 .ref-list-section,
 .preview-drawer {
@@ -756,11 +745,6 @@ function safeLink(url) {
   font-size: 0.85rem;
   text-decoration: none;
   font-weight: 600;
-}
-@media (max-width: 1100px) {
-  .status-cards {
-    grid-template-columns: 1fr;
-  }
 }
 
 .fulltext-dialog-content { display: flex; flex-direction: column; gap: 16px; }

@@ -127,18 +127,18 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('rows="12"')
     expect(html).not.toContain('更改后已有审核需要重新确认')
   })
-  it('locks upload modes after selection and requires reset before switching', async () => {
+  it('keeps every upload route available after selection', async () => {
     const ws = workspace()
     ws.state.info.import_mode = 'pdf'
     const html = await render(RescreenUpload, ws)
     expect(html).toContain('清空当前文献')
     expect(html).toContain('确认清空')
-    const tabs = html.match(/<button[^>]*class="upload-tab[^"]*"[^>]*>/g)
-    expect(tabs.filter((tag) => tag.includes('disabled'))).toHaveLength(2)
+    const tabs = html.match(/<button\b[^>]*>/g).filter((tag) => /class="upload-tab(?:\s|")/.test(tag))
+    expect(tabs.filter((tag) => tag.includes('disabled'))).toHaveLength(0)
     expect(html).not.toContain('dropzone--import')
     const fresh = workspace()
     fresh.state.info.import_mode = ''
-    expect(await render(RescreenUpload, fresh)).toContain('请选择一种导入模式')
+    expect(await render(RescreenUpload, fresh)).toContain('请选择导入途径。已有文献会保留。')
   })
   it('places literature on the left and AI model, billing and progress controls on the right', async () => {
     const ws = workspace()
@@ -229,7 +229,7 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('查看运行结果')
     expect(html).not.toContain('class="panel run-panel"')
   })
-  it('restores the two-column review and exclusion drawer instead of a third inspector', async () => {
+  it('keeps the existing literature and PDF layout with explicit review save actions', async () => {
     const ws = workspace()
     ws.state.detail = {
       id: 1,
@@ -314,7 +314,8 @@ describe('rescreen component visibility and layout contracts', () => {
     const html = await render(RescreenReview, ws)
     expect(html).not.toContain('采纳到表单')
     expect(html).not.toContain('保存人工决定')
-    expect(html).toContain('保存备注')
+    expect(html).toContain('保存并下一篇')
+    expect(html).not.toContain('保存备注')
     expect(html).toContain('研究符合标准')
     expect(html).toContain('查看 AI 证据')
     const disclosure = html.match(

@@ -28,7 +28,7 @@
         :key="tab.key"
         class="upload-tab"
         :class="{ active: activeTab === tab.key }"
-        :disabled="blocked || (!!activeTab && activeTab !== tab.key)"
+        :disabled="blocked"
         @click="selectMode(tab.key)"
       >
         <i :class="tab.icon"></i>{{ tab.label }}
@@ -36,10 +36,10 @@
     </div>
     <div class="upload-panel">
       <p v-if="!activeTab" class="mode-placeholder">
-        请选择一种导入模式。选择后将固定，清空当前文献后才可更换。
+        请选择导入途径。已有文献会保留。
       </p>
       <p v-else-if="activeTab === 'mixed'" class="mode-placeholder">
-        当前存在历史混合导入数据。请先清空当前文献，再选择一种导入模式。
+        当前项目已有来自多种途径的文献，可选择任一途径继续导入。
       </p>
       <template v-else-if="activeTab === 'screening'">
         <div class="dropzone dropzone--import">
@@ -370,7 +370,7 @@ const activeTab = computed(() =>
 )
 const resetOpen = ref(false)
 async function selectMode(mode) {
-  if (activeTab.value || blocked.value) return
+  if (activeTab.value === mode || blocked.value) return
   await ws.action(() =>
     ws.api.selectImportMode(
       ws.state.projectId,

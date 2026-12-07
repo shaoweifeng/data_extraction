@@ -6,6 +6,7 @@
 
 | 文档 | 用途 | 维护时机 |
 |---|---|---|
+| [research-pipeline.md](./research-pipeline.md) | 本地检索、来源审核提取与 R/metafor 分析 | 研究流程、提取字段或分析能力变化时 |
 | [architecture.md](./architecture.md) | 当前代码边界、依赖方向和产品语义 | 模块边界或核心流程变化时 |
 | [api-contract-baseline.md](./api-contract-baseline.md) | 人工可读 API 契约 | 接口字段、权限或错误语义变化时 |
 | [openapi.json](./openapi.json) | 机器可读 API 基线 | API 契约变化时 |

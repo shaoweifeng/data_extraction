@@ -177,7 +177,11 @@ async function handleCreate() {
     await project.selectProject(created)
     router.push({ name: 'Workspace', params: { projectId: created.id }, query: { stage: 'SCREEN_1' } })
   } catch (e) {
-    createError.value = e.response?.data?.error || '创建失败'
+    const details = e.response?.data
+    const validation = details && typeof details === 'object'
+      ? Object.values(details).flat().find(value => typeof value === 'string')
+      : undefined
+    createError.value = details?.error || details?.detail || validation || '创建失败，请重试。'
   } finally {
     creating.value = false
   }

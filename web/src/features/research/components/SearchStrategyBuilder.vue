@@ -1,0 +1,790 @@
+<template>
+  <section class="strategy">
+    <header class="design-header">
+      <h1>从研究问题，构建检索策略</h1>
+      <button class="quiet" @click="promptOpen = true">提示词配置与调试</button>
+    </header>
+    <ol class="design-steps" aria-label="检索式设计进度">
+      <li class="current">① 输入研究主题</li>
+      <li :class="{ current: draft.groups.length || reviewRows.length }">② 确认概念与定义</li>
+      <li :class="{ current: draft.groups.length }">③ 编辑词条并检索</li>
+    </ol>
+    <p v-if="error" role="alert" class="feedback error">{{ error }}</p><p v-if="notice" role="status" class="feedback">{{ notice }}</p>
+    <PromptSettings :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="id => { notice = `提示词版本 #${id} 已生效` }" />
+    <fieldset :disabled="busy || loading || disabled">
+      <section class="topic-card">
+        <div class="section-title"><h2>研究主题</h2><button class="quiet" @click="resetDraft">重置草稿</button></div>
+        <p class="hint">先明确检索要包含哪些元素，再生成每组词条。</p>
+        <div class="topic-bar">
+          <input v-model="draft.topic" aria-label="研究主题" maxlength="2000" placeholder="例如：运动干预对老年人认知功能的影响" />
+          <button class="primary" @click="openDecomposition">✦ AI 生成建议</button>
+        </div>
+      </section>
+      <dialog ref="groupWizard" class="strategy-dialog group-wizard" aria-labelledby="wizard-title" @cancel="cancelWizard">
+        <form @submit.prevent="advanceWizard">
+          <div class="wizard-header">
+            <div><p class="wizard-step">{{ wizardStepLabel }}</p><h3 id="wizard-title">{{ wizardTitle }}</h3></div>
+            <button type="button" aria-label="关闭" :disabled="wizardBusy" @click="groupWizard.close()">×</button>
+          </div>
+          <p v-if="wizardError" class="error" role="alert">{{ wizardError }}</p>
+          <fieldset :disabled="wizardBusy">
+            <div class="wizard-body">
+            <div v-if="wizardStep === 'mode'" class="mode-choices">
+              <label v-for="choice in decompositionChoices" :key="choice.value" :class="{chosen: pendingMode === choice.value}">
+                <input v-model="pendingMode" type="radio" :value="choice.value" />
+                <strong>{{ choice.title }}</strong>
+                <span class="hint">{{ choice.description }}</span>
+              </label>
+            </div>
+            <template v-else-if="wizardStep === 'review'">
+              <p class="hint">请确认概念名称和检索范围。留空的 PICOs 维度会跳过，S 在检索式最后限定。</p>
+              <p v-if="!addingGroup && draft.groups.length" class="hint">确认生成会替换当前草稿的分组和组间逻辑。已保存的版本仍可载入。</p>
+              <div v-for="(row, index) in reviewRows" :key="row.key" class="review-row">
+                <strong>{{ row.role ? row.role + ' · ' + roles[row.role] : 'G' + (index + 1) }}</strong>
+                <label class="grow">概念名称<input v-model.trim="row.name" maxlength="200" /></label>
+                <label>概念含义<textarea v-model.trim="row.definition" rows="2" maxlength="1000" /></label>
+                <button v-if="!row.role && !addingGroup" type="button" aria-label="移除概念" @click="reviewRows.splice(index, 1)">×</button>
+              </div>
+              <button v-if="!addingGroup && pendingMode === 'concept' && reviewRows.length < 20" type="button" @click="reviewRows.push(reviewRow())">＋ 增加概念</button>
+            </template>
+            </div>
+            <div class="dialog-actions wizard-footer">
+              <button type="button" @click="backWizard">{{ canGoBack ? '上一步' : '取消' }}</button>
+              <button v-if="addingGroup && wizardStep === 'review'" type="button" @click="createManualGroup">仅创建空组</button>
+              <button class="primary" type="submit">{{ wizardBusy ? '处理中…' : wizardAction }}</button>
+            </div>
+          </fieldset>
+        </form>
+      </dialog>
+      <dialog ref="termDialog" class="strategy-dialog term-dialog" aria-labelledby="term-title">
+        <form @submit.prevent="addTerms">
+          <div class="wizard-header">
+            <h3 id="term-title">{{ termEntry.index === null ? '新增自由词' : '编辑自由词' }}</h3>
+            <button type="button" aria-label="关闭" @click="termDialog.close()">×</button>
+          </div>
+          <div class="wizard-body">
+            <label for="term-entry">词条内容</label>
+            <textarea id="term-entry" v-model="termEntry.text" rows="3" autofocus placeholder="输入词条，可用换行批量添加" />
+            <label v-if="termEntry.index !== null">中文注释（可选）<input v-model.trim="termEntry.annotation" maxlength="160" class="full-width" /></label>
+            <p class="hint">{{ termFieldHint }}</p>
+            <p v-if="termError" role="alert" class="error">{{ termError }}</p>
+          </div>
+          <div class="dialog-actions wizard-footer">
+            <button type="button" @click="termDialog.close()">取消</button>
+            <button class="primary" type="submit">{{ termEntry.index === null ? '添加词条' : '保存修改' }}</button>
+          </div>
+        </form>
+      </dialog>
+      <div class="editor-layout">
+        <section class="concept-column">
+          <div class="section-title">
+            <div><h2>{{ isPicos ? '按 PICOs 拆解后的关键词组' : '概念组' }} <span v-if="draft.groups.length">· {{ draft.groups.length }} 组</span></h2>
+              <p class="hint">组内词条以 OR 连接，组间关系可调整</p></div>
+            <button @click="addGroup">＋ {{ isPicos ? '新增关键词组' : '新增概念组' }}</button>
+          </div>
+          <div v-if="!draft.groups.length" class="empty">
+            <span aria-hidden="true">✧</span><h3>让检索从清晰的概念开始</h3>
+            <p class="hint">输入主题并点击「AI 生成建议」，也可以手动新增组。</p>
+          </div>
+          <template v-for="(g, index) in draft.groups" :key="g.key">
+            <div v-if="index > 0" class="group-connector">
+              <select v-model="g.connector" :disabled="!!draft.expression.trim()" :aria-label="`连接 ${g.group_id}`"><option>AND</option><option>OR</option><option>NOT</option></select>
+            </div>
+            <article class="concept" :class="{ muted: !g.enabled }">
+              <div class="concept-head">
+                <b class="group-id">{{ g.group_id }}</b>
+                <strong>{{ groupTitle(g) }}</strong>
+                <button class="quiet definition-toggle" :aria-controls="`concept-editor-${g.key}`" :aria-expanded="expanded === g.key" @click="toggleGroup(g)">定义 / 编辑</button>
+                <label class="inline"><input v-model="g.enabled" type="checkbox" /> 参与</label>
+                <button class="quiet" aria-label="删除组" @click="removeGroup(index)">×</button>
+              </div>
+              <div v-if="expanded === g.key" :id="`concept-editor-${g.key}`" class="definition-editor">
+                <label class="grow">概念名称<input v-model.trim="g.name" maxlength="200" /></label>
+                <label>概念含义<textarea v-model.trim="g.definition" rows="2" maxlength="1000" /></label>
+                <button :disabled="regenerating === g.key || !g.name.trim() || !g.definition?.trim()" @click="regenerateGroup(g)">
+                  {{ regenerating === g.key ? '正在重新生成…' : '重新生成检索词' }}
+                </button>
+                <button v-if="g.terms.some(term => !term.annotation_zh)" :disabled="annotating !== null" @click="annotateGroup(g)">
+                  {{ annotating === g.key ? '正在补充注释…' : '补充中文注释' }}
+                </button>
+                <p class="hint">按当前定义重新生成，保留手动添加及来源未标记的词条。</p>
+              </div>
+              <div class="group-field">
+                <label :for="`group-field-${g.key}`">本组自由词字段</label>
+                <select :id="`group-field-${g.key}`" :value="g.free_field || ''" @change="setGroupField(g, $event.target.value)">
+                  <option v-if="!g.free_field" value="" disabled>旧策略使用多个字段，请选择统一字段</option>
+                  <option v-for="field in pubmedFields" :key="field.tag" :value="field.tag">{{ field.label }} [{{ field.tag }}]</option>
+                </select>
+              </div>
+              <div v-for="category in termCategories" :key="category.key" class="term-row">
+                <span class="row-label">{{ category.label }}</span>
+                <div class="chips">
+                  <span v-for="{ t, ti } in termsFor(g, category.key)" :key="ti" class="chip" :class="{ mesh: t.field === 'Mesh' }">
+                    <button class="chip-main" :title="t.field" @click="openTermEntry(g, category.key, ti)">{{ t.text }}<small v-if="t.annotation_zh" class="term-annotation">{{ t.annotation_zh }}</small></button>
+                    <a v-if="t.mesh_uri" class="mesh-status" :href="t.mesh_uri" target="_blank" rel="noopener noreferrer" :aria-label="`已核验：${t.text} 官方记录`">✓ 已核验</a>
+                    <span v-else-if="t.field === 'Mesh'" class="mesh-status unverified">待核验</span>
+                    <button class="chip-remove" :aria-label="`移除 ${t.text} ${t.field}`" @click="removeTerm(g, ti)">×</button>
+                  </span>
+                  <button class="chip-add" :aria-label="`新增${category.label}`" @click="openTermEntry(g, category.key)">＋ 新增</button>
+                </div>
+              </div>
+              <div class="group-tools">
+                <button class="chip-add" :aria-expanded="activePanel?.key === g.key && activePanel.mode === 'ai'" @click="toggleAiPanel(g)">✦ AI 词条建议</button>
+              </div>
+              <div v-if="activePanel?.key === g.key" class="concept-editor">
+                <div class="section-title">
+                  <h3>{{ activePanel.mode === 'mesh' ? '官方 MeSH 查找' : 'AI 词条建议' }}</h3>
+                  <button class="quiet" @click="activePanel = null">收起</button>
+                </div>
+                <OfficialMeshLookup v-if="activePanel.mode === 'mesh'" :key="activePanel.lookupId" :project-id="projectId" :terms="g.terms" :initial-query="activePanel.initialQuery" @add="item => addOfficialMesh(g, item)" />
+                <template v-else>
+                  <p class="hint">已加入的词条会保留。名称或含义修改后，请重新生成建议。</p>
+                  <button :disabled="activePanel.loading || !g.name.trim()" @click="generateForGroup(g)">{{ activePanel.loading ? '正在生成并核验…' : '生成本组词条建议' }}</button>
+                  <p v-if="activePanel.error" class="error" role="alert">{{ activePanel.error }}</p>
+                  <template v-if="activePanel.row">
+                    <SearchTermSuggestions :row="activePanel.row" />
+                    <div class="dialog-actions"><button class="primary" @click="appendGroupSuggestions(g)">添加选中词条</button></div>
+                  </template>
+                </template>
+              </div>
+            </article>
+          </template>
+        </section>
+        <aside class="query-panel">
+          <div class="section-title"><h2>检索策略</h2><span class="database-badge">PubMed</span></div>
+          <div class="query-logic">
+            <label for="group-expression">自定义逻辑表达式</label>
+            <input id="group-expression" v-model="draft.expression" class="full-width" placeholder="例如：(G1 OR G2) AND G3" maxlength="1000" />
+            <p class="hint">留空使用组间连接词。支持 AND、OR、NOT 和括号。</p>
+            <p v-if="logicError" role="alert" class="error">{{ logicError }}</p>
+          </div>
+          <label class="hint" for="study-type">研究类型 · 最后限定</label>
+          <select id="study-type" v-model="studyType" class="full-width">
+            <option value="">不限研究类型</option>
+            <option v-for="(filter, key) in filters" :key="key" :value="key">{{ filter.label }}</option>
+            <option v-if="draft.study_types.length > 1" value="multiple">已保存的多选研究类型</option>
+          </select>
+          <div v-if="draft.study_types.length" class="rule">
+            <label for="study-operator">主体检索式与研究类型的关系</label>
+            <select id="study-operator" class="full-width" :value="draft.study_operator || 'AND'" @change="draft.study_operator = $event.target.value">
+              <option value="AND">AND · 同时满足</option>
+              <option value="OR">OR · 任一满足</option>
+              <option value="NOT">NOT · 排除研究类型</option>
+            </select>
+            <fieldset v-for="type in draft.study_types" :key="type" class="study-candidates">
+              <legend>{{ filters[type]?.label }}候选词（组内 OR）</legend>
+              <label v-for="word in filterCandidates(type)" :key="word">
+                <input type="checkbox" :checked="candidateSelected(type, word)" @change="setCandidate(type, word, $event.target.checked)" />
+                {{ word }}
+              </label>
+            </fieldset>
+          </div>
+          <div class="section-title query-title"><span>实时检索式</span><button class="quiet" :disabled="!localQuery" @click="copyQuery">复制</button></div>
+          <pre>{{ localQuery || '确认概念后，检索式将在这里生成。' }}</pre>
+          <p class="hint">{{ hasUnverified ? '包含待核验 MeSH，请检查后使用。' : draft.groups.length ? '已包含 ' + participatingCount + ' 个概念组' : '等待确认概念组' }}</p>
+          <div class="query-actions">
+            <button :disabled="!!logicError || !localQuery" @click="save">保存版本</button>
+            <button class="primary" :disabled="!!logicError || !localQuery" @click="apply">一键检索</button>
+          </div>
+          <div v-if="preflight && preflight.sourceQuery === localQuery" class="preflight-result" aria-live="polite">
+            <strong>{{ preflight.count === null ? 'PubMed 未返回命中数量' : `PubMed 命中 ${preflight.count.toLocaleString()} 条` }}</strong>
+            <p class="hint">{{ new Date(preflight.checked_at).toLocaleString('zh-CN') }}</p>
+            <div v-if="diagnostics(preflight.errors).length" class="error" role="alert">
+              <strong>PubMed 返回的错误</strong><ul><li v-for="text in diagnostics(preflight.errors)" :key="text">{{ text }}</li></ul>
+            </div>
+            <div v-if="diagnostics(preflight.warnings).length" class="hint">
+              <strong>PubMed 返回的警告</strong><ul><li v-for="text in diagnostics(preflight.warnings)" :key="text">{{ text }}</li></ul>
+            </div>
+            <details v-if="preflight.translation"><summary>查看 PubMed 实际解释</summary><pre>{{ preflight.translation }}</pre></details>
+            <button v-if="preflight.count > 0 && !diagnostics(preflight.errors).length" class="primary" @click="emit('apply', preflight.query)">进入题录预览</button>
+          </div>
+          <details v-if="versions.length"><summary>历史版本 · {{ versions.length }}</summary>
+            <div v-for="v in versions" :key="v.id" class="version"><span>#{{ v.id }} {{ v.snapshot.topic || '手动方案' }}</span><button @click="restore(v)">载入</button></div>
+          </details>
+          <details><summary>更多检索工具</summary>
+            <p class="hint">MeSH 按需查询 NLM 官方词表，完整词库统计暂不可用。</p>
+          </details>
+        </aside>
+      </div>
+    </fieldset>
+  </section>
+</template>
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { getResearch, postResearch } from '../api'
+import { buildQuery, dateFields, formatTerm } from '../strategy'
+import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
+import OfficialMeshLookup from './OfficialMeshLookup.vue'
+import SearchTermSuggestions from './SearchTermSuggestions.vue'
+import PromptSettings from './PromptSettings.vue'
+const props = defineProps({ projectId: { type: Number, required: true }, disabled: Boolean })
+const emit = defineEmits(['apply', 'strategy-change'])
+let nextKey = 0
+let nextGroupNumber = 0
+const emptyDraft = () => ({ topic: '', groups: [], operator: 'AND', expression: '', study_types: [] })
+const draft = ref(emptyDraft())
+const preflight = ref(null), regenerating = ref(null), annotating = ref(null)
+const groupWizard = ref(null)
+const pendingMode = ref('concept'), wizardStep = ref('mode'), addingGroup = ref(false)
+const wizardBusy = ref(false), wizardError = ref('')
+const reviewRows = ref([])
+const adoptedTopic = ref('')
+const decompositionChoices = [
+  { value: 'concept', title: '按概念组拆解', description: '围绕研究主题识别核心检索元素' },
+  { value: 'picos', title: '按 PICOs 拆解', description: '按人群、干预、对照和结局组织关键词组' },
+]
+const termCategories = [
+  { key: 'mesh', label: 'MeSH 词', empty: '暂无 MeSH 候选' },
+  { key: 'free', label: '自由词', empty: '暂无自由词建议' },
+]
+const wizardTitle = computed(() => {
+  if (wizardStep.value === 'mode') return '如何理解你的研究主题？'
+  if (addingGroup.value) return isPicos.value ? '新增关键词组' : '新增概念组'
+  return '确认概念名称与含义'
+})
+const wizardAction = computed(() => ({
+  mode: '下一步：查看拆解建议',
+  review: 'AI 生成 MeSH 与自由词',
+})[wizardStep.value])
+const wizardStepLabel = computed(() => ({
+  mode: 'STEP 01 / 拆解方式',
+  review: 'STEP 02 / 确认概念与定义',
+})[wizardStep.value])
+const canGoBack = computed(() => wizardStep.value === 'review' && !addingGroup.value)
+const roles = { P: '人群', I: '干预', C: '对照', O: '结局' }
+const isPicos = computed(() => draft.value.decomposition_mode === 'picos')
+const expanded = ref(null), activePanel = ref(null), promptOpen = ref(false)
+const participatingCount = computed(() => draft.value.groups.filter(group => group.enabled).length)
+const studyType = computed({
+  get: () => draft.value.study_types.length > 1 ? 'multiple' : draft.value.study_types[0] || '',
+  set: value => { if (value !== 'multiple') { draft.value.study_types = value ? [value] : []; draft.value.study_candidates = {} } },
+})
+const busy = ref(false), loading = ref(true), error = ref(''), notice = ref(''), versions = ref([]), filters = ref({})
+const pubmedFields = ref([{ tag: 'tiab', label: 'Title/Abstract' }, { tag: 'ti', label: 'Title' }, { tag: 'tw', label: 'Text Word' }])
+const allowedFields = computed(() => ['Mesh', ...pubmedFields.value.map(field => field.tag)])
+function filterCandidates(type) {
+  const filter = filters.value[type]
+  return filter?.candidates || filter?.query.slice(1, -1).split(' OR ') || []
+}
+function candidateSelected(type, word) {
+  return (draft.value.study_candidates?.[type] || filterCandidates(type)).includes(word)
+}
+function setCandidate(type, word, checked) {
+  const current = filterCandidates(type).filter(candidate => candidate === word ? checked : candidateSelected(type, candidate))
+  draft.value.study_candidates = { ...draft.value.study_candidates, [type]: current }
+}
+const logicError = computed(() => { try { const unfinished=draft.value.groups.findIndex(g=>!g.name.trim() || (g.enabled && !g.terms.length)); if(unfinished>=0) return `请完成 G${unfinished+1} 的名称和词条，或删除空组`; buildQuery(draft.value, filters.value); return '' } catch(e) { return e.message } })
+const localQuery = computed(() => { try { return buildQuery(draft.value, filters.value) } catch { return '' } })
+watch(localQuery, () => { preflight.value = null })
+watch([draft, logicError], ([strategy, error]) => {
+  emit('strategy-change', error || !localQuery.value ? null : JSON.parse(JSON.stringify(strategy)))
+}, { deep: true, immediate: true })
+function diagnostics(data) {
+  return Object.entries(data || {}).flatMap(([key, values]) => [values].flat().map(value => `${key}: ${value}`))
+}
+const hasUnverified = computed(() => draft.value.groups.some(g => g.enabled &&
+  g.terms.some(t => t.field === 'Mesh' && !t.mesh_uri)))
+const draftKey = () => `research-search-draft-v1:${props.projectId}`
+watch(draft, () => {
+  if (loading.value) return
+  try { sessionStorage.setItem(draftKey(), JSON.stringify(draft.value)) } catch { /* Storage can be disabled. */ }
+}, { deep: true })
+const payload = () => ({ ...draft.value, project_id: props.projectId })
+async function run(fn) { busy.value = true; error.value = ''; notice.value = ''; try { await fn() } catch(e) { error.value = e.response?.data?.error || '请求失败，请检查服务连接后重试。' } finally { busy.value = false } }
+function group(data) {
+  const existingFields = new Set(data.terms.filter(term => term.field !== 'Mesh').map(term => term.field))
+  const freeField = data.free_field || (existingFields.size > 1 ? null : [...existingFields][0] || 'tiab')
+  return { ...data, free_field: freeField, key: ++nextKey,
+    group_id: data.group_id || `G${++nextGroupNumber}`, connector: data.connector || draft.value.operator }
+}
+let nextReviewKey = 0
+function reviewRow(data = {}) {
+  return { name: '', definition: '', role: '', ...data, key: ++nextReviewKey,
+    originalName: data.name, originalDefinition: data.definition || '' }
+}
+function openWizard(step, singleGroup) {
+  addingGroup.value = singleGroup
+  wizardError.value = ''
+  reviewRows.value = singleGroup ? [reviewRow()] : []
+  wizardStep.value = step
+  groupWizard.value.showModal()
+}
+function addGroup() {
+  if (draft.value.groups.length >= 20) {
+    error.value = '每个策略最多 20 组。'
+    return
+  }
+  openWizard('review', true)
+}
+function createManualGroup() {
+  try {
+    const [row] = validatedRows()
+    const item = group({ name: row.name, definition: row.definition, enabled: false, terms: [] })
+    draft.value.groups.push(item)
+    expanded.value = item.key
+    groupWizard.value.close()
+  } catch (cause) {
+    wizardError.value = cause.message
+  }
+}
+const termDialog = ref(null), termError = ref('')
+const termEntry = ref({ groupKey: null, index: null, text: '', annotation: '' })
+const termFieldHint = computed(() => {
+  const item = draft.value.groups.find(group => group.key === termEntry.value.groupKey)
+  const field = pubmedFields.value.find(option => option.tag === item?.free_field)
+  if (!field) return ''
+  return dateFields.has(field.tag) ? '日期格式为 YYYY、YYYY/MM 或 YYYY/MM/DD。日期范围用冒号连接。'
+    : `使用本组字段 ${field.label} [${field.tag}]。`
+})
+function groupTitle(item) {
+  const name = item.name || '未命名概念'
+  if (!isPicos.value) return name
+  return item.role ? `${item.role} · ${roles[item.role]} / ${name}` : `补充组 / ${name}`
+}
+function termsFor(item, category) {
+  return item.terms.map((t, ti) => ({ t, ti })).filter(({ t }) => (t.field === 'Mesh') === (category === 'mesh'))
+}
+function setGroupField(item, field) {
+  item.free_field = field
+  const remapped = item.terms.map(term => term.field === 'Mesh' ? term : { ...term, field })
+  item.terms = mergeTerms([], remapped, allowedFields.value).terms
+}
+function openTermEntry(item, category, index = null) {
+  const text = index === null ? '' : item.terms[index].text
+  if (category === 'mesh') {
+    activePanel.value = { key: item.key, mode: 'mesh', initialQuery: text, lookupId: ++nextReviewKey }
+    return
+  }
+  if (!item.free_field) {
+    error.value = '请先为该组选择统一的自由词字段。'
+    return
+  }
+  termEntry.value = { groupKey: item.key, index, text, annotation: index === null ? '' : item.terms[index].annotation_zh || '' }
+  termError.value = ''
+  termDialog.value.showModal()
+}
+function updateTerms(item, terms) {
+  if (!item.terms.length && terms.length) item.enabled = true
+  item.terms = terms
+}
+function addTerms() {
+  try {
+    const { groupKey, index, text, annotation } = termEntry.value
+    const item = draft.value.groups.find(group => group.key === groupKey)
+    if (!item) throw Error('该组已移除。')
+    if (index !== null) {
+      const word = validateTerm(text)
+      formatTerm(word, item.free_field)
+      updateTerms(item, replaceTerm(item.terms, index, { text: word, field: item.free_field, annotation_zh: annotation, origin: 'manual' }, allowedFields.value))
+    } else {
+      const incoming = text.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+      if (!incoming.length) throw Error('请先输入词条。')
+      const result = mergeGroupTerms(item, incoming.map(text => ({ text, field: item.free_field, origin: 'manual' })))
+      notice.value = `已添加 ${result.added} 个词条，跳过 ${result.duplicates} 个重复词条。`
+    }
+    termDialog.value.close()
+  } catch (cause) {
+    termError.value = cause.message
+  }
+}
+function mergeGroupTerms(item, incoming) {
+  const terms = incoming.map(term => {
+    const field = term.field === 'Mesh' ? 'Mesh' : item.free_field
+    if (!field) throw Error('请先为该组选择统一的自由词字段。')
+    formatTerm(term.text, field)
+    return { ...term, field }
+  })
+  const result = mergeTerms(item.terms, terms, allowedFields.value)
+  updateTerms(item, result.terms)
+  return result
+}
+function addOfficialMesh(item, match) {
+  try {
+    mergeGroupTerms(item, [{ text: match.text, field: 'Mesh', mesh_uri: match.uri, origin: 'manual' }])
+  } catch (cause) {
+    error.value = cause.message
+  }
+}
+function toggleAiPanel(item) {
+  const current = activePanel.value
+  activePanel.value = current?.key === item.key && current.mode === 'ai' ? null :
+    { key: item.key, mode: 'ai', row: null, loading: false, error: '' }
+}
+function groupContext(item) {
+  return JSON.stringify([draft.value.topic, item.name, item.definition || ''])
+}
+async function generateForGroup(item) {
+  const panel = activePanel.value
+  const context = groupContext(item)
+  panel.loading = true
+  panel.error = ''
+  panel.row = null
+  try {
+    const row = await loadCandidates({ name: item.name, definition: item.definition || '' })
+    if (panel !== activePanel.value) return
+    if (context !== groupContext(item)) throw Error('概念或主题已修改，请重新生成。')
+    panel.row = row
+    panel.context = context
+  } catch (cause) {
+    panel.error = cause.response?.data?.error || cause.message
+  } finally {
+    panel.loading = false
+  }
+}
+function appendGroupSuggestions(item) {
+  const panel = activePanel.value
+  try {
+    if (panel.context !== groupContext(item)) {
+      panel.row = null
+      throw Error('概念或主题已修改，请重新生成。')
+    }
+    const selected = selectedTerms(panel.row)
+    if (!selected.length) throw Error('请至少选择一个词条。')
+    const result = mergeGroupTerms(item, selected)
+    notice.value = `已添加 ${result.added} 个词条，跳过 ${result.duplicates} 个重复词条。`
+    activePanel.value = null
+  } catch (cause) {
+    panel.error = cause.message
+  }
+}
+function resetDraft() {
+  if (!window.confirm('清空当前草稿？已保存的版本仍可载入。')) return
+  draft.value = emptyDraft()
+  adoptedTopic.value = ''
+  reviewRows.value = []
+  activePanel.value = null
+  closeEditor()
+  notice.value = '草稿已重置。'
+}
+async function copyQuery() {
+  try {
+    await navigator.clipboard.writeText(localQuery.value)
+    notice.value = '检索式已复制。'
+  } catch {
+    error.value = '无法访问剪贴板，请选中检索式后复制。'
+  }
+}
+function closeEditor() { expanded.value = null }
+function toggleGroup(item) { expanded.value = expanded.value === item.key ? null : item.key }
+function removeTerm(item, index) { item.terms.splice(index, 1) }
+function removeGroup(index) {
+  if (window.confirm('删除这个组？引用该组的自定义表达式需要重新编辑。')) {
+    const item = draft.value.groups[index]
+    if (activePanel.value?.key === item.key) activePanel.value = null
+    if (expanded.value === item.key) closeEditor()
+    draft.value.groups.splice(index, 1)
+  }
+}
+function openDecomposition() {
+  if (draft.value.topic.trim().length < 3) {
+    error.value = '请先填写研究主题。'
+    return
+  }
+  pendingMode.value = draft.value.decomposition_mode || 'concept'
+  openWizard('mode', false)
+}
+function cancelWizard(event) {
+  if (wizardBusy.value) event.preventDefault()
+}
+function backWizard() {
+  wizardError.value = ''
+  if (!canGoBack.value) groupWizard.value.close()
+  else wizardStep.value = 'mode'
+}
+function validatedRows() {
+  const rows = reviewRows.value.filter(row => row.name || row.definition)
+  if (!rows.length) throw Error('请至少填写一个概念及其含义。')
+  for (const row of rows) {
+    validateTerm(row.name)
+    if (!row.definition.trim()) throw Error(`请填写「${row.name}」的概念含义。`)
+  }
+  return rows
+}
+async function loadDecomposition() {
+  const response = await postResearch('strategies/suggest/', {
+    project_id: props.projectId, topic: draft.value.topic, decomposition_mode: pendingMode.value,
+  })
+  const groups = response.groups
+  if (pendingMode.value === 'picos') {
+    reviewRows.value = Object.keys(roles).flatMap(role => {
+      const matches = groups.filter(item => item.role === role)
+      return (matches.length ? matches : [{ role }]).map(reviewRow)
+    })
+  } else {
+    reviewRows.value = groups.map(reviewRow)
+  }
+  wizardStep.value = 'review'
+}
+async function loadCandidates(row) {
+  let suggestion = row
+  // Reuse suggestions from the first response only if both concept inputs are unchanged.
+  if (!row.terms || row.name !== row.originalName || row.definition !== row.originalDefinition) {
+    const response = await postResearch('strategies/suggest-group/', {
+      project_id: props.projectId, topic: draft.value.topic, concept: row.name, definition: row.definition,
+    })
+    suggestion = response.groups[0]
+  }
+  const notes = suggestion.annotation_zh || {}
+  const labels = [...new Set(suggestion.mesh_candidates || [])]
+  const mesh = new Map()
+  if (labels.length) {
+    const result = await postResearch('strategies/verify-mesh/', { project_id: props.projectId, candidates: labels })
+    for (const check of result.items) {
+      const item = { text: check.match?.text || check.candidate, field: 'Mesh', selected: check.status === 'matched', origin: 'ai', annotation_zh: notes[check.candidate],
+        selectable: check.status === 'matched', mesh_uri: check.match?.uri, verification: check.status,
+        status: check.status === 'matched' ? '已核验' : check.status === 'unmatched' ? '未匹配官方名称' : '核验服务暂不可用' }
+      const key = termKey(item)
+      if (!mesh.has(key) || item.selectable) mesh.set(key, item)
+    }
+  }
+  return { ...row, mesh: [...mesh.values()],
+    free: mergeTerms([], suggestion.terms.map(term => ({ ...term, origin: 'ai', annotation_zh: notes[term.text] || term.annotation_zh }))).terms.map(term => ({ ...term, selected: true, selectable: true })) }
+}
+function selectedTerms(row) {
+  return [...row.mesh, ...row.free].filter(term => term.selectable && term.selected)
+}
+function applyGeneratedGroups(review) {
+  const additions = review.rows.flatMap(row => {
+    const { terms } = mergeTerms([], selectedTerms(row))
+    if (!terms.length) return []
+    const mesh_candidates = row.mesh.filter(term => !term.selected).map(term => term.text)
+    return [{ name: row.name, definition: row.definition, role: row.role, terms, mesh_candidates, enabled: true }]
+  })
+  if (!additions.length) {
+    throw Error('模型未返回可用词条。')
+  }
+  if (review.single && draft.value.groups.length + additions.length > 20) {
+    throw Error('每个策略最多 20 组。')
+  }
+  if (!review.single) {
+    if (adoptedTopic.value !== draft.value.topic) { draft.value.study_types = []; draft.value.study_candidates = {} }
+    draft.value.groups = []
+    draft.value.expression = ''
+    draft.value.decomposition_mode = review.mode
+    adoptedTopic.value = draft.value.topic
+    closeEditor()
+    activePanel.value = null
+  }
+  draft.value.groups.push(...additions.map(group))
+  error.value = ''
+  notice.value = `已生成 ${additions.length} 组检索词，并加入通过核验的 MeSH。`
+}
+async function advanceWizard() {
+  if (wizardBusy.value) return
+  wizardError.value = ''
+  wizardBusy.value = true
+  try {
+    if (wizardStep.value === 'mode') await loadDecomposition()
+    else if (wizardStep.value === 'review') {
+      const rows = validatedRows()
+      const prepared = []
+      for (const row of rows) prepared.push(await loadCandidates(row))
+      applyGeneratedGroups({ rows: prepared, single: addingGroup.value, mode: pendingMode.value })
+      groupWizard.value.close()
+    }
+  } catch (cause) {
+    wizardError.value = cause.response?.data?.error || cause.message || '请求失败，请重试。'
+  } finally {
+    wizardBusy.value = false
+  }
+}
+function save() { return run(async () => { const r = await postResearch('strategies/', payload()); versions.value.unshift(r); notice.value = `已保存版本 #${r.id}` }) }
+function apply() {
+  return run(async () => {
+    preflight.value = null
+    const sourceQuery = localQuery.value
+    const result = await postResearch('strategies/preview/', { ...payload(), final_only: true })
+    preflight.value = { ...(result.final || result.base), sourceQuery }
+  })
+}
+async function regenerateGroup(item) {
+  if (regenerating.value !== null) return
+  if (!item.free_field) { error.value = '请先为该组选择统一的自由词字段。'; return }
+  const context = groupContext(item)
+  regenerating.value = item.key
+  error.value = ''
+  try {
+    const row = await loadCandidates({ name: item.name, definition: item.definition })
+    if (!draft.value.groups.includes(item) || context !== groupContext(item)) return
+    const field = item.free_field
+    const incoming = selectedTerms(row).map(term => {
+      const targetField = term.field === 'Mesh' ? 'Mesh' : field
+      formatTerm(term.text, targetField)
+      return { ...term, field: targetField }
+    })
+    const retained = item.terms.filter(term => term.origin !== 'ai')
+    const result = mergeTerms(retained, incoming, allowedFields.value)
+    updateTerms(item, result.terms)
+    item.mesh_candidates = row.mesh.filter(term => !term.selectable).map(term => term.text)
+    if (activePanel.value?.key === item.key) activePanel.value = null
+    notice.value = `「${item.name}」已按最新定义重新生成检索词。`
+  } catch (cause) {
+    error.value = cause.response?.data?.error || cause.message
+  } finally {
+    regenerating.value = null
+  }
+}
+async function annotateGroup(item) {
+  const labels = [...new Set(item.terms.filter(term => !term.annotation_zh).map(term => term.text))]
+  const context = groupContext(item)
+  annotating.value = item.key
+  error.value = ''
+  try {
+    const response = await postResearch('strategies/annotate/', {
+      project_id: props.projectId, terms: labels, definition: item.definition || '',
+    })
+    if (!draft.value.groups.includes(item) || context !== groupContext(item)) return
+    for (const term of item.terms) {
+      if (!term.annotation_zh && Object.hasOwn(response.annotations, term.text)) term.annotation_zh = response.annotations[term.text]
+    }
+    notice.value = '已补充可识别的中文术语注释。'
+  } catch (cause) {
+    error.value = cause.response?.data?.error || cause.message
+  } finally {
+    annotating.value = null
+  }
+}
+function restore(v, initial = false) { if (!initial && !window.confirm('载入版本将替换当前未保存的编辑，是否继续？')) return; nextGroupNumber = Math.max(nextGroupNumber, ...v.snapshot.groups.map(g => Number(g.group_id?.slice(1)) || 0)); draft.value = { ...v.snapshot, groups: v.snapshot.groups.map(g => group(JSON.parse(JSON.stringify(g)))) }; adoptedTopic.value = v.snapshot.topic; activePanel.value = null; closeEditor(); notice.value = initial ? '' : `已载入版本 #${v.id}` }
+onMounted(async () => {
+  await run(async () => {
+    const response = await getResearch('strategies/', { project_id: props.projectId })
+    versions.value = response.versions
+    filters.value = response.filters
+    if (response.pubmed_fields?.length) pubmedFields.value = response.pubmed_fields
+    let localDraft
+    try { localDraft = JSON.parse(sessionStorage.getItem(draftKey()) || 'null') } catch { /* Ignore invalid drafts. */ }
+    if (localDraft?.groups) {
+      restore({ snapshot: localDraft }, true)
+    } else if (versions.value.length) {
+      restore(versions.value[0], true)
+    }
+  })
+  loading.value = false
+})
+</script>
+<style scoped>
+.strategy {
+  --design-bg: #f6f7fb;
+  --design-ink: #26324a;
+  --design-muted: #758097;
+  --design-border: #e4e7f0;
+  --design-accent: #6854dc;
+  background: var(--design-bg);
+  color: var(--design-ink);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  padding: 24px 28px;
+  border-radius: 14px;
+}
+h1, h2, h3, p, ol { margin: 0; }
+h1 { font-size: 25px; font-weight: 720; }
+h2 { font-size: 17px; font-weight: 680; }
+h3 { font-size: 17px; font-weight: 680; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.design-header, .section-title, .wizard-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+}
+.design-header { flex-wrap: wrap; }
+.design-steps { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 0; list-style: none; color: var(--design-muted); font-size: 12px; }
+.design-steps li + li::before { content: '—'; color: #a3a9b9; margin-right: 20px; }
+.design-steps .current { color: var(--design-accent); font-weight: 650; }
+.topic-card, .query-panel { background: white; border: 1px solid var(--design-border); border-radius: 14px; padding: 20px; }
+.topic-bar { display: flex; gap: 10px; margin-top: 12px; }
+.topic-bar input { flex: 1; }
+input:not([type=radio],[type=checkbox]), textarea, select {
+  box-sizing: border-box; min-width: 0; border: 1px solid #dfe3ee; border-radius: 8px;
+  background: white; padding: 8px 10px; color: #34405a; font: inherit;
+}
+textarea { display: block; width: 100%; margin: 6px 0; resize: vertical; }
+input[type=radio], input[type=checkbox] { accent-color: var(--design-accent); }
+button {
+  padding: 7px 12px; border: 1px solid #dfe3ee; border-radius: 9px;
+  background: #fff; color: #52607a; font: inherit; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #7867e8; background: #f8f7ff; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { color: white; background: var(--design-accent); border-color: var(--design-accent); }
+button.primary:hover:not(:disabled) { background: #5945ca; }
+button.quiet { background: transparent; border-color: transparent; padding: 4px 7px; font-size: 12px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #9d8ce8; outline-offset: 2px; }
+.hint, .section-title h2 span { color: var(--design-muted); font-size: 12px; }
+.editor-layout { display: grid; grid-template-columns: minmax(0,1fr) 330px; gap: 20px; margin-top: 22px; align-items: start; }
+.concept-column > .section-title { margin-bottom: 12px; }
+.empty { text-align: center; padding: 52px 20px; background: white; border: 1px dashed #dce0ed; border-radius: 12px; }
+.empty > span { font-size: 28px; color: #8b74db; }
+.empty p { margin-top: 6px; }
+.concept { background: white; border: 1px solid #e2e5ee; border-radius: 12px; overflow: hidden; }
+.concept.muted { background: #fafbff; }
+.concept-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fcfcff; padding: 10px 14px; border-bottom: 1px solid #eff0f6; }
+.concept-head strong { overflow-wrap: anywhere; }
+.group-id { color: #6b53d7; background: #ece8ff; padding: 2px 7px; border-radius: 5px; font-size: 12px; }
+.definition-toggle { margin-left: auto; }
+.inline { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; }
+.term-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 14px; }
+.term-row + .term-row { border-top: 1px dashed #eef0f5; }
+.row-label { flex: 0 0 50px; padding-top: 3px; color: var(--design-muted); font-size: 12px; }
+.chips { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.chip { max-width: 100%; display: inline-flex; align-items: center; background: #f8f9fc; border: 1px solid #e1e5ed; border-radius: 6px; }
+.chip.mesh { color: #446c62; background: #f1f8f5; border-color: #dcece4; }
+.chip-main, .chip-remove { border: 0; background: transparent; color: inherit; padding: 3px 6px; font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+.chip-remove { color: #68748b; padding-inline: 4px 7px; }
+.chip-add { padding: 3px 8px; border-style: dashed; font-size: 12px; }
+.group-connector { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.group-connector::before, .group-connector::after { content: ''; height: 1px; flex: 1; background: #e3e6f0; }
+.group-connector select { background: #f1eefb; color: #6d55b9; padding: 2px 10px; border: 0; font-size: 11px; }
+.definition-editor { padding: 10px 14px 4px; background: #fafbfe; }
+.definition-editor label { display: block; margin-bottom: 6px; }
+.group-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 14px; }
+.group-field label { color: var(--design-muted); font-size: 12px; }
+.group-field select { flex: 1 1 250px; width: 100%; max-width: 100%; }
+.group-tools { padding: 0 14px 10px; }
+.mesh-status { white-space: nowrap; color: #286b52; font-size: 10px; }
+.mesh-status.unverified { color: #766547; }
+.concept-editor { padding: 12px 14px; border-top: 1px solid #e5e7ef; background: #fafbfe; }
+.grow input { display: block; width: 100%; margin-top: 4px; }
+.query-panel { position: sticky; top: 20px; min-width: 0; }
+.query-panel > .section-title:first-child { margin-bottom: 12px; }
+.database-badge { border-radius: 5px; padding: 3px 7px; background: #f1edf9; color: #7959a7; font-size: 11px; }
+.full-width { width: 100%; margin-top: 7px; }
+.query-title { margin-top: 12px; font-size: 12px; }
+pre { margin: 5px 0 8px; padding: 12px; max-height: 270px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #4e5b73; background: #f8f9fc; border: 1px solid #ecedf4; border-radius: 9px; font: 12px/1.8 ui-monospace, monospace; }
+.study-candidates { margin-top: 10px; padding: 6px 8px; border: 1px solid #e4e7f0; border-radius: 8px; }
+.study-candidates label { display: block; overflow-wrap: anywhere; }
+.query-logic { padding-bottom: 12px; margin-bottom: 11px; border-bottom: 1px solid #edf0f6; }
+.query-logic .hint { margin-top: 5px; }
+.preflight-result { margin-top: 12px; padding: 10px; background: #f6f7fb; border-radius: 8px; overflow-wrap: anywhere; }
+.preflight-result button { margin-top: 8px; }
+.term-annotation { margin-left: 5px; color: var(--design-muted); font-size: 11px; }
+.query-actions, .dialog-actions { display: flex; gap: 8px; margin-top: 16px; }
+.query-actions > button { flex: 1; }
+.dialog-actions { justify-content: flex-end; }
+details { margin-top: 11px; font-size: 12px; color: var(--design-muted); }
+summary { cursor: pointer; }
+.version { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+.strategy-dialog { position: fixed; inset: 0; margin: auto; background: #fff; color: var(--design-ink); width: min(520px,94vw); max-height: 88vh; padding: 20px; border: 0; border-radius: 18px; box-shadow: 0 24px 90px #20214b35; }
+.group-wizard { width: min(760px,94vw); }
+.group-wizard, .term-dialog { padding: 0; }
+.strategy-dialog::backdrop { background: #1e264255; backdrop-filter: blur(3px); }
+.wizard-header { padding: 18px 24px; border-bottom: 1px solid #edf0f6; }
+.wizard-step { font-size: 11px; letter-spacing: .08em; color: #7566a1; }
+.wizard-body { padding: 16px 24px; }
+.wizard-footer { justify-content: space-between; align-items: center; margin: 0; padding: 14px 24px; border-top: 1px solid #edf0f6; background: #fafbfe; }
+.group-wizard > form > .error { margin: 9px 24px 0; }
+.mode-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mode-choices label { padding: 16px; border: 1px solid #dce1ee; border-radius: 10px; cursor: pointer; }
+.mode-choices label.chosen { border-color: var(--design-accent); background: #f5f6ff; }
+.mode-choices span { display: block; margin-top: 5px; }
+.review-row { display: grid; grid-template-columns: 72px minmax(100px,1fr) minmax(0,2fr) auto; gap: 10px; align-items: start; margin: 10px 0; }
+.review-row strong { padding-top: 8px; color: #6752ba; font-size: 12px; }
+.review-row textarea { margin-bottom: 0; }
+.feedback { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: #eeebff; color: #5240b7; }
+.error, .feedback.error { color: #a42643; }
+@media (max-width: 1050px) { .editor-layout { grid-template-columns: minmax(0,1fr); } .query-panel { position: static; } }
+@media (max-width: 600px) {
+  .strategy { padding: 12px; }
+  .design-steps { gap: 6px; }
+  .design-steps li + li::before { margin-right: 6px; }
+  .topic-bar, .mode-choices, .review-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .dialog-actions { flex-wrap: wrap; }
+  .wizard-header, .wizard-body, .wizard-footer { padding-inline: 14px; }
+}
+</style>

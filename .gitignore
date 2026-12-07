@@ -95,3 +95,4 @@ web/node_modules/
 
 # 本地临时分析与渲染产物
 /tmp/
+/work/

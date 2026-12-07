@@ -26,6 +26,13 @@ venv/bin/python manage.py migrate
 ./start.sh --no-build
 ```
 
+## 本地文献检索、数据提取与 Meta 分析
+
+运行 `bash start_research_local.sh`，打开 `http://127.0.0.1:8001`。
+使用独立本地数据库，随机登录凭据保存在 `work/local-login.txt`。
+支持 PubMed/Europe PMC 检索、接续现有筛选、带来源审核的提取和 R/metafor 两两分析。
+依赖、功能边界与接口见 [本地研究流程](docs/research-pipeline.md)。
+
 ## 验证
 
 ```bash

@@ -15,6 +15,7 @@ core/
 ├── feedback/           # 用户反馈、并发配额与私有附件
 ├── screening/          # 初筛 API、领域规则、执行器、解析器、导出器与服务
 ├── quality/            # 质量评价 API、方法配置、执行器、图表与导出
+├── research/           # 公共文献检索、来源绑定提取、版本化两两 Meta 分析
 ├── workflow/           # 状态机、任务启动边界与执行运行时
 ├── executors/          # 通用执行框架和 AI Provider 适配
 ├── services/           # 跨功能的访问策略、项目、任务与并发服务
@@ -60,6 +61,7 @@ web/src/
 - 未人工审阅的初筛文件默认采用 AI 判断。
 - 删除项目为直接清空，不保留软删除或回收站。
 - 图表由 Python/Matplotlib 异步生成，不依赖 R 或 robvis。
+- 上述图表规则适用于质量评价。新增 `research` 两两 Meta 分析使用固定 R/metafor 入口，保留输入快照、程序摘要及引擎版本；前端 SEARCH/EXTRACT/META 已接入。独立本地开发配置及能力边界见 [研究流程](research-pipeline.md)。
 - 运行于 Python 3.12 和 Django 5.2；服务器可使用 `./start.sh --no-build`，前端 `web/dist` 必须提交。
 
 ## 验证入口

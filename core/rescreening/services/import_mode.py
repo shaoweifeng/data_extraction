@@ -1,4 +1,4 @@
-"""Serialized, persistent selection of a single bibliography input mode."""
+"""Persist the most recently used import route."""
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from core.models import Project
@@ -15,9 +15,7 @@ def claim_import_mode(project, mode, expected_revision=None):
     corpus, _ = RescreenCorpus.objects.get_or_create(project=project)
     if expected_revision is not None and corpus.revision != expected_revision:
         raise RescreenError('input_changed', '复筛文献已变化，请刷新后重新操作。', status=409)
-    if corpus.import_mode and corpus.import_mode != mode:
-        raise RescreenError('import_mode_locked', '导入模式已固定，请先清空当前复筛文献再更换。', status=409)
-    if not corpus.import_mode:
+    if corpus.import_mode != mode:
         corpus.import_mode = mode
         corpus.save(update_fields=['import_mode', 'updated_at'])
     return corpus

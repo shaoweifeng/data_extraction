@@ -165,25 +165,87 @@
             </td>
             <td class="center op-cell">
               <template v-if="variant === 'fulltext'">
-                <button
-                  v-if="row.asset_id"
-                  class="btn-link"
-                  @click="$emit('open', row)"
-                >
-                  查看
-                </button><button
-                  class="btn-link"
-                  :disabled="ws.state.working || ws.state.info.busy"
-                  @click="$emit('replace', row)"
-                >
-                  {{ row.asset_id ? '更改' : '上传' }}
-                </button><button class="btn-link" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('lookup', row, downloadChoices[row.id] !== false)">查找全文</button><button
-                  v-if="!row.asset_id"
-                  class="btn-link"
-                  @click="$emit('choose', row)"
-                >
-                  本地选择
-                </button><button class="btn-link" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('local', row)">本地匹配</button><button class="btn-link" @click="$emit('results', row)">查找结果</button><label class="row-download"><input type="checkbox" :checked="downloadChoices[row.id] !== false" :disabled="ws.state.working || ws.state.info.busy" @change="downloadChoices[row.id] = $event.target.checked" /><span>自动下载</span></label>
+                <div class="fulltext-row-actions">
+                  <button
+                    v-if="row.asset_id"
+                    class="btn-link"
+                    @click="$emit('open', row)"
+                  >
+                    阅读全文
+                  </button>
+                  <button
+                    v-else
+                    class="btn-link"
+                    :disabled="ws.state.working || ws.state.info.busy"
+                    @click="
+                      $emit('lookup', row, downloadChoices[row.id] !== false)
+                    "
+                  >
+                    查找全文
+                  </button>
+                  <button
+                    v-if="!row.asset_id"
+                    class="btn-link"
+                    :disabled="ws.state.working || ws.state.info.busy"
+                    @click="$emit('replace', row)"
+                  >
+                    上传 PDF
+                  </button>
+                  <details class="fulltext-more">
+                    <summary>更多</summary>
+                    <div class="fulltext-more-actions">
+                      <button
+                        v-if="row.asset_id"
+                        class="btn-link"
+                        :disabled="ws.state.working || ws.state.info.busy"
+                        @click="$emit('replace', row)"
+                      >
+                        更换 PDF
+                      </button>
+                      <button
+                        v-if="row.asset_id"
+                        class="btn-link"
+                        :disabled="ws.state.working || ws.state.info.busy"
+                        @click="
+                          $emit(
+                            'lookup',
+                            row,
+                            downloadChoices[row.id] !== false,
+                          )
+                        "
+                      >
+                        重新查找全文
+                      </button>
+                      <button
+                        class="btn-link"
+                        :disabled="ws.state.working || ws.state.info.busy"
+                        @click="$emit('choose', row)"
+                      >
+                        选择已有全文
+                      </button>
+                      <button
+                        class="btn-link"
+                        :disabled="ws.state.working || ws.state.info.busy"
+                        @click="$emit('local', row)"
+                      >
+                        本地匹配
+                      </button>
+                      <button class="btn-link" @click="$emit('results', row)">
+                        查找记录
+                      </button>
+                      <label class="row-download"
+                        ><input
+                          type="checkbox"
+                          :checked="downloadChoices[row.id] !== false"
+                          :disabled="ws.state.working || ws.state.info.busy"
+                          @change="
+                            downloadChoices[row.id] = $event.target.checked
+                          "
+                        /><span>查找后自动下载</span></label
+                      >
+                    </div>
+                  </details>
+                </div>
               </template>
               <button
                 v-else
@@ -429,7 +491,7 @@ function search() {
 .row-download { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 0.75rem; color: #64748b; }
 .row-download input { margin: 0; }
 .reference-list--fulltext .ref-table th:first-child { width: 52%; }
-.reference-list--fulltext .ref-table th:last-child { width: 34%; }
+.reference-list--fulltext .ref-table th:last-child { width: 30%; }
 .ref-table th:first-child {
   width: 65%;
 }
@@ -486,5 +548,37 @@ function search() {
   .op-cell button {
     margin: 4px 0;
   }
+}
+.fulltext-row-actions {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fulltext-row-actions .btn-link {
+  text-decoration: none;
+  padding: 3px 0;
+}
+.fulltext-more {
+  font-size: 12px;
+  color: #64748b;
+  white-space: normal;
+}
+.fulltext-more summary {
+  cursor: pointer;
+  padding: 3px 0;
+}
+.fulltext-more-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  margin-top: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  text-align: left;
 }
 </style>

@@ -57,7 +57,7 @@
               </button>
             </div>
             <div v-if="ws.state.info.busy" class="rs-alert">
-              后台有复筛任务正在处理，状态会自动更新。审核和输入变更暂时锁定，但可以查看文献与已有结果。
+              后台任务处理中，可查看已有结果；完成后恢复编辑。
             </div>
             <component
               :is="components[ws.state.step - 1]"
@@ -105,6 +105,7 @@
             v-if="sidebarCollapsed"
             class="ws-sidebar-expand-btn"
             aria-label="展开任务与日志"
+            :aria-expanded="false"
             @click="sidebarCollapsed = false"
           >
             <i class="fas fa-chevron-left"></i><span>任务</span>
@@ -143,7 +144,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const ws = createRescreenWorkspace()
-const sidebarCollapsed = ref(false)
+const sidebarCollapsed = ref(true)
 const footerTip = computed(() => {
   const counts = ws.state.info?.counts || {}
   if (ws.state.step === 1) return `已形成 ${counts.total || 0} 条复筛文献记录`

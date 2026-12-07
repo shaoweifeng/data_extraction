@@ -23,12 +23,10 @@ class RescreenResetTests(RescreenDeliveryFixture):
         return reset_corpus(project=self.project, user=self.user, **(dict(expected_revision=state['revision'],
             expected_mode=state['import_mode'], expected_fingerprint=state['fingerprint']) | changes))
 
-    def test_mode_is_persistent_and_all_import_paths_enforce_it(self):
+    def test_import_routes_can_switch_without_removing_existing_references(self):
         self.assertEqual(workspace_state(self.project, self.user)['import_mode'], 'pdf')
-        with self.assertRaisesMessage(RescreenError, '导入模式'):
-            select_import_mode(self.project, self.user, 'bibliography')
-        with self.assertRaisesMessage(RescreenError, '导入模式'):
-            start_import(project=self.project, user=self.user, idempotency_key='different-mode', uploads=[ris_file()])
+        self.assertEqual(select_import_mode(self.project, self.user, 'bibliography'), 'bibliography')
+        start_import(project=self.project, user=self.user, idempotency_key='different-mode', uploads=[ris_file()])
         self.assertEqual(select_import_mode(self.project, self.user, 'pdf'), 'pdf')
         self.assertEqual(RescreenReference.objects.count(), 1)
 
@@ -151,10 +149,10 @@ class RescreenResetTests(RescreenDeliveryFixture):
             'mode': 'bibliography', 'expected_revision': state['revision']}, format='json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get('/api/rescreening/workspace/', {'project_id':self.project.pk}).data['data']['import_mode'], 'bibliography')
-        response = self.client.post('/api/fulltext/assets/upload/', {'project_id':self.project.pk,
-            'create_references':'true', 'files':SimpleUploadedFile('wrong.pdf', make_pdf(), content_type='application/pdf')}, format='multipart')
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.data['code'], 'import_mode_locked')
+        response = self.client.post('/api/rescreening/workspace/import-mode/', {'project_id': self.project.pk,
+            'mode': 'pdf', 'expected_revision': state['revision']}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(RescreenCorpus.objects.get(project=self.project).import_mode, 'pdf')
 
     def test_migration_recognizes_historical_mixed_modes_without_deleting_data(self):
         from importlib import import_module

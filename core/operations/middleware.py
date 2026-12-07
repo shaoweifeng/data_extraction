@@ -18,6 +18,7 @@ _ALWAYS_ALLOWED_PREFIXES = (
 )
 
 _DRAIN_BLOCKED_PREFIXES = (
+    '/api/research/',
     '/api/qa/refs/import/',
     '/api/qa/refs/upload/',
     '/api/qa/eval/start/',

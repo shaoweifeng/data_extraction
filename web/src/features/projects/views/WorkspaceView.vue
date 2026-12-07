@@ -109,6 +109,13 @@
             :project-id="project.currentProject.id"
           />
 
+          <ResearchWorkspace
+            v-else-if="['SEARCH', 'EXTRACT', 'META'].includes(project.currentStage)"
+            :key="`research-${project.currentProject?.id}-${project.currentStage}`"
+            :project-id="Number(project.currentProject.id)"
+            :stage="project.currentStage"
+          />
+
           <!-- ── 其他阶段：占位页 ── -->
           <template v-else>
             <div class="ws-placeholder">
@@ -147,6 +154,7 @@ import StepExport from '@/features/screening/components/steps/StepExport.vue'
 import QAWorkspaceView from '@/features/quality/components/QualityWorkspace.vue'
 import QAStepNav from '@/features/quality/components/QAStepNav.vue'
 import RescreenWorkspace from '@/features/rescreening/components/RescreenWorkspace.vue'
+import ResearchWorkspace from '@/features/research/components/ResearchWorkspace.vue'
 import { useQAStore } from '@/features/quality/store'
 import {
   SCREENING_STEPS,
