@@ -99,3 +99,38 @@ class ResearchBoundaryApiTests(TestCase):
         self.assertFalse(LiteratureSearch.objects.exists())
         self.assertFalse(LiteratureRecord.objects.exists())
         self.assertTrue(Project.objects.filter(pk=other_project.pk).exists())
+
+
+class ResearchWorkspaceMetadataTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('search-ui-owner')
+        self.project = Project.objects.create(name='检索界面适配', owner=self.user)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_active_run_is_returned_even_on_an_older_history_page(self):
+        for _ in range(3):
+            LiteratureSearch.objects.create(project=self.project, source='pubmed', query='asthma', status='completed')
+        active = LiteratureSearch.objects.create(project=self.project, source='pubmed', query='asthma', status='running')
+        other = get_user_model().objects.create_user('search-ui-other')
+        other_project = Project.objects.create(name='另一个项目', owner=other)
+        LiteratureSearch.objects.create(project=other_project, source='pubmed', query='private', status='running')
+        response = self.client.get('/api/research/searches/', {'project_id':self.project.pk, 'page':2, 'page_size':2})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(active.pk, [row['id'] for row in response.data['items']])
+        self.assertEqual(response.data['active_run']['id'], active.pk)
+        self.assertEqual(self.client.get('/api/research/searches/', {'project_id':other_project.pk}).status_code, 403)
+
+    def test_screening_batch_status_is_visible_without_exposing_raw_records(self):
+        from core.screening.models import ScreeningCorpus, ReferenceImportBatch
+        corpus = ScreeningCorpus.objects.create(project=self.project)
+        batch = ReferenceImportBatch.objects.create(project=self.project, corpus=corpus, operation='add',
+            status='failed', base_revision=0, target_revision=1)
+        run = LiteratureSearch.objects.create(project=self.project, source='pubmed', query='asthma', status='completed', screening_batch=batch)
+        response = self.client.get('/api/research/searches/', {'project_id':self.project.pk})
+        self.assertEqual(response.data['items'][0]['screening_batch_status'], 'failed')
+        self.assertEqual(response.data['items'][0]['screening_batch_id'], batch.pk)
+        self.assertIsNone(response.data['active_run'])
+        detail = self.client.get(f'/api/research/searches/{run.pk}/')
+        self.assertEqual(detail.data['screening_batch_status'], 'failed')
+        self.assertNotIn('raw', detail.data)

@@ -2,7 +2,7 @@
   <section class="strategy">
     <header class="design-header">
       <h1>从研究问题，构建检索策略</h1>
-      <button class="quiet" @click="promptOpen = true">提示词配置与调试</button>
+      <button v-if="canConfigurePrompt" class="quiet" :disabled="disabled" @click="promptOpen = true">提示词配置与调试</button>
     </header>
     <ol class="design-steps" aria-label="检索式设计进度">
       <li class="current">① 输入研究主题</li>
@@ -10,14 +10,14 @@
       <li :class="{ current: draft.groups.length }">③ 编辑词条并检索</li>
     </ol>
     <p v-if="error" role="alert" class="feedback error">{{ error }}</p><p v-if="notice" role="status" class="feedback">{{ notice }}</p>
-    <PromptSettings :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="id => { notice = `提示词版本 #${id} 已生效` }" />
-    <fieldset :disabled="busy || loading || disabled">
+    <PromptSettings v-if="canConfigurePrompt" :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="id => { notice = `提示词版本 #${id} 已生效` }" />
+    <fieldset :disabled="busy || loading || disabled || assistance?.busy.value">
       <section class="topic-card">
         <div class="section-title"><h2>研究主题</h2><button class="quiet" @click="resetDraft">重置草稿</button></div>
         <p class="hint">先明确检索要包含哪些元素，再生成每组词条。</p>
         <div class="topic-bar">
           <input v-model="draft.topic" aria-label="研究主题" maxlength="2000" placeholder="例如：运动干预对老年人认知功能的影响" />
-          <button class="primary" @click="openDecomposition">✦ AI 生成建议</button>
+          <button class="primary" :disabled="!canUseAi" @click="openDecomposition">✦ AI 生成建议</button>
         </div>
       </section>
       <dialog ref="groupWizard" class="strategy-dialog group-wizard" aria-labelledby="wizard-title" @cancel="cancelWizard">
@@ -101,10 +101,10 @@
               <div v-if="expanded === g.key" :id="`concept-editor-${g.key}`" class="definition-editor">
                 <label class="grow">概念名称<input v-model.trim="g.name" maxlength="200" /></label>
                 <label>概念含义<textarea v-model.trim="g.definition" rows="2" maxlength="1000" /></label>
-                <button :disabled="regenerating === g.key || !g.name.trim() || !g.definition?.trim()" @click="regenerateGroup(g)">
+                <button :disabled="!canUseAi || regenerating === g.key || !g.name.trim() || !g.definition?.trim()" @click="regenerateGroup(g)">
                   {{ regenerating === g.key ? '正在重新生成…' : '重新生成检索词' }}
                 </button>
-                <button v-if="g.terms.some(term => !term.annotation_zh)" :disabled="annotating !== null" @click="annotateGroup(g)">
+                <button v-if="g.terms.some(term => !term.annotation_zh)" :disabled="!canUseAi || annotating !== null" @click="annotateGroup(g)">
                   {{ annotating === g.key ? '正在补充注释…' : '补充中文注释' }}
                 </button>
                 <p class="hint">按当前定义重新生成，保留手动添加及来源未标记的词条。</p>
@@ -139,7 +139,7 @@
                 <OfficialMeshLookup v-if="activePanel.mode === 'mesh'" :key="activePanel.lookupId" :project-id="projectId" :terms="g.terms" :initial-query="activePanel.initialQuery" @add="item => addOfficialMesh(g, item)" />
                 <template v-else>
                   <p class="hint">已加入的词条会保留。名称或含义修改后，请重新生成建议。</p>
-                  <button :disabled="activePanel.loading || !g.name.trim()" @click="generateForGroup(g)">{{ activePanel.loading ? '正在生成并核验…' : '生成本组词条建议' }}</button>
+                  <button :disabled="!canUseAi || activePanel.loading || !g.name.trim()" @click="generateForGroup(g)">{{ activePanel.loading ? '正在生成并核验…' : '生成本组词条建议' }}</button>
                   <p v-if="activePanel.error" class="error" role="alert">{{ activePanel.error }}</p>
                   <template v-if="activePanel.row">
                     <SearchTermSuggestions :row="activePanel.row" />
@@ -196,7 +196,7 @@
               <strong>PubMed 返回的警告</strong><ul><li v-for="text in diagnostics(preflight.warnings)" :key="text">{{ text }}</li></ul>
             </div>
             <details v-if="preflight.translation"><summary>查看 PubMed 实际解释</summary><pre>{{ preflight.translation }}</pre></details>
-            <button v-if="preflight.count > 0 && !diagnostics(preflight.errors).length" class="primary" @click="emit('apply', preflight.query)">进入题录预览</button>
+            <button v-if="preflight.count > 0 && !diagnostics(preflight.errors).length" class="primary" @click="enterPreview">进入题录预览</button>
           </div>
           <details v-if="versions.length"><summary>历史版本 · {{ versions.length }}</summary>
             <div v-for="v in versions" :key="v.id" class="version"><span>#{{ v.id }} {{ v.snapshot.topic || '手动方案' }}</span><button @click="restore(v)">载入</button></div>
@@ -210,15 +210,24 @@
   </section>
 </template>
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getResearch, postResearch } from '../api'
+import { readSession, writeSession } from '../searchState'
 import { buildQuery, dateFields, formatTerm } from '../strategy'
 import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
 import OfficialMeshLookup from './OfficialMeshLookup.vue'
 import SearchTermSuggestions from './SearchTermSuggestions.vue'
 import PromptSettings from './PromptSettings.vue'
-const props = defineProps({ projectId: { type: Number, required: true }, disabled: Boolean })
+const props = defineProps({ projectId: { type: Number, required: true }, userId: { type: Number, default: 0 }, canConfigurePrompt: Boolean, disabled: Boolean })
 const emit = defineEmits(['apply', 'strategy-change'])
+const assistance = inject('researchAssistance', null)
+const canUseAi = computed(() => assistance?.ready.value && !assistance.pending.value && !assistance.busy.value)
+const aiPost = (path, payload) => {
+  if (!assistance) throw Error('AI 设置尚未就绪，请刷新页面。')
+  return assistance.call(path, payload)
+}
+let disposed = false, noticeTimer
+onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
 let nextKey = 0
 let nextGroupNumber = 0
 const emptyDraft = () => ({ topic: '', groups: [], operator: 'AND', expression: '', study_types: [] })
@@ -284,13 +293,14 @@ function diagnostics(data) {
 }
 const hasUnverified = computed(() => draft.value.groups.some(g => g.enabled &&
   g.terms.some(t => t.field === 'Mesh' && !t.mesh_uri)))
-const draftKey = () => `research-search-draft-v1:${props.projectId}`
+const draftKey = () => `research-search-draft-v2:${props.userId}:${props.projectId}`
 watch(draft, () => {
   if (loading.value) return
-  try { sessionStorage.setItem(draftKey(), JSON.stringify(draft.value)) } catch { /* Storage can be disabled. */ }
+  writeSession(draftKey(), draft.value)
 }, { deep: true })
 const payload = () => ({ ...draft.value, project_id: props.projectId })
-async function run(fn) { busy.value = true; error.value = ''; notice.value = ''; try { await fn() } catch(e) { error.value = e.response?.data?.error || '请求失败，请检查服务连接后重试。' } finally { busy.value = false } }
+watch(notice, value => { clearTimeout(noticeTimer); if (value) noticeTimer = setTimeout(() => { notice.value = '' }, 4500) })
+async function run(fn) { if (busy.value || disposed) return; busy.value = true; error.value = ''; notice.value = ''; try { await fn() } catch(e) { error.value = e.response?.data?.error || '请求失败，请检查服务连接后重试。' } finally { busy.value = false } }
 function group(data) {
   const existingFields = new Set(data.terms.filter(term => term.field !== 'Mesh').map(term => term.field))
   const freeField = data.free_field || (existingFields.size > 1 ? null : [...existingFields][0] || 'tiab')
@@ -501,9 +511,10 @@ function validatedRows() {
   return rows
 }
 async function loadDecomposition() {
-  const response = await postResearch('strategies/suggest/', {
+  const response = await aiPost('strategies/suggest/', {
     project_id: props.projectId, topic: draft.value.topic, decomposition_mode: pendingMode.value,
   })
+  if (disposed) return
   const groups = response.groups
   if (pendingMode.value === 'picos') {
     reviewRows.value = Object.keys(roles).flatMap(role => {
@@ -515,20 +526,26 @@ async function loadDecomposition() {
   }
   wizardStep.value = 'review'
 }
+const candidateCache = new Map()
 async function loadCandidates(row) {
-  let suggestion = row
+  const cacheKey = JSON.stringify([draft.value.topic, row.name, row.definition, assistance?.modelId.value])
+  let suggestion = candidateCache.get(cacheKey) || row
   // Reuse suggestions from the first response only if both concept inputs are unchanged.
-  if (!row.terms || row.name !== row.originalName || row.definition !== row.originalDefinition) {
-    const response = await postResearch('strategies/suggest-group/', {
+  if (!candidateCache.has(cacheKey) && (!row.terms || row.name !== row.originalName || row.definition !== row.originalDefinition)) {
+    const response = await aiPost('strategies/suggest-group/', {
       project_id: props.projectId, topic: draft.value.topic, concept: row.name, definition: row.definition,
     })
     suggestion = response.groups[0]
   }
+  candidateCache.set(cacheKey, suggestion)
+  if (disposed) throw Error('页面已离开，AI 结果可在返回后恢复查看。')
   const notes = suggestion.annotation_zh || {}
   const labels = [...new Set(suggestion.mesh_candidates || [])]
   const mesh = new Map()
   if (labels.length) {
-    const result = await postResearch('strategies/verify-mesh/', { project_id: props.projectId, candidates: labels })
+    let result
+    try { result = await postResearch('strategies/verify-mesh/', { project_id: props.projectId, candidates: labels }) }
+    catch { result = { items: labels.map(candidate => ({ candidate, status: 'unavailable' })) }; notice.value = 'MeSH 核验暂不可用，已保留自由词；候选词须核验后使用。' }
     for (const check of result.items) {
       const item = { text: check.match?.text || check.candidate, field: 'Mesh', selected: check.status === 'matched', origin: 'ai', annotation_zh: notes[check.candidate],
         selectable: check.status === 'matched', mesh_uri: check.match?.uri, verification: check.status,
@@ -578,7 +595,19 @@ async function advanceWizard() {
     else if (wizardStep.value === 'review') {
       const rows = validatedRows()
       const prepared = []
-      for (const row of rows) prepared.push(await loadCandidates(row))
+      for (const row of rows) {
+        if (disposed) return
+        try { prepared.push(await loadCandidates(row)) }
+        catch (cause) {
+          if (prepared.length) {
+            applyGeneratedGroups({ rows: prepared, single: addingGroup.value, mode: pendingMode.value })
+            reviewRows.value = rows.slice(prepared.length)
+            addingGroup.value = true
+            throw Error(`已将 ${prepared.length} 组成功结果保存到草稿。剩余概念暂未完成：${cause.response?.data?.error || cause.message}；稍后重试将继续处理剩余概念。`)
+          }
+          throw cause
+        }
+      }
       applyGeneratedGroups({ rows: prepared, single: addingGroup.value, mode: pendingMode.value })
       groupWizard.value.close()
     }
@@ -588,7 +617,22 @@ async function advanceWizard() {
     wizardBusy.value = false
   }
 }
-function save() { return run(async () => { const r = await postResearch('strategies/', payload()); versions.value.unshift(r); notice.value = `已保存版本 #${r.id}` }) }
+let lastSaved = null
+async function saveVersion() {
+  const body = payload(), fingerprint = JSON.stringify(body)
+  if (lastSaved?.fingerprint === fingerprint) return lastSaved.version
+  const version = await postResearch('strategies/', body)
+  if (disposed) return null
+  versions.value.unshift(version)
+  lastSaved = { fingerprint, version }
+  return version
+}
+function save() { return run(async () => { const version = await saveVersion(); if (version) notice.value = `已保存版本 #${version.id}` }) }
+function enterPreview() { return run(async () => {
+  if (!preflight.value || preflight.value.sourceQuery !== localQuery.value) throw Error('策略已修改，请重新预检。')
+  const version = await saveVersion()
+  if (version && !disposed) emit('apply', { query: version.snapshot.query, strategyId: version.id })
+}) }
 function apply() {
   return run(async () => {
     preflight.value = null
@@ -630,7 +674,7 @@ async function annotateGroup(item) {
   annotating.value = item.key
   error.value = ''
   try {
-    const response = await postResearch('strategies/annotate/', {
+    const response = await aiPost('strategies/annotate/', {
       project_id: props.projectId, terms: labels, definition: item.definition || '',
     })
     if (!draft.value.groups.includes(item) || context !== groupContext(item)) return
@@ -648,18 +692,18 @@ function restore(v, initial = false) { if (!initial && !window.confirm('载入�
 onMounted(async () => {
   await run(async () => {
     const response = await getResearch('strategies/', { project_id: props.projectId })
+    if (disposed) return
     versions.value = response.versions
     filters.value = response.filters
     if (response.pubmed_fields?.length) pubmedFields.value = response.pubmed_fields
-    let localDraft
-    try { localDraft = JSON.parse(sessionStorage.getItem(draftKey()) || 'null') } catch { /* Ignore invalid drafts. */ }
-    if (localDraft?.groups) {
+    const localDraft = readSession(draftKey(), null)
+    if (Array.isArray(localDraft?.groups)) {
       restore({ snapshot: localDraft }, true)
     } else if (versions.value.length) {
       restore(versions.value[0], true)
     }
   })
-  loading.value = false
+  if (!disposed) loading.value = false
 })
 </script>
 <style scoped>
@@ -781,6 +825,7 @@ summary { cursor: pointer; }
 @media (max-width: 1050px) { .editor-layout { grid-template-columns: minmax(0,1fr); } .query-panel { position: static; } }
 @media (max-width: 600px) {
   .strategy { padding: 12px; }
+  h1 { font-size: 20px; }
   .design-steps { gap: 6px; }
   .design-steps li + li::before { margin-right: 6px; }
   .topic-bar, .mode-choices, .review-row { display: grid; grid-template-columns: minmax(0, 1fr); }

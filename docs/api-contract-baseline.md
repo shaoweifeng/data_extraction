@@ -115,7 +115,7 @@
 
 ## 文献检索（分阶段接入）
 
-`/api/research/` 已完成书目存储、初筛衔接和阶段 3 的统一计费/资源控制，尚未挂入工作区。完整范围及后续状态见 [文献检索合入计划](./literature-search-integration-plan.md)。接口使用 Session/CSRF 和项目访问策略，错误为 `{"error": "...", "code": "..."}`（部分通用错误不含 code）。
+`/api/research/` 已完成书目存储、初筛衔接和阶段 3 的统一计费/资源控制，已接入项目工作区“文献检索”。完整范围及后续状态见 [文献检索合入计划](./literature-search-integration-plan.md)。接口使用 Session/CSRF 和项目访问策略，错误为 `{"error": "...", "code": "..."}`（部分通用错误不含 code）。
 
 | 方法 | 路径（省略 `/api`） | 当前行为 |
 |---|---|---|
@@ -149,3 +149,9 @@ AI 辅助（suggest、suggest-group、annotate、translate-terms 和提示词 te
 - 任务响应增加 `strategy_snapshot` 和 `screening_batch_id`；题录响应增加完整 `bibliography` 与逐字段 `field_status`，含义见实施计划。原始响应保存在服务端，不在列表中返回。
 - 初筛衔接复用上传导入的权限、容量、文件、并发、存储配额及任务状态机；超限不截断数据。派发失败返回 503、`batch_id`、`batch_status` 和错误，重复点击不新建批次，应到初筛重试原批次。
 - 筛选参考记录通过“导入批次 + 来源记录标识”关联检索原记录；私有快照包含执行策略、原始响应及哈希，去重保留成员来源。
+
+阶段 4 的补充契约：
+
+- 项目工作区入口 `/workspace/{projectId}?stage=SEARCH`，按原三步检索框架展示。设计页进入题录预览前保存策略版本，通过 `strategy_id` 保留完整执行快照。
+- `GET /research/searches/` 在原分页结构上增加 `active_run`（当前项目的 pending/running 任务，或 null），不受当前历史页码影响。任务响应增加 `screening_batch_status`（无关联批次时 null）。
+- 转入初筛后前端跳转 `/workspace/{projectId}?stage=SCREEN_1&import_batch={batchId}`，定位文献解析步骤并展示批次上下文；失败批次保留链接，应在初筛重试已有批次。

@@ -1,192 +1,117 @@
 <template>
   <section class="research-workspace">
     <header class="research-header">
-      <div><p class="eyebrow">研究工作台</p><h1>文献检索</h1>
-        <p>保存真实检索记录，并衔接已有初筛流程。</p></div>
-      <button :disabled="busy" @click="refresh">刷新</button>
+      <div><h1>文献检索</h1><p>设计检索策略、获取数据库题录，并转入文献初筛。</p></div>
+      <button :disabled="s.busy || s.loading" @click="ws.refresh()">{{ s.loading ? '刷新中…' : '刷新' }}</button>
     </header>
-    <p v-if="error" role="alert" class="notice error">{{ error }}</p>
-    <p v-if="message" role="status" class="notice success">{{ message }}</p>
-    <p v-if="loading" class="notice">正在读取项目数据…</p>
-
-      <nav class="search-step-nav" aria-label="检索流程">
-        <button v-for="(label, index) in ['设计检索式', '执行检索', '更多数据库检索式迁移']" :key="label" :class="{ current: searchStep === index }" @click="searchStep = index"><span>{{ index + 1 }}</span>{{ label }}</button>
-      </nav>
-      <div v-show="searchStep === 0" class="search-design-panel">
-        <SearchStrategyBuilder :key="projectId" :project-id="projectId" :disabled="busy" @apply="startDesignedSearch" @strategy-change="migrationDraft = $event" />
-      </div>
-      <div v-show="searchStep === 1">
-        <form class="panel search-execute" @submit.prevent="startPreview">
-          <div class="search-title"><h2>预览数据库题录</h2><span>先查看题录，再选择全量获取</span></div>
-          <div class="grid">
-            <label for="search-source">数据库<select id="search-source" aria-label="数据库" v-model="searchForm.source"><option value="pubmed">PubMed</option><option value="europe_pmc">Europe PMC</option></select></label>
-            <label for="search-preview-limit">预览范围<select id="search-preview-limit" aria-label="预览范围" v-model.number="searchForm.limit"><option :value="50">前 50 条（默认）</option><option :value="100">前 100 条</option><option :value="200">前 200 条</option></select></label>
+    <div v-if="s.error" role="alert" class="notice error"><span>{{ s.error }}</span><button aria-label="关闭错误提示" @click="s.error = ''">×</button></div>
+    <div v-if="s.notice" role="status" class="notice success"><span>{{ s.notice }}</span><button aria-label="关闭提示" @click="ws.clearNotice()">×</button></div>
+    <nav class="search-step-nav" aria-label="检索流程">
+      <button v-for="(label, index) in ['设计检索式', '执行检索', '更多数据库检索式迁移']" :key="label" :class="{ current: s.step === index }" :aria-current="s.step === index ? 'step' : undefined" @click="s.step = index"><span>{{ index + 1 }}</span>{{ label }}</button>
+    </nav>
+    <SearchAssistanceBar v-show="s.step !== 1" :ai="ai" />
+    <div v-show="s.step === 0" class="search-design-panel">
+      <SearchStrategyBuilder :project-id="projectId" :user-id="auth.user?.id || 0" :can-configure-prompt="auth.canConfigureScreeningPrompt" :disabled="s.busy" @apply="startDesignedSearch" @strategy-change="migrationDraft = $event" />
+    </div>
+    <div v-show="s.step === 1">
+      <form class="panel search-execute" @submit.prevent="ws.startPreview()">
+        <div class="section-title"><h2>预览数据库题录</h2><span class="hint">先预览，再获取完整题录</span></div>
+        <div class="grid">
+          <label>数据库<select v-model="s.form.source"><option value="pubmed">PubMed</option><option value="europe_pmc">Europe PMC</option></select></label>
+          <label>预览范围<select v-model.number="s.form.limit"><option :value="50">前 50 条</option><option :value="100">前 100 条</option><option :value="200">前 200 条</option></select></label>
+        </div>
+        <label>检索式<textarea v-model="s.form.query" rows="4" minlength="2" maxlength="5000" required placeholder="粘贴数据库原生检索式，也可返回第一步设计" /></label>
+        <div class="execute-actions"><button class="primary" :disabled="s.busy || !s.initialized || !!s.activeRun">获取预览</button><span class="hint">{{ s.activeRun ? `检索 #${s.activeRun.id} 正在${statusLabel(s.activeRun.status)}，可在下方停止。` : '数据库检索不消耗 AI 积分。' }}</span></div>
+      </form>
+      <section v-if="s.preview" class="panel preview-summary">
+        <div class="section-title"><h2>题录预览 <span class="badge">{{ statusLabel(s.preview.status) }}</span></h2><span class="hint">预览 #{{ s.preview.id }}</span></div>
+        <p>已获取 <b>{{ number(s.preview.retrieved) }}</b> 条 · 数据库命中 {{ number(s.preview.total) }} 条 · 预览前 {{ s.preview.limit }} 条</p>
+        <p v-if="active(s.preview.status)" role="status" class="hint">正在获取预览，页面将自动更新。</p>
+        <p v-else-if="s.preview.error" class="error-text">{{ s.preview.error }}</p>
+        <p v-else-if="!s.preview.total" class="hint">本次检索未命中文献，请调整检索式。</p>
+        <p v-if="!ws.previewMatches.value" class="warning">数据库、预览范围或检索式已修改，请重新获取预览。</p>
+        <div class="actions">
+          <button v-if="s.preview.retrieved && s.preview.status !== 'expired'" :disabled="s.busy" @click="ws.view(s.preview.id)">查看预览题录</button>
+          <button v-if="ws.previewMatches.value && s.preview.status === 'completed' && s.preview.retrieved" class="primary" :disabled="s.busy || !!s.activeRun" @click="ws.startFull()">获取完整题录</button>
+          <span v-if="s.preview.status === 'completed' && s.preview.retrieved" class="hint">完整获取受文献容量、存储和执行时间预算约束。</span>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="section-title"><h2>获取进度与检索记录</h2><span class="hint">部分结果会保留，重试会新建一轮</span></div>
+        <div v-if="s.activeRun && !s.searches.some(run => run.id === s.activeRun.id)" class="active-summary" role="status">检索 #{{ s.activeRun.id }} {{ statusLabel(s.activeRun.status) }} · 已保存 {{ number(s.activeRun.retrieved) }} 条 <button :disabled="s.busy" @click="ws.selectPage(1)">查看当前运行</button></div>
+        <p v-if="s.loading && !s.initialized" class="empty">正在读取检索记录…</p>
+        <p v-else-if="!s.searches.length" class="empty">尚未执行检索。请先设计或粘贴检索式。</p>
+        <article v-for="run in s.searches" :key="run.id" class="run">
+          <div class="row"><strong>{{ sourceLabel(run.source) }} · #{{ run.id }} <span class="kind">{{ isPreview(run) ? '题录预览' : run.limit ? '指定范围获取' : '完整获取' }}</span></strong><span class="badge" :class="run.status">{{ statusLabel(run.status) }}</span></div>
+          <details><summary>查看检索式</summary><p class="query">{{ run.query }}</p></details>
+          <p>已保存 <b>{{ number(run.retrieved) }}</b> 条 · 命中 {{ number(run.total) }} 条 <span class="hint">{{ date(run.created_at) }}</span></p>
+          <p v-if="run.limits_snapshot?.max_records" class="hint">本轮最多 {{ number(run.limit || run.limits_snapshot.max_records) }} 条{{ run.provenance?.retry_of ? ` · 重试自 #${run.provenance.retry_of}` : '' }}</p>
+          <progress v-if="active(run.status) && progressTarget(run)" :value="run.retrieved" :max="progressTarget(run)" aria-label="文献获取进度" />
+          <progress v-else-if="active(run.status)" aria-label="正在查询命中数量" />
+          <p v-if="run.status === 'partial'" class="warning">部分结果：尚未获取全部目标文献，转入初筛前需确认范围。</p>
+          <p v-if="run.error" class="error-text">{{ run.error }}</p>
+          <p v-if="run.screening_batch_id" class="batch-link">初筛导入批次 #{{ run.screening_batch_id }} · {{ batchLabel(run.screening_batch_status) }} <button @click="goScreening(run.screening_batch_id)">前往初筛</button></p>
+          <details v-if="run.provenance?.database_diagnostics"><summary>数据库返回信息</summary><pre>{{ JSON.stringify(run.provenance.database_diagnostics, null, 2) }}</pre></details>
+          <div class="actions">
+            <button v-if="run.retrieved && run.status !== 'expired'" :disabled="s.busy" @click="isPreview(run) ? ws.openPreview(run) : ws.view(run.id)">{{ isPreview(run) ? '查看预览' : '查看题录' }}</button>
+            <button v-if="active(run.status)" :disabled="s.busy" @click="ws.cancel(run.id)">停止获取</button>
+            <button v-if="retryable(run)" :disabled="s.busy || !!s.activeRun" @click="ws.retry(run.id)">新一轮重试</button>
+            <template v-if="!isPreview(run) && ['completed', 'partial'].includes(run.status) && run.retrieved">
+              <button :disabled="s.busy" @click="ws.download(run.id, 'ris')">下载 RIS</button>
+              <button :disabled="s.busy" @click="ws.download(run.id, 'nbib')">下载 NBIB</button>
+              <button v-if="!run.screening_batch_id" class="primary" :disabled="s.busy" @click="handoff(run)">转入初筛</button>
+            </template>
           </div>
-          <label>检索式<textarea v-model="searchForm.query" rows="5" minlength="2" maxlength="5000" required placeholder="粘贴数据库原生检索式，也可返回第一步设计" /></label>
-          <button class="primary" :disabled="busy || !!runningSearch">{{ busy ? '正在提交…' : '获取预览' }}</button>
-        </form>
-        <section v-if="currentPreview" class="panel">
-          <h2>题录预览</h2>
-          <p>已获取 {{ currentPreview.retrieved.toLocaleString() }} 条 · 命中 {{ currentPreview.total.toLocaleString() }} 条</p>
-          <p v-if="active(currentPreview.status)" role="status">正在获取预览题录…</p>
-          <p v-else-if="currentPreview.error" class="error-text">{{ currentPreview.error }}</p>
-          <p v-else-if="!currentPreview.total" role="status">本次检索未命中文献。</p>
-          <p v-if="!previewMatchesForm" class="warning">数据库、预览范围或检索式已修改，请重新获取预览。</p>
-          <div v-if="previewMatchesForm && currentPreview.status === 'completed' && currentPreview.retrieved" class="actions">
-            <button class="primary" :disabled="busy || !!runningSearch" @click="startFullSearch">全量获取</button>
-          </div>
-        </section>
-        <section class="panel">
-          <div class="search-title"><h2>获取进度与明细下载</h2><span class="hint">全量获取完成后可下载题录。中断时会标记部分结果。</span></div>
-          <p v-if="!searches.length" class="empty">尚未执行检索。</p>
-          <article v-for="run in searches" :key="run.id" class="run">
-            <div class="row"><strong>{{ run.source === 'pubmed' ? 'PubMed' : 'Europe PMC' }} · #{{ run.id }} · {{ run.provenance?.purpose === 'preview' ? '预览' : run.limit ? '抽样获取' : '全量获取' }}</strong><span class="badge">{{ statusLabel(run.status) }}</span></div>
-            <details><summary>查看检索式</summary><p class="query">{{ run.query }}</p></details>
-            <p>已保存 {{ run.retrieved.toLocaleString() }} / 命中 {{ run.total.toLocaleString() }} 条 · {{ date(run.created_at) }}</p>
-            <progress v-if="(active(run.status) || (!run.limit && run.status === 'completed')) && progressTarget(run)" :value="run.retrieved" :max="progressTarget(run)" aria-label="文献获取进度" />
-            <progress v-else-if="active(run.status)" aria-label="正在查询命中数量" />
-            <p v-if="run.status === 'partial'" class="warning">这是部分结果，请核对实际保存数量。</p>
-            <p v-if="run.error" class="error-text">{{ run.error }}</p>
-            <details v-if="run.provenance?.database_diagnostics"><summary>PubMed 返回信息</summary><pre class="source-text">{{ JSON.stringify(run.provenance.database_diagnostics, null, 2) }}</pre></details>
-            <div class="actions">
-              <button v-if="run.retrieved && run.provenance?.purpose === 'preview'" :disabled="busy" @click="openPreviewRun(run)">查看预览</button>
-              <button v-if="run.retrieved && run.provenance?.purpose !== 'preview'" :disabled="busy" @click="viewSearch(run.id)">查看记录</button>
-              <button v-if="active(run.status)" :disabled="busy" @click="cancelSearch(run.id)">停止获取</button>
-              <button v-if="['partial','cancelled'].includes(run.status) || retryable(run, 90000)" :disabled="busy" @click="retryRun('searches', run.id)">重试检索</button>
-              <template v-if="run.provenance?.purpose !== 'preview' && ['completed', 'partial'].includes(run.status) && run.retrieved">
-                <button :disabled="busy" @click="downloadNbib(run.id)">下载明细（NBIB）</button>
-                <button :disabled="busy" @click="handoff(run)">转入初筛并继续</button>
-              </template>
-            </div>
-          </article>
-          <div v-if="searchPages > 1" class="pager"><button :disabled="busy || searchPage <= 1" @click="searchPage--; refresh()">上一页</button><span>第 {{ searchPage }} / {{ searchPages }} 页</span><button :disabled="busy || searchPage >= searchPages" @click="searchPage++; refresh()">下一页</button></div>
-        </section>
-        <section v-if="currentPreview && searchDetail?.id === currentPreview.id" class="panel">
-          <h2>预览题录明细</h2>
-          <SearchRecordList :records="searchDetail.records" :page="recordPage" :busy="busy" @page="viewSearch(currentPreview.id, $event)" />
-        </section>
-        <section v-if="searchDetail && searchDetail.id !== currentPreview?.id" class="panel">
-          <h2>检索 #{{ searchDetail.id }} 的题录</h2>
-          <SearchRecordList :records="searchDetail.records" :page="recordPage" :busy="busy" @page="viewSearch(searchDetail.id, $event)" />
-        </section>
-      </div>
-      <SearchMigration v-if="searchStep === 2" :draft="migrationDraft" :project-id="projectId" @edit="searchStep = 0" />
-
+        </article>
+        <div v-if="s.pages > 1" class="pager"><button :disabled="s.busy || s.loading || s.page <= 1" @click="ws.selectPage(s.page - 1)">上一页</button><span>第 {{ s.page }} / {{ s.pages }} 页</span><button :disabled="s.busy || s.loading || s.page >= s.pages" @click="ws.selectPage(s.page + 1)">下一页</button></div>
+      </section>
+      <section v-if="s.detail" class="panel">
+        <div class="section-title"><h2>{{ isPreview(s.detail) ? '预览题录' : '检索题录' }} · #{{ s.detail.id }}</h2><button @click="ws.closeDetail()">收起</button></div>
+        <p class="hint">已保存 {{ number(s.detail.retrieved) }} 条 · {{ statusLabel(s.detail.status) }}</p>
+        <SearchRecordList :records="s.detail.records" :page="s.recordPage" :busy="s.busy" @page="ws.view(s.detail.id, $event)" />
+      </section>
+    </div>
+    <SearchMigration v-show="s.step === 2" :draft="migrationDraft" :project-id="projectId" @edit="s.step = 0" />
   </section>
 </template>
-
 <script setup>
+import { onMounted, onBeforeUnmount, provide, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/features/account/store'
 import { useScreeningStore } from '@/features/screening/store'
+import { createPoller } from '@/shared/composables/usePolling'
+import { createSearchWorkspace } from '../useSearchWorkspace'
+import { createSearchAssistance } from '../useSearchAssistance'
+import { active, isPreview, retryable, progressTarget, statusLabel } from '../searchState'
 import SearchStrategyBuilder from './SearchStrategyBuilder.vue'
 import SearchMigration from './SearchMigration.vue'
 import SearchRecordList from './SearchRecordList.vue'
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { getResearch, postResearch, downloadResearch } from '../api'
-
+import SearchAssistanceBar from './SearchAssistanceBar.vue'
 const props = defineProps({ projectId: { type: Number, required: true } })
-const error = ref(''), message = ref(''), busy = ref(false), loading = ref(false)
-const searches = ref([]), searchPage = ref(1), searchPages = ref(1), searchDetail = ref(null), recordPage = ref(1)
-const searchStep = ref(0)
-const router = useRouter()
-const searchForm = ref({ source: 'pubmed', query: '', limit: 50 })
-const migrationDraft = ref(null), currentPreview = ref(null)
-const runningSearch = computed(() => searches.value.find(run => active(run.status)))
-const previewMatchesForm = computed(() => {
-  const run = currentPreview.value
-  const form = searchForm.value
-  return run && run.source === form.source && run.query === form.query.trim() && run.limit === form.limit
-})
-const progressTarget = run => run.limit ? Math.min(run.limit, run.total) : run.total
-const retryable = (run, seconds) => run.status === 'failed' || (active(run.status) && Date.now() - new Date(run.created_at).getTime() > seconds * 1000)
-const retryRun = (kind, id) => action(async () => {
-  const run = await postResearch(`${kind}/${id}/retry/`, {})
-  if (kind === 'searches' && run.provenance?.purpose === 'preview') {
-    currentPreview.value = run
-    searchDetail.value = null
-  }
-  if (kind === 'searches') searchPage.value = 1
-  await refresh()
-  message.value = '已创建新的重试任务。'
-})
-const active = status => ['pending', 'running'].includes(status)
-const statusLabel = value => ({ pending: '排队中', running: '运行中', completed: '已完成', partial: '部分结果', failed: '失败', cancelled: '已停止', draft: '待审核', confirmed: '已确认', excluded: '不分析' }[value] || value)
-const date = value => new Date(value).toLocaleString('zh-CN')
-const fmt = value => value == null ? '—' : Number(value).toPrecision(5)
-let disposed = false, timer = null, refreshing = false
-
-async function action(fn) {
-  if (busy.value) return
-  busy.value = true; error.value = ''; message.value = ''
-  try { await fn() } catch (e) { if (!disposed) error.value = e.response?.data?.error || e.message || '操作失败，请重试。' }
-  finally { if (!disposed) busy.value = false }
-}
-async function refresh(silent = false) {
-  if (refreshing || disposed) return
-  refreshing = true
-  if (!silent) loading.value = true
-  try {
-    const project_id = props.projectId
-    {
-      const data = await getResearch('searches/', { project_id, page: searchPage.value, page_size: 20 })
-      if (disposed) return
-      searches.value = data.items; searchPages.value = data.pages
-      const previous = currentPreview.value
-      const latest = previous && (data.items.find(run => run.id === previous.id) ||
-        (active(previous.status) ? await getResearch(`searches/${previous.id}/`, { page: recordPage.value, page_size: 20 }) : null))
-      if (latest) {
-        currentPreview.value = latest
-        if (latest.retrieved && (active(previous.status) || !searchDetail.value)) await viewSearch(latest.id, 1)
-      }
-      if (searchDetail.value && searchDetail.value.id !== currentPreview.value?.id && active(searchDetail.value.status)) {
-        await viewSearch(searchDetail.value.id, recordPage.value)
-      }
-    }
-  } catch (e) { if (!disposed) error.value = e.response?.data?.error || e.message }
-  finally { refreshing = false; if (!disposed) loading.value = false }
-}
-async function viewSearch(id, page = 1) { await actionUnlessBusy(async () => { const data = await getResearch(`searches/${id}/`, { page, page_size: 20 }); if (!disposed) { searchDetail.value = data; recordPage.value = page } }) }
-async function actionUnlessBusy(fn) { if (refreshing || busy.value) await fn(); else await action(fn) }
-const cancelSearch = id => action(async () => { await postResearch(`searches/${id}/cancel/`, {}); await refresh() })
-const startPreview = () => action(async () => {
-  const run = await postResearch('searches/', { project_id: props.projectId, ...searchForm.value, preview: true })
-  currentPreview.value = run
-  searchDetail.value = null
-  searchPage.value = 1
-  await refresh()
-})
-const startFullSearch = () => action(async () => {
-  if (!previewMatchesForm.value || currentPreview.value.status !== 'completed' || !currentPreview.value.retrieved) return
-  const { id, source, query } = currentPreview.value
-  await postResearch('searches/', { project_id: props.projectId, source, query, limit: 0, preview_id: id })
-  searchPage.value = 1
-  await refresh()
-  message.value = '已开始全量获取，可在当前页面查看进度。'
-})
-function startDesignedSearch(query) {
-  searchForm.value = { source: 'pubmed', query, limit: 50 }
-  searchStep.value = 1
-}
-function openPreviewRun(run) {
-  currentPreview.value = run
-  searchForm.value = { source: run.source, query: run.query, limit: run.limit }
-  return viewSearch(run.id)
-}
-const downloadNbib = id => action(() => downloadResearch(`searches/${id}/export/?export_format=nbib`, `search-${id}.nbib`))
-const handoff = run => action(async () => {
-  if (run.status === 'partial' && !window.confirm('当前仅获取部分命中记录。确认只将这些记录转入初筛？')) return
-  const data = await postResearch(`searches/${run.id}/export/`, { acknowledge_partial: run.status === 'partial' })
-  message.value = `${data.message} 导入批次 #${data.batch_id}`
+const auth = useAuthStore(), router = useRouter()
+const ws = createSearchWorkspace(props.projectId, auth.user?.id || 0), s = ws.state
+const ai = createSearchAssistance(props.projectId, auth.user?.id || 0)
+provide('researchAssistance', ai)
+const migrationDraft = ref(null)
+const sourceLabel = value => value === 'pubmed' ? 'PubMed' : 'Europe PMC'
+const number = value => Number(value || 0).toLocaleString('zh-CN')
+const date = value => value ? new Date(value).toLocaleString('zh-CN') : ''
+const batchLabel = value => ({ queued:'排队中', pending:'待处理', uploaded:'已上传', importing:'导入中', ready:'待发布', parsing:'解析中', validating:'校验中', publishing:'发布中', completed:'已完成', failed:'失败，请到初筛重试', cancelled:'已取消' }[value] || value || '处理中')
+function startDesignedSearch(selection) { s.form = { source: 'pubmed', query: selection.query, limit: 50, strategy_id: selection.strategyId, strategy_query: selection.query }; s.step = 1 }
+function goScreening(batchId) {
   useScreeningStore().currentStep = 1
-  await router.push({path:`/workspace/${props.projectId}`,query:{stage:'SCREEN_1'}})
-})
-onMounted(async () => { await refresh(); if (runningSearch.value) { searchStep.value = 1; if (runningSearch.value.provenance?.purpose === 'preview') await openPreviewRun(runningSearch.value) }; if (disposed) return; timer = setInterval(() => { if (!busy.value && (runningSearch.value || active(currentPreview.value?.status))) refresh(true) }, 2500) })
-onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
+  return router.push({ path: `/workspace/${props.projectId}`, query: { stage: 'SCREEN_1', import_batch: String(batchId) } })
+}
+async function handoff(run) {
+  if (run.screening_batch_id) return goScreening(run.screening_batch_id)
+  const result = await ws.handoff(run, () => window.confirm(`当前只保存了 ${number(run.retrieved)} 条，数据库命中 ${number(run.total)} 条。确认将这部分记录转入初筛？`))
+  if (result && !disposed) await goScreening(result.batch_id)
+}
+let disposed = false
+const poller = createPoller(() => !s.busy && (s.activeRun || active(s.preview?.status) || active(s.detail?.status) || s.searches.some(run => run.screening_batch_id && !['completed','failed','cancelled'].includes(run.screening_batch_status))) ? ws.refresh(true) : null, { interval: 3000, immediate: false })
+onMounted(async () => { await Promise.all([ws.initialize(), ai.load()]); if (!disposed) poller.start() })
+onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose() })
 </script>
-
 <style scoped>
-.research-workspace{padding:28px;overflow:auto;width:100%;font-size:16px;color:#1e293b;background:#f8fafc}.research-header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:22px}.research-header h1{font-size:1.6rem;margin:5px 0}.research-header p{color:#64748b;margin:6px 0}.eyebrow{font-size:.875rem;font-weight:600;color:#6366f1!important}.panel{background:white;border:1px solid #e2e8f0;border-radius:12px;padding:24px;margin-bottom:20px}.panel h2{font-size:1.1rem;margin:0 0 18px}.panel h3{font-size:1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}.panel label{display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:.9rem}.panel input,.panel select,.panel textarea{border:1px solid #cbd5e1;border-radius:7px;padding:10px;font:inherit;max-width:100%;background:white}.panel textarea{width:100%;resize:vertical}.check{flex-direction:row!important;align-items:center}.check input{width:auto}button,.file-label{border:1px solid #cbd5e1;border-radius:7px;background:white;padding:9px 15px;cursor:pointer;font:inherit;font-size:.9rem}button:hover{background:#f1f5f9}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#4f46e5;color:white;border-color:#4f46e5}.primary:hover{background:#4338ca}.actions,.pager,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.row{justify-content:space-between}.actions{margin-top:15px}.pager{margin-top:18px;justify-content:center;font-size:.875rem}.run{padding:16px 0;border-bottom:1px solid #e2e8f0}.run p{margin:9px 0;overflow-wrap:anywhere}.badge{background:#eef2ff;color:#4338ca;padding:5px 9px;border-radius:5px;font-size:.875rem}.hint{font-size:.875rem;line-height:1.7;color:#64748b;overflow-wrap:anywhere}.notice{padding:12px 16px;border-radius:7px;background:#eef2ff;line-height:1.7}.error{background:#fef2f2;color:#b91c1c}.success{background:#ecfdf5;color:#047857}.warning{color:#92400e;background:#fffbeb;padding:10px;border-radius:6px}.error-text{color:#b91c1c}.empty{padding:24px;color:#64748b;text-align:center}.source-text{white-space:pre-wrap;max-height:350px;overflow:auto;font:inherit;font-size:.875rem;background:#f8fafc;padding:16px}.abstract{white-space:pre-wrap;line-height:1.7}.table-scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;padding:12px;border-bottom:1px solid #e2e8f0;min-width:90px}td small{display:block;color:#64748b;margin-top:5px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}.metrics>div{background:#f8fafc;padding:18px;border-radius:8px}.metrics small,.metrics span{display:block;color:#64748b;font-size:.875rem}.metrics strong{display:block;font-size:1.7rem;margin:8px 0}.forest{max-width:100%;height:auto}.file-label{margin-bottom:0!important}.file-label input{max-width:220px;padding:0;border:0}@media(max-width:700px){.research-workspace{padding:14px}.panel{padding:16px}.research-header{align-items:flex-start}}
-</style>
-<style scoped>
-.search-step-nav{display:flex;gap:0;background:#fff;border:1px solid #e4e7f0;border-radius:12px;padding:10px;margin:0 0 20px}.search-step-nav button{flex:1;display:flex;align-items:center;justify-content:center;gap:10px;border:0;background:none;padding:10px;color:#64748b;font-size:.875rem}.search-step-nav span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#f1f5f9;color:#64748b}.search-step-nav .current{background:#eef2ff;color:#4f46e5;border-radius:8px;font-weight:600}.search-step-nav .current span{background:#6366f1;color:white}.search-design-panel{border:1px solid #e4e7f0;border-radius:14px;padding:24px;background:white}.search-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.search-title h2{margin:0;font-size:1.05rem}.search-title span{font-size:.875rem;color:#64748b}.search-execute textarea{font-family:ui-monospace,monospace;font-size:.875rem}.research-workspace:has(.search-step-nav){background:#f7f8fc;padding:24px;max-width:1480px;margin:auto}.research-workspace:has(.search-step-nav) .research-header h1{font-size:1.4rem;color:#1e293b}.research-workspace:has(.search-step-nav) .panel{border-color:#e4e7f0;border-radius:12px;box-shadow:none}.research-workspace:has(.search-step-nav) .primary{background:#6366f1;border-color:#6366f1}.research-workspace:has(.search-step-nav) button{font-size:.875rem}.research-workspace:has(.search-step-nav) label{font-size:.875rem}.research-workspace:has(.search-step-nav) .run{padding:16px;border:1px solid #e5e7f1;border-radius:10px;margin:12px 0;background:#fdfdff}.research-workspace:has(.search-step-nav) .run p{font-size:.875rem}.research-workspace:has(.search-step-nav) progress{width:100%;height:7px;accent-color:#6366f1}.research-workspace:has(.search-step-nav) summary{font-size:.875rem;color:#6366f1;cursor:pointer}@media(max-width:650px){.research-workspace:has(.search-step-nav){padding:10px}.search-design-panel{padding:14px}.search-step-nav button{gap:5px;padding:8px 4px}.search-step-nav span{width:23px;height:23px}}
+.research-workspace{flex:1;min-height:0;min-width:0;overflow:auto;padding:22px 24px;color:#334155;background:#f8fafc;font-size:.875rem}.research-header{display:flex;align-items:center;justify-content:space-between;gap:16px;max-width:1440px;margin:0 auto 18px}.research-header h1{font-size:1.25rem;font-weight:700;margin:0}.research-header p{color:#64748b;margin:5px 0 0;font-size:.8rem}.research-workspace>nav,.research-workspace>section,.research-workspace>div{max-width:1440px;margin-inline:auto}.search-step-nav{display:flex;gap:4px;background:#fff;border:1px solid #e4e7f0;border-radius:12px;padding:8px;margin-bottom:18px}.search-step-nav button{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;border:0;background:transparent;color:#64748b;padding:9px}.search-step-nav span{display:grid;place-items:center;width:25px;height:25px;flex-shrink:0;border-radius:50%;background:#f1f5f9;font-size:.75rem}.search-step-nav .current{background:#eef2ff;color:#4f46e5;font-weight:600}.search-step-nav .current span{background:#6366f1;color:#fff}.panel{background:#fff;border:1px solid #e4e7f0;border-radius:12px;padding:20px;margin-bottom:18px}.section-title,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.section-title{margin-bottom:14px}h2{font-size:1rem;font-weight:650;margin:0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}label{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;font-size:.8rem}select,textarea{box-sizing:border-box;min-width:0;width:100%;border:1px solid #dce1ee;border-radius:8px;padding:9px 12px;background:#fff;font:inherit;color:#334155}textarea{resize:vertical;line-height:1.6;font-family:ui-monospace,monospace}button{white-space:nowrap;font:inherit;font-size:.8rem;padding:7px 12px;border:1px solid #dce1ee;border-radius:8px;background:#fff;color:#475569;cursor:pointer}button:hover:not(:disabled){background:#f5f3ff;border-color:#c7d2fe}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#6366f1;color:#fff;border-color:#6366f1}.primary:hover:not(:disabled){background:#4f46e5}.actions,.execute-actions,.pager{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}.actions{margin-top:12px}.pager{justify-content:center;margin-top:18px}.run{padding:16px;border:1px solid #e5e7f1;border-radius:10px;margin-top:12px;background:#fdfdff;overflow-wrap:anywhere}.run p{margin:9px 0}.run strong{font-size:.875rem;min-width:0}.kind{font-size:.75rem;font-weight:400;color:#64748b;margin-left:5px}.badge{display:inline-block;background:#eef2ff;color:#4338ca;padding:3px 8px;border-radius:6px;font-size:.72rem;font-weight:500;white-space:nowrap}.badge.completed{background:#ecfdf5;color:#047857}.badge.partial,.badge.cancelled{background:#fffbeb;color:#92400e}.badge.failed{background:#fff1f2;color:#be123c}.badge.expired{background:#f1f5f9;color:#64748b}.hint{font-size:.75rem;color:#64748b;line-height:1.6}.run p>.hint{margin-left:10px}.notice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:8px;margin-bottom:14px;line-height:1.6}.notice button{border:0;background:transparent;padding:0 4px;color:inherit}.error{background:#fff1f2;color:#be123c}.success{background:#ecfdf5;color:#047857}.warning{color:#92400e;background:#fffbeb;padding:8px 10px;border-radius:6px;font-size:.8rem}.error-text{color:#be123c}.empty{text-align:center;color:#94a3b8;padding:28px 12px}.active-summary,.batch-link{color:#4f46e5;font-size:.8rem}.batch-link button{margin-left:8px}details{margin-top:8px}summary{color:#6366f1;cursor:pointer;font-size:.75rem}.query,pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px;font: .75rem/1.6 ui-monospace,monospace}progress{width:100%;height:7px;accent-color:#6366f1}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #a5b4fc;outline-offset:2px}@media(max-width:700px){.research-workspace{padding:12px}.panel{padding:14px}.search-step-nav{overflow-x:auto}.search-step-nav button{flex:0 0 auto;white-space:nowrap;gap:5px;padding:7px 4px;font-size:.75rem}.search-step-nav span{width:22px;height:22px}.grid{grid-template-columns:minmax(0,1fr)}.research-header{align-items:flex-start}}
 </style>

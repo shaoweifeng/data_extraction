@@ -1,5 +1,5 @@
 <template>
-  <div class="page-layout">
+  <div class="page-layout" :class="{ 'search-layout': project.currentStage === 'SEARCH' }">
     <!-- 统一顶部导航（贯穿全页面顶部） -->
     <AppHeader />
 
@@ -15,8 +15,13 @@
         </div>
 
         <template v-else>
+          <ResearchWorkspace
+            v-if="project.currentStage === 'SEARCH'"
+            :key="`search-${project.currentProject?.id}`"
+            :project-id="project.currentProject.id"
+          />
           <!-- ── SCREEN_1：文献初筛（含步骤指示器）── -->
-          <template v-if="project.currentStage === 'SCREEN_1'">
+          <template v-else-if="project.currentStage === 'SCREEN_1'">
             <!-- 步骤指示器 -->
             <div class="ws-step-bar">
               <StepIndicator
@@ -146,6 +151,7 @@ import StepReview from '@/features/screening/components/steps/StepReview.vue'
 import StepExport from '@/features/screening/components/steps/StepExport.vue'
 import QAWorkspaceView from '@/features/quality/components/QualityWorkspace.vue'
 import QAStepNav from '@/features/quality/components/QAStepNav.vue'
+import ResearchWorkspace from '@/features/research/components/ResearchWorkspace.vue'
 import RescreenWorkspace from '@/features/rescreening/components/RescreenWorkspace.vue'
 import { useQAStore } from '@/features/quality/store'
 import {
@@ -387,4 +393,25 @@ watch(
   background: #e2e8f0; border-radius: 999px; flex-shrink: 0;
 }
 .step-line-done { background: linear-gradient(90deg, #10b981, #6366f1); }
+@media (max-width: 700px) {
+  .search-layout :deep(.sidebar) { width: 54px; min-width: 54px; }
+  .search-layout :deep(.sidebar-project-section) { padding: 10px 6px; }
+  .search-layout :deep(.sidebar-project-card) { padding: 4px; justify-content: center; }
+  .search-layout :deep(.sidebar-project-info),
+  .search-layout :deep(.sidebar-section-label),
+  .search-layout :deep(.sidebar-nav-label),
+  .search-layout :deep(.sidebar-back-btn span) { display: none; }
+  .search-layout :deep(.sidebar-nav) { padding-inline: 5px; }
+  .search-layout :deep(.sidebar-nav-item) { padding: 8px 3px; justify-content: center; }
+  .search-layout :deep(.sidebar-back-section) { padding-inline: 6px; }
+  .search-layout :deep(.sidebar-back-btn) { padding: 9px 5px; }
+  .search-layout :deep(.app-header) { padding-inline: 8px; gap: 8px; }
+  .search-layout :deep(.header-brand-sub),
+  .search-layout :deep(.header-username),
+  .search-layout :deep(.header-user-caret),
+  .search-layout :deep(.header-balance-unit) { display: none; }
+  .search-layout :deep(.header-brand) { gap: 5px; padding-inline: 0; }
+  .search-layout :deep(.header-right) { gap: 5px; margin-left: auto; }
+  .search-layout :deep(.header-user) { padding: 4px; }
+}
 </style>

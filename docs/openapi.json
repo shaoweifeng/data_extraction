@@ -26,10 +26,15 @@
           "Literature Search"
         ],
         "summary": "分页读取项目检索任务",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
-            "description": "操作成功"
+            "description": "操作成功；active_run 不受历史分页影响，每条运行包含 screening_batch_id 和 screening_batch_status",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {
+              "items": {"type": "array", "items": {"type": "object"}},
+              "page": {"type": "integer"}, "pages": {"type": "integer"}, "total": {"type": "integer"},
+              "active_run": {"type": "object", "nullable": true, "description": "当前项目的 pending/running 任务，无活动任务时为 null"}
+            }}}}
           },
           "400": {
             "description": "输入或任务状态不正确"
@@ -64,7 +69,7 @@
           "Literature Search"
         ],
         "summary": "创建预览或获取任务",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "202": {
             "description": "操作成功"
@@ -114,7 +119,7 @@
           "Literature Search"
         ],
         "summary": "读取检索任务及分页题录",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -154,7 +159,7 @@
           "Literature Search"
         ],
         "summary": "停止检索，保留已获取记录",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -194,7 +199,7 @@
           "Literature Search"
         ],
         "summary": "创建新的重试检索任务",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "202": {
             "description": "操作成功"
@@ -234,7 +239,7 @@
           "Literature Search"
         ],
         "summary": "流式下载完整书目 RIS 或 NBIB；无 PMID 时请用 RIS",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -278,7 +283,7 @@
           "Literature Search"
         ],
         "summary": "通过结构化快照转入初筛，重复请求复用批次",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "202": {
             "description": "初筛导入已派发；返回 batch_id、batch_status、message"
@@ -332,7 +337,7 @@
           "Literature Search"
         ],
         "summary": "读取策略历史和字段定义",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -370,7 +375,7 @@
           "Literature Search"
         ],
         "summary": "保存策略版本",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "201": {
             "description": "操作成功"
@@ -429,7 +434,7 @@
           "Literature Search"
         ],
         "summary": "编译策略、预检、MeSH 查询/核验或 AI 辅助",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功",
@@ -536,7 +541,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员读取提示词版本",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -574,7 +579,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员保存提示词",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "201": {
             "description": "操作成功"
@@ -627,7 +632,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员预览或测试提示词",
-        "description": "分阶段集成接口，尚未挂入工作区。已接通完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
+        "description": "已接入项目工作区文献检索，支持完整书目快照、初筛导入及统一计费/配额/任务恢复；AI 辅助按既有模型费率结算。",
         "responses": {
           "200": {
             "description": "操作成功",

@@ -21,6 +21,8 @@
         <a
           v-for="stage in stages"
           :key="stage.key"
+          :aria-label="stage.name"
+          :title="stage.name"
           href="#"
           @click.prevent="handleStageClick(stage.key)"
           :class="['sidebar-nav-item', project.currentStage === stage.key && 'sidebar-nav-active']"
@@ -43,7 +45,7 @@
 
     <!-- 底部：返回项目列表（醒目） -->
     <div v-if="project.currentProject" class="sidebar-back-section">
-      <button @click="handleBackToList" class="sidebar-back-btn">
+      <button @click="handleBackToList" class="sidebar-back-btn" aria-label="返回项目列表" title="返回项目列表">
         <i class="fas fa-arrow-left"></i>
         <span>返回项目列表</span>
       </button>

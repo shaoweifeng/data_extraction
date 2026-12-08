@@ -10,6 +10,11 @@
       </div>
     </div>
 
+    <div v-if="linkedBatchId" class="search-import-context" role="status">
+      <span>来自文献检索 · 导入批次 #{{ linkedBatchId }}<template v-if="linkedBatch"> · {{ batchStatusMeta(linkedBatch).label }}</template></span>
+      <button type="button" @click="dismissLinkedBatch">关闭</button>
+    </div>
+
     <!-- 上传/解析进度区域 -->
     <div
       v-if="s.uploadPhase !== 'idle'"
@@ -145,7 +150,7 @@
           暂无已上传的索引
         </div>
         <div v-else class="space-y-3">
-          <section v-for="group in batchGroups" :key="group.key" class="parse-batch">
+          <section v-for="group in batchGroups" :key="group.key" class="parse-batch" :class="{ 'search-import-highlight': group.batch?.id === linkedBatchId }">
             <div class="parse-batch__head">
               <div class="parse-batch__identity">
                 <span class="parse-batch__title">{{ group.title }}</span>
@@ -267,6 +272,7 @@
 
 <script setup>
 import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useScreeningStore } from '@/features/screening/store'
 import { useProjectStore } from '@/features/projects/store'
 import { useTaskStore } from '@/features/workflow/store'
@@ -285,6 +291,13 @@ const expandedFileId = ref(null)
 const reportByFile = reactive({})
 const reportLoading = reactive({})
 const importBatches = ref([])
+const route = useRoute(), router = useRouter()
+const linkedBatchId = computed(() => /^\d+$/.test(String(route.query.import_batch || '')) ? Number(route.query.import_batch) : null)
+const linkedBatch = computed(() => importBatches.value.find(batch => batch.id === linkedBatchId.value))
+function dismissLinkedBatch() {
+  const query = { ...route.query }; delete query.import_batch
+  router.replace({ query })
+}
 const batchBusy = reactive({})
 let parsePollGeneration = 0
 let parsePollTimer = null
@@ -587,6 +600,10 @@ async function handleDeleteFile(fileId) {
 </script>
 
 <style scoped>
+.search-import-context{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding:10px 14px;border:1px solid #c7d2fe;border-radius:9px;background:#eef2ff;color:#4338ca;font-size:.8rem}
+.search-import-context button{padding:2px 6px;background:transparent;border:0;color:inherit;cursor:pointer}
+.search-import-highlight{outline:2px solid #a5b4fc;outline-offset:-2px}
+
 /* ── 进度横幅 ── */
 .progress-banner {
   border-radius: 10px;

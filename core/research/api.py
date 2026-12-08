@@ -71,6 +71,7 @@ def search_payload(row):
     from django.conf import settings
     result = {k: getattr(row, k) for k in ('id', 'source', 'query', 'limit', 'status', 'total', 'retrieved',
         'error', 'provenance', 'strategy_snapshot', 'limits_snapshot', 'screening_batch_id', 'task_id', 'started_at', 'heartbeat_at', 'storage_bytes', 'created_at', 'finished_at')}
+    result['screening_batch_status'] = row.screening_batch.status if row.screening_batch_id else None
     result['retention_expires_at'] = (row.finished_at + timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
         if row.finished_at and not row.screening_batch_id else None)
     return result
@@ -96,7 +97,11 @@ def dispatch(task, row):
 def searches(request):
     project = project_for(request)
     if request.method == 'GET':
-        return Response(paginate(LiteratureSearch.objects.filter(project=project).order_by('-pk'), request, search_payload))
+        rows = LiteratureSearch.objects.filter(project=project).select_related('screening_batch').order_by('-pk')
+        data = paginate(rows, request, search_payload)
+        running = rows.filter(status__in=('pending', 'running')).first()
+        data['active_run'] = search_payload(running) if running else None
+        return Response(data)
     source, query = request.data.get('source'), request.data.get('query')
     if source not in ('pubmed', 'europe_pmc') or not isinstance(query, str) or not 2 <= len(query.strip()) <= 5000:
         raise ResearchError('请选择 PubMed/Europe PMC，并提供 2–5000 字符的检索式。')

@@ -7,7 +7,7 @@
     <p v-if="!draft" role="status">请先完成有效的检索策略。</p>
     <div>
       <p v-if="draft" class="guidance">中文库逐条翻译为中文检索词，保留概念组和布尔逻辑。PubMed 专属字段与主题词需在目标库核对，研究类型按自由词近似迁移。</p>
-      <button v-if="draft" :disabled="translating" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
+      <button v-if="draft" :disabled="translating || !assistance?.ready.value || !!assistance?.pending.value || assistance?.busy.value" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
       <p v-if="translationError" role="alert">{{ translationError }}</p>
       <div class="migration-grid">
         <article v-for="item in results" :key="item.key">
@@ -31,14 +31,18 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { dateFields, migrationTargets, translateQuery } from '../strategy'
 
-import { postResearch } from '../api'
+const assistance = inject('researchAssistance', null)
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 const props = defineProps({ draft: { type: Object, default: null }, projectId: Number })
+const translatedGroups = new Map()
 const translations = ref(null), translating = ref(false), translationError = ref('')
 watch(() => props.draft, () => { translations.value = null; translationError.value = '' })
 async function generateChinese() {
+  if (translating.value || !props.draft) return
   const draft = props.draft
   translating.value = true
   translationError.value = ''
@@ -49,14 +53,19 @@ async function generateChinese() {
       const terms = [...new Set(group.terms.filter(term => !dateFields.has(group.free_field || term.field) || term.field === 'Mesh')
         .map(term => term.text.trim()).filter(text => !/[\u3400-\u9fff]/.test(text)))]
       if (!terms.length) continue
-      const response = await postResearch('strategies/translate-terms/', {
+      const cacheKey = JSON.stringify([group.definition, terms, assistance?.modelId.value])
+      if (translatedGroups.has(cacheKey)) { result[group.group_id || `G${index + 1}`] = translatedGroups.get(cacheKey); continue }
+      if (disposed || draft !== props.draft) return
+      if (!assistance) throw Error('AI 设置尚未就绪。')
+      const response = await assistance.call('strategies/translate-terms/', {
         project_id: props.projectId, definition: group.definition || '', terms,
       })
+      translatedGroups.set(cacheKey, response.translations)
       result[group.group_id || `G${index + 1}`] = response.translations
     }
-    if (draft === props.draft) translations.value = result
+    if (!disposed && draft === props.draft) translations.value = result
   } catch (cause) {
-    if (draft === props.draft) translationError.value = cause.response?.data?.error || '中文检索词翻译失败，请重试。'
+    if (!disposed && draft === props.draft) translationError.value = cause.response?.data?.error || '中文检索词翻译失败，请重试。'
   } finally {
     translating.value = false
   }
