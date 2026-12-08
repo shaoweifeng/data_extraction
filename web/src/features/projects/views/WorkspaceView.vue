@@ -15,15 +15,16 @@
         </div>
 
         <template v-else>
-          <div v-if="project.currentStage === 'SEARCH'" :key="`search-${project.currentProject?.id}`" class="ws-body">
-            <ResearchWorkspace :project-id="project.currentProject.id" />
-            <div class="ws-task-sidebar" :class="{ 'ws-task-sidebar--collapsed': searchSidebarCollapsed }">
-              <button v-if="searchSidebarCollapsed" class="ws-sidebar-expand-btn" title="展开任务面板" aria-label="展开任务面板" @click="searchSidebarCollapsed = false">
-                <i class="fas fa-chevron-left"></i><span class="ws-sidebar-expand-label">任务</span>
-              </button>
-              <TaskSidebar v-else @toggle="searchSidebarCollapsed = true" />
-            </div>
-          </div>
+          <ResearchWorkspace v-if="project.currentStage === 'SEARCH'" :key="`search-${project.currentProject?.id}`" :project-id="project.currentProject.id">
+            <template #task-sidebar>
+              <div class="ws-task-sidebar" :class="{ 'ws-task-sidebar--collapsed': searchSidebarCollapsed }">
+                <button v-if="searchSidebarCollapsed" class="ws-sidebar-expand-btn" title="展开任务面板" aria-label="展开任务面板" @click="searchSidebarCollapsed = false">
+                  <i class="fas fa-chevron-left"></i><span class="ws-sidebar-expand-label">任务</span>
+                </button>
+                <TaskSidebar v-else @toggle="searchSidebarCollapsed = true" />
+              </div>
+            </template>
+          </ResearchWorkspace>
           <!-- ── SCREEN_1：文献初筛（含步骤指示器）── -->
           <template v-else-if="project.currentStage === 'SCREEN_1'">
             <!-- 步骤指示器 -->
@@ -403,7 +404,6 @@ watch(
 }
 .step-line-done { background: linear-gradient(90deg, #10b981, #6366f1); }
 @media (max-width: 1100px) {
-  .search-layout .ws-body { position: relative; }
   .search-layout .ws-task-sidebar:not(.ws-task-sidebar--collapsed) { position: absolute; inset: 0 0 0 auto; z-index: 30; width: min(280px, 100%); min-width: 0; box-shadow: -8px 0 24px #3341551a; }
 }
 @media (max-width: 700px) {

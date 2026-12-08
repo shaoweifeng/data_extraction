@@ -1,1 +1,0 @@
-import{T as e,V as t}from"./api-RXtIxxyY.js";import{A as n}from"./index-ClFdrL3h.js";var r={},i={class:`site-filing`,href:`https://beian.miit.gov.cn/`,target:`_blank`,rel:`noopener noreferrer`};function a(n,r){return t(),e(`a`,i,`浙ICP备2026106489号-1`)}var o=n(r,[[`render`,a],[`__scopeId`,`data-v-ddc1b779`]]);export{o as t};
