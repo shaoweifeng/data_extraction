@@ -86,6 +86,33 @@ describe('search workspace state and lifecycle', () => {
 
 function aiApi() { return {loadSearchModels:vi.fn(async()=>[{id:'p',sub_models:[{id:'model-1',configured:true,is_default:true}]}]),loadSearchBalance:vi.fn(async()=>({balance:99})),postResearch:vi.fn()} }
 describe('metered search assistance', () => {
+  it('polls the queued task and recovers by call ID without posting again', async () => {
+    const a=aiApi(), ai=createSearchAssistance(1,8,a); await ai.load()
+    a.wait=vi.fn(async()=>{})
+    a.postResearch.mockResolvedValue({call_id:42,task_id:90,status:'pending'})
+    a.getResearch=vi.fn().mockRejectedValueOnce(Error('network disconnected'))
+      .mockResolvedValueOnce({call_id:42,task_id:90,status:'running'})
+      .mockResolvedValueOnce({annotations:{exercise:'运动'},billing:{credits_consumed:3}})
+    await expect(ai.call('strategies/annotate/',{terms:['exercise']})).rejects.toThrow('network disconnected')
+    expect(ai.pending.value.callId).toBe(42)
+    const returning=createSearchAssistance(1,8,a); await returning.load(); await returning.recover()
+    expect(a.postResearch).toHaveBeenCalledTimes(1)
+    expect(a.getResearch.mock.calls.every(([path])=>path==='ai-calls/42/')).toBe(true)
+    expect(returning.pending.value).toBeNull()
+    expect(returning.recovered.value.result.annotations).toEqual({exercise:'运动'})
+    returning.dispose(); ai.dispose()
+  })
+  it('stops polling on navigation and retains the accepted task for recovery', async () => {
+    vi.useFakeTimers()
+    const a=aiApi(), ai=createSearchAssistance(1,8,a); await ai.load()
+    a.getResearch=vi.fn()
+    a.postResearch.mockResolvedValue({call_id:42,task_id:90,status:'pending'})
+    const result=ai.call('strategies/annotate/',{}).catch(error=>error)
+    await Promise.resolve(); ai.dispose(); await result
+    expect(a.getResearch).not.toHaveBeenCalled()
+    expect(ai.pending.value.callId).toBe(42)
+    expect(vi.getTimerCount()).toBe(0)
+  })
   it('persists uncertain requests and replays the exact idempotency key and model after returning', async () => {
     const a=aiApi(), ai=createSearchAssistance(1,8,a); await ai.load()
     a.postResearch.mockRejectedValueOnce(Error('timeout'))

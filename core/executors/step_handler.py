@@ -13,6 +13,19 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Optional, Dict, List
 
+
+class TaskQueueWait(Exception):
+    """Handler admission is temporarily full; retry delivery without executing work."""
+
+    def __init__(self, message, *, countdown=5, max_retries=120):
+        super().__init__(message)
+        self.countdown = countdown
+        self.max_retries = max_retries
+
+
+class TaskAwaitingSettlement(Exception):
+    """Execution is journaled; recovery must settle it without replaying the provider."""
+
 if TYPE_CHECKING:
     from pathlib import Path
     from core.executors.base import BaseExecutor

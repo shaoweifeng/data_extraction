@@ -3,7 +3,6 @@ from collections.abc import Mapping
 
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.utils import timezone
 from django.http import StreamingHttpResponse
 from rest_framework.decorators import api_view, permission_classes
@@ -14,7 +13,6 @@ from core.services.access_policy import ProjectAccessPolicy
 from core.screening.services.import_errors import ScreeningImportError
 from .errors import ResearchError
 from .models import LiteratureSearch
-from .tasks import search_task
 
 
 def boundary(func):
@@ -77,12 +75,10 @@ def search_payload(row):
     return result
 
 
-def dispatch(task, row):
+def dispatch(row):
     try:
-        result = task.delay(row.pk)
-        if row.task_id and isinstance(getattr(result, 'id', None), str):
-            from core.models import Task
-            Task.objects.filter(pk=row.task_id).update(celery_task_id=result.id)
+        from core.workflow.services import task_launcher
+        task_launcher.dispatch_step_task(row.task)
     except Exception:
         type(row).objects.filter(pk=row.pk, status='pending').update(status='failed', error='任务未能派发，请检查 Redis 和 Celery Worker。', finished_at=timezone.now())
         if row.task_id:
@@ -133,7 +129,7 @@ def searches(request):
     from .runtime import create_search
     row = create_search(project=project, user=request.user, source=source, query=query.strip(),
         limit=limit, provenance=provenance, strategy_snapshot=strategy_snapshot)
-    dispatch(search_task, row)
+    dispatch(row)
     row.refresh_from_db()
     return Response(search_payload(row), status=202)
 
@@ -189,7 +185,7 @@ def search_export(request, run_id):
 def retry(request, kind, run_id):
     if kind != 'searches':
         raise ResearchError('任务类型不存在。', status=404)
-    model, task = LiteratureSearch, search_task
+    model = LiteratureSearch
     old = visible(model, request, run_id)
     if old.status not in ('failed', 'partial', 'cancelled', 'expired'):
         raise ResearchError('任务仍在执行，请先停止或等待异常恢复后重试。', status=409)
@@ -198,7 +194,7 @@ def retry(request, kind, run_id):
         limit=old.limit, strategy_snapshot=old.strategy_snapshot,
         provenance={**{key: old.provenance[key] for key in ('purpose', 'preview_id') if key in old.provenance},
                     'retry_of': old.pk, 'retry_mode': 'new_run'})
-    dispatch(task, row)
+    dispatch(row)
     row.refresh_from_db()
     return Response(search_payload(row), status=202)
 
@@ -219,6 +215,7 @@ def strategies(request):
     from .runtime import save_configuration, throttle
     throttle(request.user)
     row = save_configuration(SearchStrategy, project=project, user=request.user, field='snapshot', value=snapshot)
+    audit(request, project, 'search_strategy_save', {'version_id': row.pk})
     return Response({'id': row.pk, 'snapshot': snapshot, 'created_at': row.created_at}, status=201)
 
 
@@ -226,20 +223,13 @@ def strategies(request):
 @permission_classes([IsAuthenticated])
 @boundary
 def strategy_action(request, action):
-    from .strategy import annotate_terms, compile_strategy, suggest, mesh_lookup, preview, verify_mesh_candidates
+    from .strategy import compile_strategy, mesh_lookup, preview, verify_mesh_candidates
     project = project_for(request)
     from .runtime import throttle
-    from .ai import execute_ai
     throttle(request.user)
-    def metered(operation):
-        return execute_ai(user=request.user, project=project, action=action, payload=dict(request.data),
-            operation=operation, request_key=request.headers.get('Idempotency-Key'))
 
-    if action == 'translate-terms':
-        return Response(metered(lambda: {'translations': annotate_terms(
-            request.data.get('terms'), request.data.get('definition', ''), translate=True)}))
-    if action == 'annotate':
-        return Response(metered(lambda: {'annotations': annotate_terms(request.data.get('terms'), request.data.get('definition', ''))}))
+    if action in ('translate-terms', 'annotate'):
+        return submit_ai(request, project, action)
     if action == 'verify-mesh':
         return Response({'items': verify_mesh_candidates(request.data.get('candidates'))})
     if action == 'suggest-group':
@@ -247,17 +237,11 @@ def strategy_action(request, action):
             raise ResearchError('请先填写本组的概念名称。')
         from .prompts import active_config
         config, revision = active_config(project)
-        options = {'config': config} if revision else {}
-        if 'definition' in request.data:
-            options['definition'] = request.data['definition']
-        return Response(metered(lambda: {**suggest(request.data.get('topic', ''), concept=request.data['concept'], **options), 'prompt_revision': revision}))
+        return submit_ai(request, project, action, prompt_config=config, prompt_revision=revision)
     if action == 'suggest':
         from .prompts import active_config
         config, revision = active_config(project)
-        options = {'config': config} if revision else {}
-        if 'decomposition_mode' in request.data:
-            options['mode'] = request.data['decomposition_mode']
-        return Response(metered(lambda: {**suggest(request.data.get('topic'), **options), 'prompt_revision': revision}))
+        return submit_ai(request, project, action, prompt_config=config, prompt_revision=revision)
     if action == 'mesh':
         return Response({'items': mesh_lookup(request.data.get('label'))})
     snapshot = compile_strategy(request.data)
@@ -277,8 +261,11 @@ def strategy_action(request, action):
 @permission_classes([IsAuthenticated])
 @boundary
 def cancel_search(request, run_id):
-    from .runtime import cancel_search as cancel_run
-    row = cancel_run(visible(LiteratureSearch, request, run_id))
+    from core.services.task_service import stop_task
+    row = visible(LiteratureSearch, request, run_id)
+    if not stop_task(row.task, request.user):
+        raise ResearchError('该任务已结束。', status=409)
+    row.refresh_from_db()
     return Response(search_payload(row))
 
 
@@ -296,6 +283,7 @@ def prompt_settings(request):
         from .runtime import save_configuration, throttle
         throttle(request.user)
         row = save_configuration(ResearchPromptVersion, project=project, user=request.user, field='config', value=config)
+        audit(request, project, 'search_prompt_save', {'version_id': row.pk})
         return Response({'id': row.pk, 'config': row.config, 'created_at': row.created_at}, status=201)
     rows = ResearchPromptVersion.objects.filter(project=project).order_by('-pk')[:20]
     return Response({'defaults': DEFAULTS, 'versions': [
@@ -309,7 +297,6 @@ def prompt_debug(request, action):
     if not ProjectAccessPolicy.can_configure_screening_prompt(request.user):
         raise PermissionDenied('仅研究者和管理员可配置或调试提示词。')
     from .prompts import validate_config, render_prompt
-    from .strategy import suggest
     project = project_for(request)
     config = validate_config(request.data.get('config'))
     mode = request.data.get('mode')
@@ -322,8 +309,38 @@ def prompt_debug(request, action):
     if action == 'render':
         return Response({'rendered_prompt': render_prompt(topic, concept, config)})
     if action == 'test':
-        from .ai import execute_ai
-        return Response(execute_ai(user=request.user, project=project, action='prompt-test', payload=dict(request.data),
-            operation=lambda: suggest(topic, concept=concept, config=config, debug=True),
-            request_key=request.headers.get('Idempotency-Key')))
+        return submit_ai(request, project, 'prompt-test', prompt_config=config)
     raise ResearchError('未知操作。', status=404)
+
+
+def submit_ai(request, project, action, **snapshot):
+    from .ai import execute_ai
+    data = dict(request.data)
+    result = execute_ai(user=request.user, project=project, action=action, payload=data,
+        request_key=request.headers.get('Idempotency-Key'),
+        operation_snapshot={'payload': data, **snapshot})
+    return Response(result, status=202 if 'call_id' in result else 200)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@boundary
+def ai_call_detail(request, call_id):
+    from .models import ResearchAICall
+    from .ai import pending_payload
+    row = visible(ResearchAICall, request, call_id)
+    # Prompt debugging output may contain researcher-only prompt snapshots.
+    if row.action == 'prompt-test' and not ProjectAccessPolicy.can_configure_screening_prompt(request.user):
+        raise PermissionDenied()
+    if row.status in ('pending', 'running', 'settling'):
+        return Response(pending_payload(row), status=202)
+    if row.status == 'completed':
+        return Response(row.result)
+    return Response({'error': row.error_message or 'AI 任务已结束。', 'code': row.error_code or 'search_ai_finished'},
+        status=row.http_status if row.http_status >= 400 else 409)
+
+
+def audit(request, project, operation, detail):
+    from core.models import ActivityLog
+    ActivityLog.objects.create(project=project, created_by=request.user,
+        operation_type=operation, operation_detail=detail)

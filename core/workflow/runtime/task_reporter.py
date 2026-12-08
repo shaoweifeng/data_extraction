@@ -38,6 +38,13 @@ class TaskReporter:
             'last_update': None,
             'checkpoints': [],
         }
+        if self.progress_file.exists():
+            try:
+                saved = json.loads(self.progress_file.read_text(encoding='utf-8'))
+                if isinstance(saved, dict):
+                    self.progress_data.update({key: saved[key] for key in self.progress_data if key in saved})
+            except (OSError, ValueError):
+                pass
         self.log_buffer = []
         self.max_buffer_size = 100
         self.last_db_sync = datetime.now()

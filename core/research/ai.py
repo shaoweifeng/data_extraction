@@ -15,7 +15,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q
 from django.utils import timezone
 from core.ai import AIUsageContext, AIUsageSettlementService, TokenUsageAccumulator, is_unlimited_ai_user
 from core.ai.billing_calculator import RateSnapshot, calculate_task_pricing
@@ -29,7 +29,7 @@ from core.services.storage_quota_service import enforce_user_storage_quota, Stor
 from .errors import ResearchError
 from .limits import budget
 from .models import ResearchAICall
-from .runtime import resource_lock, finish_task, throttle, global_storage, adjust_storage
+from .runtime import resource_lock, finish_task, throttle, global_storage, adjust_storage, report_recovery
 
 _context = ContextVar('search_ai_call', default=None)
 
@@ -105,16 +105,10 @@ def call_ai(prompt):
                 pricing_version=row.task.config['billing_pricing_version'])
         except CreditLedgerError as exc:
             raise ResearchError('可用积分不足，无法预占本次 AI 操作额度。', code='insufficient_credits', status=402) from exc
-    try:
-        acquired = slots.try_acquire(row.task_id, 1, user_id=row.user_id,
-                                    user_limit=slots.get_user_concurrency(row.user), strict=True,
-                                    lease_seconds=limits['ai_seconds']+60, enqueue=False)
-    except RuntimeError as exc:
-        raise ResearchError('AI 并发服务不可用，请稍后重试。', code='search_slots_unavailable', status=503) from exc
-    if not acquired:
-        raise ResearchError('当前 AI 并发额度已占满，请等待已有任务完成。', code='search_ai_slots_full', status=429)
-    row.task.config = {**row.task.config, 'ai_slot_lease': {'slots': 1, 'user_id': row.user_id}}
-    row.task.save(update_fields=['config'])
+    # The public executor acquires/releases the shared global/user lease before
+    # entering this handler. Do not acquire a second lease in the domain layer.
+    if not row.task.config.get('ai_slot_lease'):
+        raise ResearchError('AI 操作缺少公共执行器的并发租约。', code='search_slots_unavailable', status=503)
     if not Task.objects.filter(pk=row.task_id, status='running').exists():
         raise ResearchError('AI 操作已被停止。', code='search_ai_stopped', status=409)
     config = {**config, 'timeout': 35, 'thinking_enabled': False, 'max_output_tokens': limits['ai_output_tokens'],
@@ -145,7 +139,8 @@ def settle_call(row, *, platform_borne=False):
         pricing_version=row.task.config['billing_pricing_version'], rate_snapshots=_rate_objects(row.rates)), total)
 
 
-def execute_ai(*, user, project, action, payload, operation, request_key=None):
+def execute_ai(*, user, project, action, payload, request_key=None, operation_snapshot=None):
+    """Admit and enqueue one operation. Provider execution belongs to the public worker."""
     supplied_model = payload.get('model_id')
     if supplied_model is not None and not isinstance(supplied_model, str):
         raise ResearchError('模型编号无效。')
@@ -167,7 +162,7 @@ def execute_ai(*, user, project, action, payload, operation, request_key=None):
             if existing.status == 'completed':
                 return existing.result
             if existing.status in ('pending', 'running', 'settling'):
-                raise ResearchError('此 AI 请求正在执行，请勿重复提交。', code='search_ai_in_progress', status=409)
+                return pending_payload(existing)
             raise ResearchError(existing.error_message or '该请求已结束，请使用新的请求编号重试。',
                                 code=existing.error_code or 'search_ai_finished', status=existing.http_status or 409)
         throttle(user, 'ai', budget()['ai_rate_per_minute'])
@@ -194,11 +189,77 @@ def execute_ai(*, user, project, action, payload, operation, request_key=None):
         except StorageQuotaExceeded as exc:
             raise ResearchError(str(exc), code=exc.code, status=413) from exc
         version, rates = _rates()
-        task = Task.objects.create(project=project, created_by=user, task_type='search_ai', status='running',
-            started_at=timezone.now(), config={'model_ids': [model_id], 'billing_pricing_version': version})
+        snapshot = {**(operation_snapshot or {}), 'payload': payload}
+        if len(json.dumps(snapshot, ensure_ascii=False).encode()) > 256*1024:
+            raise ResearchError('AI 操作输入超过存储预算，请精简后重试。', status=413)
+        from core.workflow.services import task_launcher
+        task = task_launcher.create_step_task(project.pk, 'search_ai', user.pk,
+            {'model_ids': [model_id], 'billing_pricing_version': version, 'action': action}, exclusive=False)
         row = ResearchAICall.objects.create(project=project, user=user, task=task, idempotency_key=scoped_key,
-            fingerprint=fingerprint, model_id=model_id, action=action, rates=rates, status='running', storage_bytes=1024*1024)
+            fingerprint=fingerprint, model_id=model_id, action=action, rates=rates,
+            status='pending', operation_snapshot=snapshot, storage_bytes=1024*1024)
         adjust_storage(row.storage_bytes)
+        from core.services.task_service import log_task_start
+        log_task_start(project.pk, task.task_type, task.pk, user)
+    try:
+        task_launcher.dispatch_step_task(task)
+    except Exception as exc:
+        ResearchAICall.objects.filter(pk=row.pk, status='pending').update(status='failed',
+            error_code='search_dispatch_failed', error_message='后台任务派发失败，请检查 Worker 后重试。',
+            http_status=503, finished_at=timezone.now())
+        raise ResearchError('后台任务不可用，请启动 Redis 和 Celery Worker。', code='search_dispatch_failed', status=503) from exc
+    return pending_payload(row)
+
+
+def pending_payload(row):
+    return {'call_id': row.pk, 'task_id': row.task_id, 'status': row.status}
+
+
+def run_ai_task(task_id):
+    row = ResearchAICall.objects.select_related('task', 'user', 'project').get(task_id=task_id)
+    if row.status != 'pending':
+        raise ResearchError('该 AI 操作已认领或结束，不会再次调用模型。', code='search_ai_finished', status=409)
+    if not ResearchAICall.objects.filter(pk=row.pk, status='pending').update(status='running'):
+        raise ResearchError('AI 操作已停止，不会再次调用模型。', code='search_ai_stopped', status=409)
+    row.status = 'running'
+    return _run_ai(row, lambda: _operation(row))
+
+
+def _operation(row):
+    from core.services.access_policy import ProjectAccessPolicy
+    from .strategy import suggest, annotate_terms
+    from .prompts import validate_config
+    if not row.user or not row.user.is_active:
+        raise ResearchError('执行用户已停用。', status=403)
+    ProjectAccessPolicy.require_project(row.user, row.project_id)
+    saved = row.operation_snapshot
+    data = saved['payload']
+    if row.action in ('annotate', 'translate-terms'):
+        translate = row.action == 'translate-terms'
+        value = annotate_terms(data.get('terms'), data.get('definition', ''), **({'translate': True} if translate else {}))
+        return {'translations' if translate else 'annotations': value}
+    config = saved.get('prompt_config')
+    if row.action == 'prompt-test':
+        if not ProjectAccessPolicy.can_configure_screening_prompt(row.user):
+            raise ResearchError('当前用户无权调试提示词。', status=403)
+        return suggest(data.get('topic', ''), concept=data.get('concept') if data.get('mode') == 'concept' else None,
+            config=validate_config(config), debug=True)
+    options = {'config': config} if config else {}
+    if row.action == 'suggest-group':
+        if 'definition' in data:
+            options['definition'] = data['definition']
+        result = suggest(data.get('topic', ''), concept=data['concept'], **options)
+    elif row.action == 'suggest':
+        if 'decomposition_mode' in data:
+            options['mode'] = data['decomposition_mode']
+        result = suggest(data.get('topic'), **options)
+    else:
+        raise ResearchError('未知 AI 操作。')
+    return {**result, 'prompt_revision': saved.get('prompt_revision')}
+
+
+def _run_ai(row, operation):
+    version = row.task.config['billing_pricing_version']
     token = _context.set(row)
     failure = None
     result = None
@@ -241,7 +302,7 @@ def execute_ai(*, user, project, action, payload, operation, request_key=None):
             current.finished_at = timezone.now()
             current.storage_bytes = len(json.dumps({'result': current.result, 'usage': current.usage,
                 'response': current.response, 'prompt': current.prompt, 'rates': current.rates,
-                'task_result': current.task.result}, ensure_ascii=False).encode()) + 512
+                'task_result': current.task.result, 'operation_snapshot': current.operation_snapshot}, ensure_ascii=False).encode()) + 512
             current.save()
             adjust_storage(current.storage_bytes-old_size)
             finish_task(current.task, 'failed' if failure else 'completed', str(failure) if failure else '')
@@ -250,8 +311,6 @@ def execute_ai(*, user, project, action, payload, operation, request_key=None):
         ResearchAICall.objects.filter(pk=row.pk).update(status='settling',
             error_code='search_settlement_pending', error_message='用量已记录，等待结算恢复。', http_status=503)
         raise ResearchError('模型用量已保存，正在恢复结算，请勿重复执行。', code='search_settlement_pending', status=503)
-    finally:
-        slots.release(row.task_id)
     if failure:
         raise failure
     return result
@@ -262,7 +321,13 @@ def recover_ai_calls(*, now=None, task_ids=None):
     cutoff = now-timedelta(seconds=budget()['ai_seconds']+60)
     count = 0
     active = ResearchAICall.objects.filter(status__in=('running', 'pending', 'settling'))
-    active = active.filter(created_at__lt=cutoff) if task_ids is None else active.filter(task_id__in=task_ids)
+    if task_ids is None:
+        active = active.filter(
+            Q(status='pending', created_at__lt=now-timedelta(seconds=budget()['queue_seconds'])) |
+            (Q(status__in=('running', 'settling')) &
+             (Q(task__started_at__lt=cutoff) | Q(task__started_at__isnull=True, created_at__lt=cutoff))))
+    else:
+        active = active.filter(task_id__in=task_ids)
     for pk in active.values_list('pk', flat=True):
         try:
             with transaction.atomic():
@@ -271,6 +336,13 @@ def recover_ai_calls(*, now=None, task_ids=None):
                 old_size = row.storage_bytes
                 if row.status not in ('running', 'pending', 'settling'):
                     continue
+                if task_ids is None:
+                    # Recheck after the row lock: a queued call may have just
+                    # started while maintenance was waiting for storage/rows.
+                    anchor = row.created_at if row.status == 'pending' else row.task.started_at or row.created_at
+                    seconds = budget()['queue_seconds'] if row.status == 'pending' else budget()['ai_seconds']+60
+                    if anchor >= now-timedelta(seconds=seconds):
+                        continue
                 recover_result = bool(row.result) and row.error_code in ('', 'search_settlement_pending') and row.task.status == 'running'
                 stats = settle_call(row, platform_borne=not recover_result)
                 row.status, row.error_code = ('completed', '') if recover_result else ('failed', 'search_ai_interrupted')
@@ -281,11 +353,13 @@ def recover_ai_calls(*, now=None, task_ids=None):
                         'is_unlimited': stats.get('is_unlimited', False),
                         'pricing_version': row.task.config['billing_pricing_version']}
                 row.storage_bytes = len(json.dumps({'usage': row.usage, 'response': row.response,
-                    'result': row.result, 'rates': row.rates, 'prompt': row.prompt, 'task_result': row.task.result}).encode()) + 512
+                    'result': row.result, 'rates': row.rates, 'prompt': row.prompt, 'task_result': row.task.result,
+                    'operation_snapshot': row.operation_snapshot}).encode()) + 512
                 row.save()
                 adjust_storage(row.storage_bytes-old_size)
                 finish_task(row.task, 'stopped' if row.task.status in ('stopping', 'stopped') else
                             'completed' if recover_result else 'failed', row.error_message)
+                report_recovery(row.task, 'AI 结果已恢复并完成结算。' if recover_result else row.error_message)
                 slots.release(row.task_id)
                 count += 1
         except Exception:
@@ -299,8 +373,9 @@ def recover_ai_calls(*, now=None, task_ids=None):
             row = ResearchAICall.objects.select_for_update().get(pk=pk)
             old_size = row.storage_bytes
             row.result, row.response, row.prompt, row.status = {}, '', '', 'expired'
+            row.operation_snapshot = {}
             row.error_code, row.error_message, row.http_status = 'search_ai_expired', 'AI 操作结果已过保留期限。', 410
             row.storage_bytes = len(json.dumps({'usage': row.usage, 'rates': row.rates, 'task_result': row.task.result}).encode()) + 512
-            row.save(update_fields=['result', 'response', 'prompt', 'status', 'error_code', 'error_message', 'http_status', 'storage_bytes'])
+            row.save(update_fields=['result', 'response', 'prompt', 'operation_snapshot', 'status', 'error_code', 'error_message', 'http_status', 'storage_bytes'])
             adjust_storage(row.storage_bytes-old_size)
     return count

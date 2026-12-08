@@ -47,6 +47,22 @@ def finish_task(task, status, message=''):
         pass
 
 
+def report_recovery(task, message):
+    """Append recovery outcomes to the same public task log without a new execution."""
+    from pathlib import Path
+    from core.workflow.runtime import TaskReporter
+    if task and task.log_file and Path(task.log_file).is_file():
+        try:
+            reporter = TaskReporter(task.pk, str(Path(task.log_file).parent.parent))
+            try:
+                reporter.info(f'[恢复] {message}')
+            finally:
+                reporter.close()
+        except OSError:
+            import logging
+            logging.getLogger(__name__).exception('恢复日志暂不可写 task=%s', task.pk)
+
+
 @transaction.atomic
 def create_search(*, project, user, source, query, limit, provenance, strategy_snapshot):
     resource_lock('admission')
@@ -80,14 +96,17 @@ def create_search(*, project, user, source, query, limit, provenance, strategy_s
         raise ResearchError(str(exc), code=exc.code, status=413) from exc
     if LiteratureSearch.objects.filter(created_by=user, created_at__gte=timezone.now()-timedelta(minutes=1)).count() >= 6:
         raise ResearchError('检索请求过于频繁，请稍后重试。', status=429)
-    task = Task.objects.create(project=project, created_by=user, task_type='literature_search',
-        config={'source': source, 'query': query, 'limits': limits})
+    from core.workflow.services import task_launcher
+    task = task_launcher.create_step_task(project.pk, 'literature_search', user.pk,
+        {'source': source, 'query': query, 'limits': limits})
     run = LiteratureSearch.objects.create(project=project, created_by=user, source=source, query=query,
         limit=limit, provenance=provenance, strategy_snapshot=strategy_snapshot,
         task=task, limits_snapshot=limits, storage_bytes=baseline)
     adjust_storage(baseline)
     task.config = {**task.config, 'literature_search_id': run.pk}
     task.save(update_fields=['config'])
+    from core.services.task_service import log_task_start
+    log_task_start(project.pk, task.task_type, task.pk, user)
     return run
 
 
@@ -97,6 +116,10 @@ def claim_search(run_id):
     run = LiteratureSearch.objects.select_for_update().select_related('task').get(pk=run_id)
     limits = run.limits_snapshot or budget()
     if run.status != 'pending':
+        return run, False
+    if run.task_id and run.task.status in ('stopping', 'stopped', 'failed'):
+        run.status, run.error, run.finished_at = 'cancelled', '平台任务已停止。', timezone.now()
+        run.save(update_fields=['status', 'error', 'finished_at'])
         return run, False
     if (timezone.now()-run.created_at).total_seconds() > limits['queue_seconds']:
         run.status, run.error, run.finished_at = 'failed', '排队超过期限，请重试检索。', timezone.now()
@@ -229,6 +252,7 @@ def recover_and_cleanup(*, now=None, task_ids=None):
                 locked.error, locked.finished_at = '执行中断或超过期限，已获取记录保留；重试会新建一轮。', now
                 locked.save(update_fields=['status', 'error', 'finished_at'])
                 finish_task(run.task, 'failed', locked.error)
+                report_recovery(run.task, locked.error)
                 recovered += 1
     if task_ids is not None:
         return {'recovered': recovered, 'purged_records': 0}
@@ -269,9 +293,20 @@ def stop_platform_task(task):
         cancel_search(run)
         return True
     if task.task_type == 'search_ai':
-        if task.status not in ('pending', 'queuing', 'running'):
-            return False
-        # Keep the slot/hold until the bounded in-flight provider call returns or recovery runs.
-        finish_task(task, 'stopped', '已请求停止 AI 辅助；当前调用返回后统一核对用量。')
+        with transaction.atomic():
+            locked = Task.objects.select_for_update().get(pk=task.pk)
+            if locked.status not in ('pending', 'queuing', 'running'):
+                return False
+            was_queued = locked.status in ('pending', 'queuing')
+            # Keep an in-flight provider's lease until the public executor
+            # unwinds. A queued task can be removed under the same claim lock.
+            finish_task(locked, 'stopped', '已请求停止 AI 辅助；当前调用返回后统一核对用量。')
+            if was_queued:
+                from core.services.concurrency_service import cancel_queue
+                cancel_queue(task.pk, 1)
+        from .models import ResearchAICall
+        ResearchAICall.objects.filter(task=task, status='pending').update(status='failed',
+            error_code='search_ai_stopped', error_message='AI 辅助已在执行前停止。',
+            http_status=409, finished_at=timezone.now())
         return True
     return False

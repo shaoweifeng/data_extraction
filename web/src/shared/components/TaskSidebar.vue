@@ -44,13 +44,11 @@
             <!-- 失败详情 -->
             <div v-if="task.status === 'failed'" class="task-error">
               <p class="task-error-msg">{{ task.error_message ? getShortError(task.error_message) : '任务执行失败' }}</p>
-              <button @click="taskStore.toggleTaskDetail(task.id)" class="task-error-toggle">
-                {{ taskStore.expandedTaskId === task.id ? '收起' : '查看详情' }}
-              </button>
-              <div v-if="taskStore.expandedTaskId === task.id" class="task-error-detail">
-                {{ task.error_message || '未记录具体错误信息' }}
-              </div>
             </div>
+            <button class="task-log-toggle" @click="taskStore.toggleTaskDetail(task.id)">
+              {{ taskStore.expandedTaskId === task.id ? '收起日志' : '查看日志' }}
+            </button>
+            <pre v-if="taskStore.expandedTaskId === task.id" class="task-log-detail">{{ taskStore.getLogDisplay(task) }}</pre>
           </div>
           <div v-if="taskStore.recentTasks.length > PAGE" class="ts-pager">
             <button @click="taskPage = Math.max(0, taskPage - 1)" :disabled="taskPage === 0" class="pager-btn">
@@ -144,7 +142,7 @@ function refreshLogs()  { taskStore.fetchActivityLogs(project.currentProject?.id
 // ── 自动轮询：有运行中任务时每 12 秒刷新一次 ──────────────────────────────────
 
 const hasRunningTask = computed(() =>
-  taskStore.recentTasks.some(t => t.status === 'running' || t.status === 'pending')
+  taskStore.recentTasks.some(t => ['pending', 'queuing', 'running', 'stopping'].includes(t.status))
 )
 
 let autoPoller = null
@@ -166,10 +164,16 @@ watch(hasRunningTask, (running) => {
 
 onMounted(() => {
   refreshAll()
+  window.addEventListener('app:tasks-changed', onTasksChanged)
 })
+
+function onTasksChanged(event) {
+  if (!event.detail?.projectId || Number(event.detail.projectId) === Number(project.currentProject?.id)) refreshAll()
+}
 
 onUnmounted(() => {
   stopAutoRefresh()
+  window.removeEventListener('app:tasks-changed', onTasksChanged)
 })
 </script>
 
@@ -257,6 +261,8 @@ onUnmounted(() => {
 .task-meta { font-size: 0.7rem; color: #94a3b8; margin-top: 3px; }
 
 .task-error { margin-top: 6px; }
+.task-log-toggle { border:0; background:transparent; padding:4px 0; color:#6366f1; cursor:pointer; font-size:.7rem; }
+.task-log-detail { margin:4px 0; padding:8px; border:1px solid #e2e8f0; border-radius:6px; background:#fff; color:#475569; font: .7rem/1.6 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
 .task-error-msg {
   font-size: 0.72rem; color: #e11d48;
   background: #fff1f2; border: 1px solid #fecdd3;

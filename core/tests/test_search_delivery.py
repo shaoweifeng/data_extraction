@@ -62,7 +62,7 @@ class SearchDeliveryTests(SharedFulltextFixture):
         grant_batch_credits(self.user, 100000, batch_type='manual', batch_key='delivery-test-funds')
 
     def search(self, source, query, **changes):
-        with patch('core.research.tasks.search_task.delay', return_value=SimpleNamespace(id='offline-search')):
+        with patch('core.executors.celery_tasks.execute_async_step.apply_async', return_value=SimpleNamespace(id='offline-search')):
             response = self.client.post('/api/research/searches/',
                 {'project_id':self.project.pk, 'source':source, 'query':query, 'limit':0, **changes}, format='json')
         self.assertEqual(response.status_code, 202, response.data)
@@ -71,7 +71,7 @@ class SearchDeliveryTests(SharedFulltextFixture):
             if 'efetch' in url: return http_response(PUBMED_XML.removesuffix('</PubmedArticleSet>') + BOOK_XML.split('>',1)[1])
             return http_response({'hitCount':1,'resultList':{'result':[copy.deepcopy(EUROPE_RECORD)]}})
         with patch('core.research.search.request', side_effect=request):
-            search_task.run(response.data['id'])
+            execute_async_step.run(response.data['task_id'], 'literature_search', self.project.pk)
         run = LiteratureSearch.objects.get(pk=response.data['id'])
         self.assertEqual(run.status,'completed',run.error)
         self.assertTrue(run.provenance['responses'])

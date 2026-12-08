@@ -3,6 +3,8 @@ import copy
 import io
 import json
 import time
+import tempfile
+from pathlib import Path
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -38,6 +40,8 @@ class SearchAIBillingTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user('search-ai-owner')
         self.project = Project.objects.create(name='Search AI', owner=self.user)
+        from core.services.project_service import initialize_project
+        initialize_project(self.project, self.user)
         grant_batch_credits(self.user, 10000, batch_type='manual', batch_key='search-ai-test')
         self.client = APIClient(); self.client.force_authenticate(self.user)
         self.endpoint = '/api/research/strategies/annotate/'
@@ -48,9 +52,32 @@ class SearchAIBillingTests(TestCase):
                    patch('core.research.ai._invoke_provider', return_value=(' {"exercise":"运动"} ', usage()))]
         self.configured, self.slots, self.release, self.invoke = [p.start() for p in patches]
         for p in patches: self.addCleanup(p.stop)
+        directory = tempfile.TemporaryDirectory(prefix='search-shared-executor-')
+        self.addCleanup(directory.cleanup)
+        runtime = override_settings(BASE_DIR=Path(directory.name), MEDIA_ROOT=Path(directory.name)/'media')
+        runtime.enable(); self.addCleanup(runtime.disable)
+        self.delivery = patch('core.executors.celery_tasks.execute_async_step.apply_async', return_value=SimpleNamespace(id='test-search-ai'))
+        self.delivery.start(); self.addCleanup(self.delivery.stop)
+        queue = patch('core.services.concurrency_service.get_queue_info', return_value={
+            'position': 1, 'queue_length': 1, 'slots_free': 0, 'slots_total': 4})
+        queue.start(); self.addCleanup(queue.stop)
 
     def post(self, key='unique-ai-request', payload=None, endpoint=None):
-        return self.client.post(endpoint or self.endpoint, payload or self.payload, format='json', HTTP_IDEMPOTENCY_KEY=key)
+        response = self.client.post(endpoint or self.endpoint, payload or self.payload, format='json', HTTP_IDEMPOTENCY_KEY=key)
+        if response.status_code == 202:
+            from core.executors.celery_tasks import execute_async_step
+            row = ResearchAICall.objects.get(pk=response.data['call_id'])
+            if row.task.status in ('pending', 'queuing'):
+                try:
+                    from celery.exceptions import Retry
+                    with patch.object(execute_async_step, 'retry', side_effect=Retry()):
+                        execute_async_step.run(row.task_id, 'search_ai', row.project_id)
+                except Retry:
+                    pass
+                except (ResearchError, RuntimeError):
+                    pass  # Worker persists failure; the client reads the result endpoint.
+            return self.client.get(f'/api/research/ai-calls/{row.pk}/')
+        return response
 
     def balance(self):
         self.user.credit_account.refresh_from_db()
@@ -97,15 +124,15 @@ class SearchAIBillingTests(TestCase):
         before = self.balance()
         self.slots.return_value = False
         response = self.post(key='slots-full')
-        self.assertEqual(response.status_code, 429, response.data)
+        self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(self.balance(), before)
         self.invoke.assert_not_called()
-        self.release.assert_called()
+        self.assertEqual(Task.objects.order_by('-pk').first().status, 'queuing')
 
     def test_redis_failure_is_closed_and_refunds_hold(self):
         before = self.balance()
         self.slots.side_effect = RuntimeError('redis down')
-        self.assertEqual(self.post().status_code, 503)
+        self.assertEqual(self.post().status_code, 409)
         self.assertEqual(self.balance(), before)
         self.invoke.assert_not_called()
 
@@ -135,12 +162,13 @@ class SearchAIBillingTests(TestCase):
     def test_settlement_recovery_publishes_saved_result_without_calling_provider_again(self):
         with patch('core.research.ai.AIUsageSettlementService.settle', side_effect=RuntimeError('temporary ledger failure')):
             response = self.post()
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.status_code, 202)
         row = ResearchAICall.objects.get()
         self.assertEqual(row.status, 'settling')
         self.assertTrue(row.result)
         self.assertEqual(CreditReservation.objects.get().status, 'reserved')
         ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+        Task.objects.filter(pk=row.task_id).update(started_at=timezone.now()-timedelta(minutes=5))
         self.assertEqual(recover_ai_calls(), 1)
         response = self.post()
         self.assertEqual(response.status_code, 200, response.data)
@@ -198,12 +226,13 @@ class SearchAIBillingTests(TestCase):
         row = ResearchAICall.objects.get()
         self.assertEqual(CreditReservation.objects.get().status, 'reserved')
         ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+        Task.objects.filter(pk=row.task_id).update(started_at=timezone.now()-timedelta(minutes=5))
         self.assertEqual(recover_ai_calls(), 1)
         self.assertEqual(self.balance(), before)
         self.assertEqual(CreditReservation.objects.get().status, 'released')
         row.refresh_from_db(); self.assertEqual(row.status, 'failed')
         self.assertFalse(TokenUsageLog.objects.exists())
-        self.release.assert_called_once()
+        self.release.assert_called()
 
 
     def test_replay_keeps_original_model_after_default_model_changes(self):
@@ -223,6 +252,7 @@ class SearchAIBillingTests(TestCase):
             self.assertEqual(response.status_code, 403, response.data)
             cleanup.assert_not_called()
             ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+            Task.objects.filter(pk=row.task_id).update(started_at=timezone.now()-timedelta(minutes=5))
             recover_ai_calls()
             self.assertEqual(self.client.delete(f'/api/projects/{self.project.pk}/').status_code, 204)
             cleanup.assert_called_once()
@@ -232,7 +262,7 @@ class SearchAIBillingTests(TestCase):
     def test_boot_reconciliation_recovers_saved_result_before_marking_task_failed(self):
         from core.operations.services import reconcile_interrupted_tasks
         with patch('core.research.ai.AIUsageSettlementService.settle', side_effect=RuntimeError('ledger unavailable')):
-            self.assertEqual(self.post().status_code, 503)
+            self.assertEqual(self.post().status_code, 202)
         with patch('core.services.concurrency_service.reset_slots'):
             report = reconcile_interrupted_tasks(apply=True)
         self.assertEqual(report['repaired'][0]['action'], 'recover_search_journal')

@@ -19,9 +19,9 @@ def check_search_runtime(*, workers=False):
     def add(name, passed, detail):
         checks.append({'name':name, 'ok':bool(passed), 'detail':detail})
     try:
-        applied = MigrationRecorder.Migration.objects.filter(app='core',name='0063_search_runtime').exists()
+        applied = MigrationRecorder.Migration.objects.filter(app='core',name='0064_search_task_execution').exists()
         add('schema', applied and SearchResourceLock.objects.filter(key='storage').exists(),
-            '需要 core 0063 迁移及检索存储计数器；本命令不执行迁移。')
+            '需要 core 0064 迁移及检索存储计数器；本命令不执行迁移。')
     except Exception:
         add('schema',False,'数据库不可用或检索迁移尚未完成。')
     flags = ('MODEL_WEIGHTED_BILLING_ENABLED','CREDIT_BATCH_LEDGER_ENABLED','BILLING_RESERVATION_ENABLED')

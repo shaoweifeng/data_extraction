@@ -5,7 +5,10 @@ const root = '/research'
 export const getResearch = (path, params = {}) => http.get(`${root}/${path}`, { params }).then(r => r.data)
 export const postResearch = (path, data, options = {}) => http.post(`${root}/${path}`, data, {
   timeout: 75000, ...options,
-}).then(r => r.data)
+}).then(r => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('app:tasks-changed', { detail: { projectId: data?.project_id } }))
+  return r.data
+})
 export const loadSearchModels = () => http.get('/ai-models/').then(r => r.data)
 export const loadSearchBalance = () => http.get('/billing/balance/').then(r => r.data)
 

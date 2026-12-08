@@ -32,7 +32,7 @@ BILLING_RESERVATION_ENABLED=true
 
 固定保护包括：排队 900 秒、心跳 120 秒；单响应 8 MiB、每轮累计网络 256 MiB/2000 次请求；按来源主机跨 Worker 每 400ms 最多一次请求。AI 每用户每分钟 6 次、同时在途 2 次，并继续受现有用户/全局 AI 槽位约束；模型子进程最长 45 秒，槽位租约 105 秒，输入最多 48000 UTF-8 字节、输出最多 4096 tokens。输入或输出限制触发时明确失败，不截断后假报成功。
 
-Redis 不可用时拒绝新请求；不会绕过限速和并发保护。Web 反向代理请求超时须覆盖 45 秒及预占/结算余量，例如该 API 路径使用 `proxy_read_timeout 90s`；现有 Gunicorn 300 秒配置无需因检索缩短。数据库检索本身通过 Celery 异步执行，不要求 Web 等待整轮完成。
+Redis 不可用时不会绕过限速和并发保护。题录检索与 AI 辅助均通过平台公共入口创建任务，再由 `execute_async_step → StepExecutor → 注册 Handler` 执行；Web 请求只提交任务，AI 结果由 `GET /api/research/ai-calls/{call_id}/` 查询。MeSH 查询、命中数预估、检索式编译等有界辅助请求保持同步，不占用付费模型任务。现有 Gunicorn 超时配置无需修改。
 
 ## 迁移与发布
 
@@ -49,7 +49,7 @@ python manage.py migrate --check
 python manage.py check_search_runtime --json
 ```
 
-检索迁移链为 `0060_paymentorder → 0061_literature_search → 0062_search_bibliography → 0063_search_runtime`。0063 会扫描旧题录/配置回填逻辑字节数，时间随存量增长；不会改写原书目、原始响应或支付记录。第四、五阶段没有新增业务表迁移。
+检索迁移链为 `0060_paymentorder → 0061_literature_search → 0062_search_bibliography → 0063_search_runtime → 0064_search_task_execution`。0063 会扫描旧题录/配置回填逻辑字节数，时间随存量增长。0064 为 AI 调用新增私有异步输入快照、补充操作日志中文名称；不会改写原书目、原始响应、支付记录或历史 AI 结果。
 
 前端生成文件不随此次源码合入。服务器具备 Node 时，从同一提交构建：
 
@@ -71,7 +71,11 @@ python manage.py reconcile_credit_ledger --fail-on-difference
 
 `check_search_runtime` 只读检查迁移/存储计数器、计费开关、默认模型配置、费率、Redis 和每分钟维护计划，失败退出非零。不发起模型请求、查单或任务，不修改数据，不输出密钥。`--workers` 增加在线 Worker 注册检查；所有响应 Worker 必须包含检索、维护和步骤任务。该命令只核对 Beat 配置，不能证明 Beat 进程正在运行，仍需在进程管理中确认只有一个调度器。
 
-Worker 沿用 `start.sh` 的 threads/16 配置；默认检索同时运行 4 轮，为其他任务保留线程。`core.research.tasks.search_task` 执行获取，`core.research.tasks.maintain_searches` 每 60 秒恢复过期任务、结算中断调用和清理到期结果。多机部署共享 MySQL 与 Redis，仅一个 Beat；不要让旧 Worker 留在相同默认队列。
+Worker 沿用 `start.sh` 的 threads/16 配置；默认检索同时运行 4 轮，为其他任务保留线程。两个检索任务类型共用 `core.executors.celery_tasks.execute_async_step`，配有统一任务状态、任务工作区、文件日志、进度、停止和超时处理；容量不足通过公共排队机制再次派发。`core.research.tasks.search_task` 仅兼容升级前已排队的旧消息，将其转交公共派发入口。`maintain_searches` 每 60 秒恢复过期任务、结算中断调用和清理到期结果。多机部署共享 MySQL 与 Redis，仅一个 Beat；不要让旧 Worker 留在相同默认队列。
+
+检索页沿用平台“任务与日志”面板，可查看检索/AI 辅助的状态、执行日志及操作记录。启动、停止、策略和提示词保存均进入统一操作日志。窄屏默认收起面板，展开时覆盖展示，不挤压检索编辑区。AI 辅助登记在公共 AI 类型表中，复用平台共享槽位与排队；排队期限 900 秒，开始执行后按 Task.started_at 计算恢复期限。模型费率、操作输入和提示词配置在提交时冻结；原始输入只保存在私有调用记录，不进入普通任务接口的配置字段。维护期间停止的付费单次操作不会自动重建调用，应核对原调用结果后决定是否重新提交。
+
+AI 提交返回 202 和 `call_id/task_id`，同一幂等编号在执行/结算中返回同一任务，完成后返回原结果。查询结果在执行/结算中返回 202，完成返回 200，失败返回已保存的错误；断线恢复优先查询已知 `call_id`，未收到提交响应时重放原请求编号。原请求的草稿和模型不会因恢复被替换。不要通过换编号解决网络超时。
 
 启动脚本已包含孤儿任务恢复。手工执行 `reconcile_interrupted_tasks --apply` 必须确认所有 Worker 已停止，否则会将正常执行的任务当作中断处理。检索停止后重试会新建轮次；付费 AI 的不确定结果应复用原 Idempotency-Key 恢复，不换新编号重复生成。
 

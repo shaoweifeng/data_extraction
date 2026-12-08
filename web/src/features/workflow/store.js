@@ -35,6 +35,7 @@ export const useTaskStore = defineStore('task', () => {
     latestAiScreenTask.value = null
     activityLogs.value = []
     taskLogs.value = {}
+    expandedTaskId.value = null
     taskPage.value = 0
     logPage.value = 0
   }
@@ -55,6 +56,10 @@ export const useTaskStore = defineStore('task', () => {
 
       const aiTask = tasks.find((t) => t.task_type === 'ai_screen')
       latestAiScreenTask.value = aiTask || null
+      if (expandedTaskId.value) {
+        await loadTaskLogs(expandedTaskId.value)
+        if (generation !== taskRequestGeneration || activeProjectId.value !== requestedProjectId) return { stale: true }
+      }
 
       return { tasks, aiTask }
     } catch (err) {
@@ -69,15 +74,16 @@ export const useTaskStore = defineStore('task', () => {
       expandedTaskId.value = null
     } else {
       expandedTaskId.value = taskId
-      if (!taskLogs.value[taskId]) {
-        try {
-          const res = await workflowApi.fetchTaskLogs(taskId)
-          taskLogs.value = { ...taskLogs.value, [taskId]: res.data }
-        } catch (err) {
-          console.error('获取日志失败', err)
-        }
-      }
+      await loadTaskLogs(taskId)
     }
+  }
+
+  async function loadTaskLogs(taskId) {
+    const pid = activeProjectId.value
+    try {
+      const res = await workflowApi.fetchTaskLogs(taskId)
+      if (pid === activeProjectId.value) taskLogs.value = { ...taskLogs.value, [taskId]: res.data }
+    } catch (err) { console.error('获取日志失败', err) }
   }
 
   function getLogDisplay(task) {

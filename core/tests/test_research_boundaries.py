@@ -22,9 +22,9 @@ class ResearchRegistrationTests(SimpleTestCase):
                          'ResearchPromptVersion', 'PaymentOrder'}.issubset(names))
         self.assertTrue({'ExtractedEffect', 'MetaAnalysisRun'}.isdisjoint(names))
         loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0063_search_runtime')])
+        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0064_search_task_execution')])
         self.assertIn(('core', '0060_paymentorder'),
-                      loader.graph.forwards_plan(('core', '0063_search_runtime')))
+                      loader.graph.forwards_plan(('core', '0064_search_task_execution')))
 
     def test_search_and_payment_routes_coexist(self):
         self.assertEqual(resolve('/api/research/searches/').func.__module__, 'core.research.api')

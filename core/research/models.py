@@ -117,6 +117,7 @@ class ResearchAICall(models.Model):
     idempotency_key = models.CharField(max_length=160, unique=True, verbose_name='请求幂等键')
     fingerprint = models.CharField(max_length=64, verbose_name='请求指纹')
     action = models.CharField(max_length=40, verbose_name='辅助操作')
+    operation_snapshot = models.JSONField(default=dict, verbose_name='异步操作输入快照')
     model_id = models.CharField(max_length=100, verbose_name='模型')
     status = models.CharField(max_length=24, default='pending', verbose_name='调用状态')
     prompt_sha256 = models.CharField(max_length=64, blank=True, verbose_name='请求正文哈希')

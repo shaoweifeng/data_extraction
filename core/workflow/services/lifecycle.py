@@ -37,6 +37,8 @@ TASK_TRANSITIONS: Mapping[str, Set[str]] = {
     TaskStatus.RUNNING: {
         # Celery 对可重试异常重新排队同一个 Task。
         TaskStatus.PENDING,
+        # Handler admission can defer work after the executor claims delivery.
+        TaskStatus.QUEUING,
         TaskStatus.WAITING_USER,
         TaskStatus.STOPPING,
         TaskStatus.STOPPED,

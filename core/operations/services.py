@@ -291,7 +291,7 @@ def pause_long_running_tasks():
 
     candidates = list(Task.objects.filter(
         status__in=(TaskStatus.QUEUING, TaskStatus.PENDING, TaskStatus.RUNNING),
-        task_type__in=tuple(AI_TASK_TYPES) + ('literature_search', 'search_ai'),
+        task_type__in=tuple(AI_TASK_TYPES) + ('literature_search',),
     ).order_by('created_at'))
     paused, failed = [], []
     for task in candidates:
@@ -313,11 +313,13 @@ def resume_maintenance_tasks():
     """Resume tasks that were cooperatively paused by maintenance."""
     from core.scheduler import TaskScheduler
 
+    # Paid single-shot search calls reconcile their original journal; they must
+    # not automatically create a second provider call when maintenance ends.
     candidates = list(Task.objects.filter(
         status=TaskStatus.STOPPED,
         task_type__in=AI_TASK_TYPES,
         config__paused_by_maintenance=True,
-    ).order_by('created_at'))
+    ).exclude(task_type='search_ai').order_by('created_at'))
     resumed, failed = [], []
     for task in candidates:
         try:

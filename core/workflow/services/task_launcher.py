@@ -74,7 +74,12 @@ def dispatch_step_task(task: Task, step_key: str | None = None) -> Task:
 
     step_key = step_key or task.task_type
     try:
-        if step_key == 'rescreen_ai':
+        if step_key in ('literature_search', 'search_ai'):
+            from core.step_config import get_timeout
+            hard = get_timeout(step_key)
+            result = execute_async_step.apply_async(args=(task.id, step_key, task.project_id),
+                soft_time_limit=hard-10, time_limit=hard)
+        elif step_key == 'rescreen_ai':
             result = execute_async_step.apply_async(args=(task.id, step_key, task.project_id),
                 soft_time_limit=settings.RESCREEN_AI_SOFT_TIME_LIMIT, time_limit=settings.RESCREEN_AI_HARD_TIME_LIMIT)
         elif step_key == 'rescreen_export':
@@ -92,7 +97,7 @@ def dispatch_step_task(task: Task, step_key: str | None = None) -> Task:
             task,
             TaskStatus.FAILED,
             updates={'error_message': f'任务派发失败: {exc}', 'completed_at': timezone.now()},
-            expected_from={TaskStatus.PENDING},
+            expected_from={TaskStatus.PENDING, TaskStatus.QUEUING},
         )
         raise
 

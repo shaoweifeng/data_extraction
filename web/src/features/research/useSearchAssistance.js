@@ -1,9 +1,14 @@
 import { computed, ref } from 'vue'
-import { loadSearchBalance, loadSearchModels, postResearch } from './api'
+import { getResearch, loadSearchBalance, loadSearchModels, postResearch } from './api'
 import { readSession, writeSession } from './searchState'
 
 // Keep uncertain requests across navigation. Reconciliation always replays the SAME key/body.
-export function createSearchAssistance(projectId, userId, api = { loadSearchBalance, loadSearchModels, postResearch }) {
+export function createSearchAssistance(projectId, userId, api = { getResearch, loadSearchBalance, loadSearchModels, postResearch }) {
+  let disposed = false, pollTimer = null, wakePoll = null
+  const wait = () => api.wait ? api.wait() : new Promise(resolve => { wakePoll = resolve; pollTimer = setTimeout(resolve, 1500) })
+  function notifyTasks() {
+    if (!disposed && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('app:tasks-changed', { detail: { projectId } }))
+  }
   const key = `research-ai-v1:${userId}:${projectId}`
   const stored = readSession(key, {})
   const providers = ref([]), modelId = ref(stored.modelId || ''), balance = ref(null)
@@ -37,7 +42,18 @@ export function createSearchAssistance(projectId, userId, api = { loadSearchBala
     if (!request) return null
     busy.value = true; error.value = ''; pending.value = request; save()
     try {
-      const result = await api.postResearch(request.path, request.payload, { headers: { 'Idempotency-Key': request.id } })
+      let result = request.callId
+        ? await api.getResearch(`ai-calls/${request.callId}/`)
+        : await api.postResearch(request.path, request.payload, { headers: { 'Idempotency-Key': request.id } })
+      notifyTasks()
+      const deadline = Date.now() + 120000
+      while (result?.call_id) {
+        request.callId = result.call_id; pending.value = request; save()
+        if (disposed || Date.now() >= deadline) throw Error('AI 任务仍在后台执行，请通过任务与日志查看进度或恢复上次结果。')
+        await wait()
+        if (disposed) throw Error('页面已离开，任务继续在后台执行。')
+        result = await api.getResearch(`ai-calls/${request.callId}/`)
+      }
       pending.value = null; billing.value = result.billing; recovered.value = { request, result }; save()
       return result
     } catch (cause) {
@@ -51,9 +67,15 @@ export function createSearchAssistance(projectId, userId, api = { loadSearchBala
       if ((knownBackendError || rejectedBeforeCall) && !['search_ai_in_progress', 'search_settlement_pending'].includes(code)) {
         pending.value = null; save()
       }
-      error.value = cause.response?.data?.error || '连接中断，结果尚未确认；请恢复上次结果，不要重新生成。'
+      error.value = cause.response?.data?.error || (/\p{Script=Han}/u.test(cause.message || '') ? cause.message : '连接中断，结果尚未确认；请恢复上次结果，不要重新生成。')
       throw cause
-    } finally { busy.value = false; await refreshBalance(); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('app:balance-changed')) }
+    } finally {
+      busy.value = false
+      if (!disposed) {
+        await refreshBalance(); notifyTasks()
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('app:balance-changed'))
+      }
+    }
   }
   async function recover() {
     try {
@@ -62,5 +84,6 @@ export function createSearchAssistance(projectId, userId, api = { loadSearchBala
       if (result) recovered.value = { request, result }
     } catch { /* The shared status bar shows the error and retains uncertain requests. */ }
   }
-  return { providers, modelId, balance, busy, loading, error, billing, pending, recovered, ready, select, load, call, recover }
+  function dispose() { disposed = true; clearTimeout(pollTimer); wakePoll?.() }
+  return { providers, modelId, balance, busy, loading, error, billing, pending, recovered, ready, select, load, call, recover, dispose }
 }

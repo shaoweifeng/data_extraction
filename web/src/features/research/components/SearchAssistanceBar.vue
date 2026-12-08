@@ -13,7 +13,7 @@
     </div>
     <p class="hint">AI 生成、扩词、注释和翻译按所选模型实际用量结算；手工编辑、数据库检索和 MeSH 查询不消耗 AI 积分。</p>
     <div v-if="ai.busy.value || ai.pending.value" class="pending" role="status">
-      <span>{{ ai.busy.value ? 'AI 操作进行中，请勿重复提交。' : '上一次 AI 请求结果尚未确认。' }}</span>
+      <span>{{ ai.busy.value ? 'AI 操作已交给后台任务执行，请勿重复提交。' : '上一次 AI 请求结果尚未确认。' }}{{ ai.pending.value?.callId ? ' 可在任务与日志中查看进度。' : '' }}</span>
       <button v-if="!ai.busy.value" @click="ai.recover()">恢复上次结果</button>
     </div>
     <p v-if="ai.error.value" class="error" role="alert">{{ ai.error.value }}</p>

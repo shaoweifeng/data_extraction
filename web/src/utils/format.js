@@ -20,6 +20,8 @@ export function formatDuration(seconds) {
 /** 任务类型/步骤 key → 中文名 */
 export function getTaskTypeName(taskType) {
   const names = {
+    literature_search: '文献检索',
+    search_ai: 'AI检索辅助',
     reference_parsing: '文献解析',
     deduplication: '文献去重',
     ai_screening: 'AI初筛',
@@ -61,6 +63,8 @@ export function getTaskStatusName(status) {
     completed: '已完成',
     running: '执行中',
     pending: '等待中',
+    queuing: '排队中',
+    stopping: '停止中',
     failed: '失败',
     stopped: '已停止',
   }
@@ -70,6 +74,10 @@ export function getTaskStatusName(status) {
 /** 操作日志类型 → Tailwind 颜色类 */
 export function getLogTypeClass(opType) {
   const map = {
+    task_start_literature_search: 'bg-indigo-500',
+    task_start_search_ai: 'bg-violet-500',
+    search_strategy_save: 'bg-blue-500',
+    search_prompt_save: 'bg-purple-500',
     file_add: 'bg-blue-500',
     file_delete: 'bg-red-500',
     criteria_add: 'bg-green-500',
@@ -93,6 +101,7 @@ export function getLogTypeClass(opType) {
 /** 操作日志对象 → 详情文本 */
 export function getLogDetail(log) {
   const d = log.operation_detail || {}
+  if (['search_strategy_save', 'search_prompt_save'].includes(log.operation_type)) return `版本 #${d.version_id}`
   if (log.operation_type === 'prompt_set')
     return d.use_custom ? `自定义 Prompt（${d.prompt_length || 0} 字符）` : '切换为默认 Prompt'
   if (log.operation_type === 'prompt_reset') return '已重置为默认 Prompt'

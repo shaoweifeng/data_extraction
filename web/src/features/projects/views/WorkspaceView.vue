@@ -15,11 +15,15 @@
         </div>
 
         <template v-else>
-          <ResearchWorkspace
-            v-if="project.currentStage === 'SEARCH'"
-            :key="`search-${project.currentProject?.id}`"
-            :project-id="project.currentProject.id"
-          />
+          <div v-if="project.currentStage === 'SEARCH'" :key="`search-${project.currentProject?.id}`" class="ws-body">
+            <ResearchWorkspace :project-id="project.currentProject.id" />
+            <div class="ws-task-sidebar" :class="{ 'ws-task-sidebar--collapsed': searchSidebarCollapsed }">
+              <button v-if="searchSidebarCollapsed" class="ws-sidebar-expand-btn" title="展开任务面板" aria-label="展开任务面板" @click="searchSidebarCollapsed = false">
+                <i class="fas fa-chevron-left"></i><span class="ws-sidebar-expand-label">任务</span>
+              </button>
+              <TaskSidebar v-else @toggle="searchSidebarCollapsed = true" />
+            </div>
+          </div>
           <!-- ── SCREEN_1：文献初筛（含步骤指示器）── -->
           <template v-else-if="project.currentStage === 'SCREEN_1'">
             <!-- 步骤指示器 -->
@@ -132,7 +136,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/features/projects/store'
 import { useScreeningStore } from '@/features/screening/store'
@@ -172,6 +176,11 @@ const VALID_STAGES = new Set(['SEARCH', 'SCREEN_1', 'SCREEN_2', 'QUALITY', 'EXTR
 
 const loading = ref(true)
 const sidebarCollapsed = ref(false)
+const searchViewport = typeof window !== 'undefined' ? window.matchMedia('(max-width: 1100px)') : null
+const searchSidebarCollapsed = ref(searchViewport?.matches || false)
+const collapseSearchSidebar = event => { if (event.matches) searchSidebarCollapsed.value = true }
+onMounted(() => searchViewport?.addEventListener('change', collapseSearchSidebar))
+onBeforeUnmount(() => searchViewport?.removeEventListener('change', collapseSearchSidebar))
 const qaSidebarCollapsed = ref(false)
 
 // QA 页脚：下一步禁用条件 + 中间提示文字
@@ -393,6 +402,10 @@ watch(
   background: #e2e8f0; border-radius: 999px; flex-shrink: 0;
 }
 .step-line-done { background: linear-gradient(90deg, #10b981, #6366f1); }
+@media (max-width: 1100px) {
+  .search-layout .ws-body { position: relative; }
+  .search-layout .ws-task-sidebar:not(.ws-task-sidebar--collapsed) { position: absolute; inset: 0 0 0 auto; z-index: 30; width: min(280px, 100%); min-width: 0; box-shadow: -8px 0 24px #3341551a; }
+}
 @media (max-width: 700px) {
   .search-layout :deep(.sidebar) { width: 54px; min-width: 54px; }
   .search-layout :deep(.sidebar-project-section) { padding: 10px 6px; }

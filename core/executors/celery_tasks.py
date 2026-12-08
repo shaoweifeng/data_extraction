@@ -23,16 +23,24 @@ from django.db import transaction
 import logging
 
 from core.models import Task
-from core.step_config import get_step_config, is_async_step
+from core.step_config import get_step_config, get_timeout, is_async_step
 from core.workflow.domain.statuses import ProjectStageStatus, TaskStatus
 from core.workflow.services.lifecycle import InvalidStateTransition, transition_task
 from core.ai.features import AI_TASK_TYPES
+from .step_handler import TaskQueueWait, TaskAwaitingSettlement
 
 logger = logging.getLogger(__name__)
 
 
 def _sync_import_batch_terminal_state(task_obj, *, cancelled=False):
     if task_obj:
+        if task_obj.task_type in ('literature_search', 'search_ai'):
+            from core.research.runtime import recover_and_cleanup
+            from core.research.ai import recover_ai_calls
+            if task_obj.task_type == 'literature_search':
+                recover_and_cleanup(task_ids=[task_obj.pk])
+            else:
+                recover_ai_calls(task_ids=[task_obj.pk])
         from core.rescreening.services.exports import finish_task as finish_export
         finish_export(task_obj, cancelled=cancelled)
         from core.rescreening.services.ai_runs import finish_task as finish_rescreen
@@ -67,6 +75,10 @@ def _fail_screening_run_for_task(task_obj):
 
 def _release_credit_reservation(task_obj, *, status='released', reason=''):
     if not task_obj or not getattr(settings, 'BILLING_RESERVATION_ENABLED', False):
+        return
+    if task_obj.task_type == 'search_ai':
+        # Its journal owns settlement/refund, including a recoverable settlement
+        # failure. Generic cleanup must never release an unsettled usage hold.
         return
     try:
         if task_obj.task_type == 'rescreen_ai':
@@ -132,7 +144,8 @@ def execute_async_step(self, task_id: int, step_key: str, project_id: int):
                     slots,
                     user_id=task_obj.created_by_id,
                     user_limit=user_slots,
-                    **({'strict': True} if step_key == 'rescreen_ai' else {}),
+                    **({'strict': True} if step_key in ('rescreen_ai', 'search_ai') else {}),
+                    **({'lease_seconds': get_timeout(step_key)} if step_key == 'search_ai' else {}),
                 )
                 if not acquired:
                     queue_info = get_queue_info(
@@ -214,6 +227,25 @@ def execute_async_step(self, task_id: int, step_key: str, project_id: int):
             return False
         raise RuntimeError("任务执行返回失败状态")
 
+    except TaskQueueWait as exc:
+        try:
+            transition_task(task_obj, TaskStatus.QUEUING,
+                expected_from={TaskStatus.RUNNING})
+        except InvalidStateTransition:
+            task_obj.refresh_from_db()
+            if task_obj.status in (TaskStatus.STOPPING, TaskStatus.STOPPED, TaskStatus.FAILED):
+                return False
+            raise  # A broken lifecycle must not masquerade as cancellation.
+        finally:
+            if executor:
+                executor.logger.info(f'[排队] {exc}')
+                executor.logger.close()
+        raise self.retry(countdown=exc.countdown, max_retries=exc.max_retries)
+    except TaskAwaitingSettlement as exc:
+        if executor:
+            executor.logger.warning(str(exc))
+            executor.logger.close()
+        return False
     except Retry:
         raise
     except Exception as e:
@@ -265,6 +297,12 @@ def execute_async_step(self, task_id: int, step_key: str, project_id: int):
         logger.error(f"[Celery] 任务最终失败: task_id={task_id}, error={str(e)}")
         raise
 
+    except BaseException:
+        # A killed/interrupted worker leaves its journal for recovery, but must
+        # detach the file handler when the process is still able to unwind.
+        if executor:
+            executor.logger.close()
+        raise
     finally:
         # 无论成功/失败/停止，都归还槽位
         if slot_acquired and step_key in AI_TASK_TYPES and slots > 0:
@@ -321,10 +359,15 @@ def check_task_timeout(self):
 
                 # Stop an expired rescreen worker before recovering its journal;
                 # otherwise a late live response could arrive after settlement.
-                if task.task_type == 'rescreen_ai' and task.celery_task_id:
+                if task.task_type in ('rescreen_ai', 'search_ai', 'literature_search') and task.celery_task_id:
                     from platform_backend.celery import app as celery_app
-                    celery_app.control.revoke(task.celery_task_id, terminate=True)
-                if task.task_type in ('rescreen_ai', 'rescreen_export'):
+                    try:
+                        celery_app.control.revoke(task.celery_task_id, terminate=True)
+                    except Exception as exc:
+                        # Threads pools may not support terminate. The terminal
+                        # Task fence still rejects late writes/user charges.
+                        logger.warning('[超时] 撤销 worker 未完成，继续恢复任务日志 task=%s: %s', task.pk, exc)
+                if task.task_type in ('rescreen_ai', 'rescreen_export', 'search_ai', 'literature_search'):
                     _sync_import_batch_terminal_state(task)
                 _release_credit_reservation(
                     task,
@@ -333,7 +376,7 @@ def check_task_timeout(self):
                 )
 
                 # 撤销Celery任务
-                if task.celery_task_id and task.task_type != 'rescreen_ai':
+                if task.celery_task_id and task.task_type not in ('rescreen_ai', 'search_ai', 'literature_search'):
                     from celery import Celery
                     app = Celery('platform_backend')
                     app.control.revoke(task.celery_task_id, terminate=True)

@@ -17,6 +17,16 @@ from copy import deepcopy
 # ============================================================================
 
 STEP_CONFIGURATIONS = {
+    "literature_search": {
+        "name": "文献检索", "stage_key": "SEARCH", "execution_mode": "async",
+        "task_scoped": True, "reuse_task_workspace": True, "dependencies": [], "timeout": 3630,
+        "retry_policy": {"max_retries": 0},
+    },
+    "search_ai": {
+        "name": "AI检索辅助", "stage_key": "SEARCH", "execution_mode": "async",
+        "task_scoped": True, "reuse_task_workspace": True, "dependencies": [], "timeout": 105,
+        "retry_policy": {"max_retries": 0},
+    },
     # ========================================================================
     # 阶段1: 文献检索（手动）
     # ========================================================================
@@ -520,7 +530,10 @@ STAGE_DEFINITIONS = [
         "stage_key": "SEARCH",
         "name": "文献检索",
         "order": 10,
-        "steps": []
+        "steps": [
+            {"step_key": "literature_search", "name": "文献检索", "order": 10, "can_skip": True},
+            {"step_key": "search_ai", "name": "AI检索辅助", "order": 20, "can_skip": True},
+        ]
     },
     {
         "stage_key": "SCREEN_1",
@@ -743,6 +756,10 @@ def get_timeout(step_key: str) -> int:
     Returns:
         超时秒数，None表示无限制
     """
+    if step_key in ('literature_search', 'search_ai'):
+        from core.research.limits import budget
+        limits = budget()
+        return limits['run_seconds'] + 30 if step_key == 'literature_search' else limits['ai_seconds'] + 60
     if step_key == 'rescreen_ai':
         from django.conf import settings
         return settings.RESCREEN_AI_HARD_TIME_LIMIT

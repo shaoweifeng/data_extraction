@@ -42,8 +42,9 @@ class AllSearchApiTests(TestCase):
         self.project=Project.objects.create(name='All search',owner=self.user)
         self.client=APIClient();self.client.force_authenticate(self.user)
 
-    @patch('core.research.api.search_task.delay')
+    @patch('core.executors.celery_tasks.execute_async_step.apply_async')
     def test_default_is_all_and_cancel_queued_job(self, delay):
+        delay.return_value.id = 'test-search-delivery'
         response=self.client.post('/api/research/searches/',dict(project_id=self.project.pk,source='pubmed',query='asthma'),format='json')
         self.assertEqual(response.status_code,202)
         self.assertEqual(response.data['limit'],0)
@@ -52,8 +53,9 @@ class AllSearchApiTests(TestCase):
         self.assertEqual(cancelled.data['status'],'cancelled')
 
     @patch('core.research.search.request')
-    @patch('core.research.api.search_task.delay')
+    @patch('core.executors.celery_tasks.execute_async_step.apply_async')
     def test_preview_default_cap_and_binding_to_full_run(self, delay, request):
+        delay.return_value.id = 'test-search-preview'
         endpoint = '/api/research/searches/'
         payload = dict(project_id=self.project.pk, source='europe_pmc', query='asthma')
         oversized = self.client.post(endpoint, {**payload, 'preview': True, 'limit': 201}, format='json')

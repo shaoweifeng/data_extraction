@@ -16,6 +16,10 @@ class WorkspaceManager:
 
     def prepare(self) -> Path:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        from core.step_config import STEP_CONFIGURATIONS
+        if STEP_CONFIGURATIONS.get(self.step_key, {}).get('reuse_task_workspace'):
+            from core.models import Task
+            timestamp = Task.objects.only('created_at').get(pk=self.task_id).created_at.strftime('%Y%m%d_%H%M%S')
         workspace = (
             Path(settings.BASE_DIR)
             / 'workspaces'

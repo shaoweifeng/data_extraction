@@ -190,14 +190,14 @@ class SingleConceptTests(SimpleTestCase):
 
 
 class SingleConceptApiTests(StrategyApiTests):
-    @patch('core.research.ai.execute_ai', side_effect=lambda **kw: kw['operation']())
+    @patch('core.research.ai.execute_ai', return_value={'call_id': 1, 'task_id': 2, 'status': 'pending'})
     @patch('core.research.strategy.suggest')
     def test_group_generation_is_project_scoped(self, suggest_mock, metered):
-        suggest_mock.return_value={'groups':[]}
         data={'project_id':self.project.pk,'topic':'示例主题','concept':'认知功能'}
         response=self.client.post('/api/research/strategies/suggest-group/',data,format='json')
-        self.assertEqual(response.status_code,200)
-        suggest_mock.assert_called_once_with('示例主题',concept='认知功能')
+        self.assertEqual(response.status_code,202)
+        self.assertEqual(metered.call_args.kwargs['operation_snapshot']['payload']['concept'], '认知功能')
+        suggest_mock.assert_not_called()
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.post('/api/research/strategies/suggest-group/',data,format='json').status_code,403)
-        self.assertEqual(suggest_mock.call_count,1)
+        self.assertEqual(metered.call_count,1)

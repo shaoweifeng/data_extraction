@@ -2,6 +2,7 @@ from django.urls import path
 from . import api
 
 urlpatterns = [
+    path('ai-calls/<int:call_id>/', api.ai_call_detail),
     path('prompts/', api.prompt_settings),
     path('prompts/<str:action>/', api.prompt_debug),
     path('strategies/', api.strategies),

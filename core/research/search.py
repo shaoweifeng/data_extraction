@@ -85,7 +85,7 @@ def pubmed_batches(get, query, result, all_records, limit):
             yield ids[i:i+100]
 
 
-def run_search(run):
+def run_search(run, *, reporter=None):
     """Retrieve all by default, commit progress per page, never label truncation complete."""
     responses = []
     from .limits import budget
@@ -178,6 +178,8 @@ def run_search(run):
                 'limit': run.limit, 'coverage': 'all_results' if all_records else 'sample',
                 'heartbeat': timezone.now().isoformat(), 'network_bytes': received_bytes}
             persist_page(run, new_rows)
+            if reporter:
+                reporter.update_progress(run.retrieved, max(1, min(target_count, run.total)), '条题录')
             seen.update(r['identifier'] for r in new_rows)
             if len(seen) >= min(target_count, run.total):
                 break

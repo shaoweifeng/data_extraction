@@ -31,8 +31,11 @@ def read_task_logs(task_id: int, last_n: int = 200) -> dict:
             }
         except Exception as e:
             return {'log_content': f'读取日志失败: {e}', 'total_lines': 0, 'returned_lines': 0}
+    empty = ('任务等待公共执行器认领，日志将在开始执行后生成。' if task.status in ('pending', 'queuing') else
+        '任务正在初始化，日志即将生成...' if task.status == 'running' else
+        task.error_message or '任务已结束，未产生执行日志。')
     return {
-        'log_content': task.logs or '任务正在初始化，日志即将生成...',
+        'log_content': task.logs or empty,
         'total_lines': 0,
         'returned_lines': 0,
     }

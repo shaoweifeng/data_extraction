@@ -298,8 +298,9 @@ class SearchMetadataIntegrationTests(TestCase):
         self.assertEqual(retry.data['batch_id'], batch.pk)
         self.assertEqual(ReferenceImportBatch.objects.count(), 1)
 
-    @patch('core.research.api.search_task.delay')
+    @patch('core.executors.celery_tasks.execute_async_step.apply_async')
     def test_saved_strategy_snapshot_is_project_scoped_and_immutable(self, delay):
+        delay.return_value.id = 'test-search-snapshot'
         strategy = SearchStrategy.objects.create(project=self.project, snapshot={'query': 'evidence', 'groups': ['original']})
         payload = dict(project_id=self.project.pk, source='pubmed', query='evidence', strategy_id=strategy.pk)
         response = self.client.post('/api/research/searches/', payload, format='json')

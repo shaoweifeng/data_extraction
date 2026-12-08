@@ -1,5 +1,8 @@
 """Real MySQL row-lock checks. The opt-in settings use no business DB credentials."""
 import copy
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 from unittest import skipUnless
@@ -11,7 +14,7 @@ from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, override_settings
 from core.models import Project
 from core.models_billing import CreditTransaction, ModelBillingRate
-from core.research.ai import execute_ai, call_ai
+from core.research.ai import execute_ai
 from core.research.errors import ResearchError
 from core.research.models import LiteratureSearch, LiteratureRecord, ResearchAICall, SearchResourceLock
 from core.research.runtime import create_search, claim_search, persist_page
@@ -26,8 +29,15 @@ from core.tests.test_search_runtime import usage
                    BILLING_RESERVATION_ENABLED=True)
 class SearchMySQLConcurrencyTests(TransactionTestCase):
     def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix='search-mysql-public-tasks-')
+        self.addCleanup(directory.cleanup)
+        paths = override_settings(BASE_DIR=Path(directory.name), MEDIA_ROOT=Path(directory.name)/'media')
+        paths.enable(); self.addCleanup(paths.disable)
         self.user = get_user_model().objects.create_user('search-mysql-owner')
         self.projects = [Project.objects.create(name=f'检索并发 {i}', owner=self.user) for i in range(2)]
+        from core.services.project_service import initialize_project
+        for project in self.projects:
+            initialize_project(project, self.user)
         for key in ('admission', 'storage', 'ai-admission'):
             SearchResourceLock.objects.get_or_create(key=key)
 
@@ -98,25 +108,30 @@ class SearchMySQLConcurrencyTests(TransactionTestCase):
             if not release.wait(15): raise RuntimeError('测试未释放 Provider')
             return '{"exercise":"运动"}', usage()
         def operation(user, project):
-            def parse():
-                import json
-                response, _, _ = call_ai('Translate exercise')
-                return {'annotations':json.loads(response)}
             return execute_ai(user=user, project=project, action='annotate', payload={'terms':['exercise']},
-                              operation=parse, request_key='same-request')
+                operation_snapshot={'payload': {'terms': ['exercise']}}, request_key='same-request')
         with patch('core.research.ai.provider_is_configured', return_value=True), \
              patch('core.research.ai.slots.try_acquire', return_value=True), \
              patch('core.research.ai.slots.release'), \
+             patch('core.executors.celery_tasks.execute_async_step.apply_async', return_value=SimpleNamespace(id='mysql-test-worker')) as dispatch, \
              patch('core.research.ai._invoke_provider', side_effect=provider) as called:
+            accepted = self.race([self.projects[0].pk]*2, operation)
+            self.assertEqual(accepted[0]['call_id'], accepted[1]['call_id'])
+            dispatch.assert_called_once()
+            from core.executors.celery_tasks import execute_async_step
+            def execute(user, project):
+                return execute_async_step.run(accepted[0]['task_id'], 'search_ai', project.pk)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                first = pool.submit(self.thread, self.projects[0].pk, operation)
+                first = pool.submit(self.thread, self.projects[0].pk, execute)
                 try:
                     self.assertTrue(entered.wait(10))
                     second = pool.submit(self.thread, self.projects[0].pk, operation).result(timeout=10)
-                    self.assertEqual(second, ('search_ai_in_progress',409))
+                    self.assertEqual(second['call_id'], accepted[0]['call_id'])
+                    duplicate = pool.submit(self.thread, self.projects[0].pk, execute).result(timeout=10)
+                    self.assertFalse(duplicate)
                 finally: release.set()
                 response = first.result(timeout=15)
-        self.assertIsInstance(response, dict, response)
+        self.assertTrue(response)
         self.assertEqual(called.call_count, 1)
         self.assertEqual(ResearchAICall.objects.get().status, 'completed')
         self.assertEqual(CreditTransaction.objects.filter(txn_type='consume').count(), 1)
