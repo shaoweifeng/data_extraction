@@ -50,6 +50,7 @@ router.register(r'screening-imports', api.ScreeningImportViewSet, basename='scre
 
 urlpatterns = [
     path('payments/', include('core.payments.urls')),
+    path('research/', include('core.research.urls')),
     path('fulltext/', include('core.fulltext.urls')),
     path('rescreening/', include('core.rescreening.urls')),
     path('health/live/', health_live, name='health_live'),

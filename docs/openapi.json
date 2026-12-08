@@ -16,9 +16,537 @@
     {"name": "Billing"},
     {"name": "Operations"},
     {"name": "Feedback"},
+    {"name": "Literature Search"},
     {"name": "External Images"}
   ],
   "paths": {
+    "/research/searches/": {
+      "get": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "分页读取项目检索任务",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "创建预览或获取任务",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "202": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/research/searches/{run_id}/": {
+      "parameters": [
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "读取检索任务及分页题录",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        }
+      }
+    },
+    "/research/searches/{run_id}/cancel/": {
+      "parameters": [
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "停止检索，保留已获取记录",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        }
+      }
+    },
+    "/research/searches/{run_id}/retry/": {
+      "parameters": [
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "创建新的重试检索任务",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "202": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        }
+      }
+    },
+    "/research/searches/{run_id}/export/": {
+      "parameters": [
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "下载 RIS 或 NBIB 题录",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "初筛衔接待阶段 2 完成",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          }
+        }
+      }
+    },
+    "/research/strategies/": {
+      "get": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "读取策略历史和字段定义",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "保存策略版本",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "201": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/research/strategies/{action}/": {
+      "parameters": [
+        {
+          "name": "action",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "compile",
+              "preview",
+              "mesh",
+              "verify-mesh",
+              "suggest",
+              "suggest-group",
+              "annotate",
+              "translate-terms"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "编译策略、预检、MeSH 查询/核验或 AI 辅助",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/research/prompts/": {
+      "get": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "研究者/管理员读取提示词版本",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "研究者/管理员保存提示词",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "201": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/research/prompts/{action}/": {
+      "parameters": [
+        {
+          "name": "action",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "render",
+              "test"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Literature Search"
+        ],
+        "summary": "研究者/管理员预览或测试提示词",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "输入或任务状态不正确"
+          },
+          "403": {
+            "description": "未登录或项目/角色权限不足"
+          },
+          "404": {
+            "description": "资源不存在或不可见"
+          },
+          "409": {
+            "description": "已有任务运行或状态冲突"
+          },
+          "503": {
+            "description": "阶段能力未就绪、后台不可用或平台维护"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/register/": {
       "post": {
         "tags": ["Auth"],

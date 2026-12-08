@@ -1,0 +1,129 @@
+<template>
+  <section class="migration">
+    <div class="migration-header">
+      <div><h2>更多数据库检索式迁移</h2><p>沿用设计页的概念组、布尔逻辑和研究类型，生成各数据库的检索草案。</p></div>
+      <button @click="emit('edit')">返回设计检索式</button>
+    </div>
+    <p v-if="!draft" role="status">请先完成有效的检索策略。</p>
+    <div>
+      <p v-if="draft" class="guidance">中文库逐条翻译为中文检索词，保留概念组和布尔逻辑。PubMed 专属字段与主题词需在目标库核对，研究类型按自由词近似迁移。</p>
+      <button v-if="draft" :disabled="translating" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
+      <p v-if="translationError" role="alert">{{ translationError }}</p>
+      <div class="migration-grid">
+        <article v-for="item in results" :key="item.key">
+          <div class="migration-header">
+            <h3>{{ item.label }}</h3>
+            <button v-if="item.query" @click="copy(item)">{{ copiedKey === item.key ? '已复制' : '复制检索式' }}</button>
+          </div>
+          <div class="links">
+            <a :href="item.searchUrl" target="_blank" rel="noopener noreferrer">打开{{ item.label }}检索入口 ↗</a>
+            <a v-if="item.help !== item.searchUrl" :href="item.help" target="_blank" rel="noopener noreferrer">检索说明</a>
+          </div>
+          <p v-if="item.key === 'sinomed'" class="entry-note">进入首页后选择「高级检索」。</p>
+          <pre v-if="item.query" :id="`migration-query-${item.key}`" tabindex="0">{{ item.query }}</pre>
+          <p v-else-if="item.error" role="alert">{{ item.error }}</p>
+          <p v-if="copyErrorKey === item.key" role="status">浏览器禁止自动复制，已选中检索式。请按 ⌘C 或 Ctrl+C。</p>
+        </article>
+      </div>
+      <p v-if="copiedKey" class="sr-only" role="status">检索式已复制。</p>
+    </div>
+  </section>
+</template>
+
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { dateFields, migrationTargets, translateQuery } from '../strategy'
+
+import { postResearch } from '../api'
+const props = defineProps({ draft: { type: Object, default: null }, projectId: Number })
+const translations = ref(null), translating = ref(false), translationError = ref('')
+watch(() => props.draft, () => { translations.value = null; translationError.value = '' })
+async function generateChinese() {
+  const draft = props.draft
+  translating.value = true
+  translationError.value = ''
+  try {
+    const result = {}
+    for (const [index, group] of draft.groups.entries()) {
+      if (!group.enabled) continue
+      const terms = [...new Set(group.terms.filter(term => !dateFields.has(group.free_field || term.field) || term.field === 'Mesh')
+        .map(term => term.text.trim()).filter(text => !/[\u3400-\u9fff]/.test(text)))]
+      if (!terms.length) continue
+      const response = await postResearch('strategies/translate-terms/', {
+        project_id: props.projectId, definition: group.definition || '', terms,
+      })
+      result[group.group_id || `G${index + 1}`] = response.translations
+    }
+    if (draft === props.draft) translations.value = result
+  } catch (cause) {
+    if (draft === props.draft) translationError.value = cause.response?.data?.error || '中文检索词翻译失败，请重试。'
+  } finally {
+    translating.value = false
+  }
+}
+const emit = defineEmits(['edit'])
+const copiedKey = ref(''), copyErrorKey = ref('')
+const results = computed(() => props.draft ? migrationTargets.map(item => {
+  if (item.chinese && !translations.value) return item
+  try {
+    return { ...item, query: translateQuery(props.draft, item.key, translations.value || {}) }
+  } catch (cause) {
+    return { ...item, error: cause.message }
+  }
+}) : migrationTargets)
+function copyWithSelection(text) {
+  const input = document.createElement('textarea')
+  input.value = text
+  input.readOnly = true
+  input.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none'
+  const trigger = document.activeElement
+  document.body.appendChild(input)
+  try {
+    input.select()
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    input.remove()
+    trigger?.focus()
+  }
+}
+async function copy(item) {
+  copiedKey.value = ''
+  copyErrorKey.value = ''
+  try {
+    await navigator.clipboard.writeText(item.query)
+    copiedKey.value = item.key
+    return
+  } catch {
+    if (copyWithSelection(item.query)) {
+      copiedKey.value = item.key
+      return
+    }
+  }
+  const query = document.getElementById(`migration-query-${item.key}`)
+  query.focus()
+  const range = document.createRange()
+  range.selectNodeContents(query)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  copyErrorKey.value = item.key
+}
+</script>
+
+<style scoped>
+.migration { padding: 22px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; }
+.migration-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+h2, h3 { font-weight: 700; }
+.migration-header p, .guidance { color: #64748b; font-size: .875rem; }
+.guidance { margin: 14px 0; }
+.migration-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+article { min-width: 0; border: 1px solid #e2e8f0; padding: 14px; border-radius: 9px; }
+.links { display: flex; flex-wrap: wrap; gap: 12px; }
+.entry-note { font-size: .8rem; color: #64748b; }
+a { color: #5746bb; font-size: .8rem; }
+pre { background: #f8f9fc; padding: 10px; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 250px; overflow: auto; font-size: .8rem; }
+button { border: 1px solid #dfe3ee; border-radius: 8px; padding: 6px 10px; font-size: .85rem; }
+@media (max-width: 700px) { .migration-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>

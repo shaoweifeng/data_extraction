@@ -19,6 +19,7 @@ _ALWAYS_ALLOWED_PREFIXES = (
 )
 
 _DRAIN_BLOCKED_PREFIXES = (
+    '/api/research/',
     '/api/qa/refs/import/',
     '/api/qa/refs/upload/',
     '/api/qa/eval/start/',
@@ -29,6 +30,8 @@ _DRAIN_BLOCKED_PREFIXES = (
 
 def _starts_new_work(request):
     path = request.path
+    if request.method == 'POST' and path.startswith('/api/research/searches/') and path.endswith('/cancel/'):
+        return False
     if request.method == 'DELETE':
         return True
     if request.method not in ('POST', 'PUT', 'PATCH'):

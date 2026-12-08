@@ -18,6 +18,7 @@ app.autodiscover_tasks()
 # 显式加载不在标准 tasks.py 路径下的任务模块
 app.autodiscover_tasks(['core.executors'], related_name='celery_tasks')
 app.autodiscover_tasks(['core.payments'])
+app.autodiscover_tasks(['core.research'])
 
 @app.task(bind=True, ignore_result=True)
 def debug_task(self):

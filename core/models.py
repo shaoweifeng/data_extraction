@@ -1309,3 +1309,4 @@ from core.fulltext import models as _fulltext_models  # noqa: E402,F401
 from core.rescreening import models as _rescreening_models  # noqa: E402,F401
 
 from core.payments import models as _payment_models  # noqa: E402,F401
+from core.research import models as _research_models  # noqa: E402,F401
