@@ -174,6 +174,24 @@ class PaymentTests(TestCase):
         self.assertIn('尚未配置',response.data['error'])
 
 
+class PaymentReconciliationTaskTests(TestCase):
+    def test_periodic_reconciliation_orders_unchecked_first_and_caps_batch_without_real_calls(self):
+        from datetime import timedelta
+        from core.payments.tasks import reconcile_orders
+        user=get_user_model().objects.create_user('payment-periodic-test')
+        now=timezone.now()
+        rows=[]
+        for i in range(23):
+            rows.append(PaymentOrder.objects.create(user=user,request_key=f'periodic-{i}',
+                product_snapshot={},amount='0.01',app_id='test-app',seller_id='test-seller',
+                expires_at=now+timedelta(hours=1),status='paid' if i%2 else 'pending',
+                checked_at=None if i>=3 else now))
+        with patch('core.payments.tasks.ensure_configured'), patch('core.payments.tasks.reconcile') as reconcile:
+            result=reconcile_orders.run()
+        self.assertEqual(result,{'checked':20,'configured':True})
+        self.assertEqual([call.args[0].pk for call in reconcile.call_args_list],[row.pk for row in rows[3:]])
+
+
 class AlipayKeyFormatTests(TestCase):
     @classmethod
     def setUpClass(cls):

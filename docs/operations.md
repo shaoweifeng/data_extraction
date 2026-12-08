@@ -75,7 +75,7 @@ python manage.py migrate
 
 ## 启动检查
 
-先激活项目虚拟环境；启停脚本使用当前 `PATH` 中的 `python`、`celery` 和 `gunicorn`，不要求虚拟环境位于项目目录。本地构建模式执行 `./start.sh`。服务器无 Node 环境执行 `./start.sh --no-build`，该模式直接使用版本库中的 `web/dist`。上线前至少确认：
+先激活项目虚拟环境；启停脚本使用当前 `PATH` 中的 `python`、`celery` 和 `gunicorn`，不要求虚拟环境位于项目目录。本地构建模式执行 `./start.sh`。服务器无 Node 环境执行 `./start.sh --no-build` 前，须部署与当前源码提交匹配的 `web/dist` 构建产物；该模式不会重新构建前端。上线前至少确认：
 
 ```bash
 bash -n start.sh
@@ -187,6 +187,8 @@ python manage.py maintenance normal
 git pull
 pip install -r requirements.txt
 python manage.py migrate
+npm --prefix web ci
+npm --prefix web run build
 ./start.sh -d --no-build
 ```
 
@@ -330,3 +332,8 @@ python manage.py backfill_rescreen_pdf_bibliography --project-id 71 --apply
 ## 支付宝在线支付
 
 部署与配置统一见 [支付宝支付部署说明](alipay-payment-setup.md)。0059/0060 迁移完成后填好 APPID、商户 PID、应用私钥及支付宝公钥，重启 Django、Worker 和 Beat。收款通知需允许公网匿名 POST；仅通知接口豁免 CSRF。禁止把私钥提交到仓库或前端。
+
+
+## 文献检索部署
+
+检索源码已接入项目工作区；生成文件不随此次合入。配置默认值、0061～0063 迁移、前端产物部署、只读 `check_search_runtime` 命令及回滚边界见 [文献检索部署与验收](./literature-search-operations.md)。不要只更新源码后沿用旧 `web/dist`，也不要在在线 Worker 正常运行时执行强制孤儿任务恢复。

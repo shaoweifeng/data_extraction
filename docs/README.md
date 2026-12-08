@@ -18,6 +18,7 @@
 
 | 文档 | 用途 | 维护时机 |
 |---|---|---|
+| [literature-search-operations.md](./literature-search-operations.md) | 检索配置、迁移/构建、只读部署检查及人工验收 | 检索部署行为或预算变化时 |
 | [operations.md](./operations.md) | 启停、维护模式、备份和故障恢复 | 部署方式或运维命令变化时 |
 | [account-production-readiness.md](./account-production-readiness.md) | 注册与账户现状、全部外部配置、生产上线验收 | 账户功能、域名、邮件、主体或上线状态变化时 |
 | [commercialization-roadmap.md](./commercialization-roadmap.md) | 收费试点、自助支付和机构化路线 | 商业模式、价格或支付范围确定后 |

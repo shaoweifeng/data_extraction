@@ -1,6 +1,6 @@
 export function validateTerm(text) {
   if (typeof text !== 'string' || !text.trim() || text.trim().length > 200) throw Error('词条需为 1–200 字符')
-  if (/["\[\]()\\\n\r\x00-\x1f]/.test(text)) throw Error('只填写词语，不要加入引号、括号、布尔表达式或字段标签')
+  if (/["[\]()\\]/.test(text) || [...text].some(char => char.charCodeAt(0) < 32)) throw Error('只填写词语，不要加入引号、括号、布尔表达式或字段标签')
   return text.trim()
 }
 export const termKey = term => `${term.field}:${term.text.trim().toLowerCase()}`

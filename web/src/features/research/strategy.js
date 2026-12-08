@@ -99,7 +99,7 @@ export function translateQuery(draft, target, translations = {}) {
     const parts = group.terms.flatMap(term => {
       const text = term.text.trim()
       const tag = term.field === 'Mesh' ? 'Mesh' : group.free_field || term.field
-      if (!text || /["\[\]()<>{}\\]/.test(text)) throw Error('请检查词条中的空值或特殊字符。')
+      if (!text || /["[\]()<>{}\\]/.test(text)) throw Error('请检查词条中的空值或特殊字符。')
       if (dateFields.has(tag)) return []
       if (target === 'cochrane' && tag === 'Mesh' && term.mesh_uri) return [`[mh "${text}"]`]
       if (!usesChinese) return [field(`"${text}"`, tag === 'ti')]
@@ -107,7 +107,7 @@ export function translateQuery(draft, target, translations = {}) {
       const zh = /[\u3400-\u9fff]/.test(text) ? text :
         Object.hasOwn(translated || {}, text) ? translated[text]?.trim() : ''
       const identifier = zh === text && /^[A-Z0-9][A-Z0-9-]{1,19}$/.test(text)
-      if (!zh || (!identifier && !/[\u3400-\u9fff]/.test(zh)) || /["\[\]()<>{}\\，。；：、？！\n\r]/.test(zh)) {
+      if (!zh || (!identifier && !/[\u3400-\u9fff]/.test(zh)) || /["[\]()<>{}\\，。；：、？！\n\r]/.test(zh)) {
         throw Error(`缺少可用的中文检索词译名：${text}`)
       }
       return [field(`"${zh}"`, tag === 'ti')]

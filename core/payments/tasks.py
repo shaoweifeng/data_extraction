@@ -14,7 +14,7 @@ def reconcile_orders():
         return {'checked':0, 'configured':False}
     count = 0
     from django.db.models import F
-    for order in PaymentOrder.objects.filter(status__in=('pending','paid')).order_by(F('checked_at').asc(nulls_first()), 'pk')[:20]:
+    for order in PaymentOrder.objects.filter(status__in=('pending','paid')).order_by(F('checked_at').asc(nulls_first=True), 'pk')[:20]:
         try:
             reconcile(order)
             count += 1
