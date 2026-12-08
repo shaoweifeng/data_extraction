@@ -103,6 +103,8 @@ class TaskScheduler:
         Returns:
             创建的任务对象
         """
+        if step_key in ('literature_search', 'search_ai'):
+            raise ValueError('请通过文献检索页面的专用接口启动任务。')
         if step_key in ('rescreen_import', 'rescreen_pdf', 'rescreen_fetch', 'rescreen_ai', 'rescreen_export'):
             raise ValueError('请通过复筛页面的专用接口启动任务。')
         config = get_step_config(step_key)
@@ -195,6 +197,10 @@ class TaskScheduler:
         """
         task = Task.objects.get(id=task_id, project=self.project)
 
+        if task.task_type in ('literature_search', 'search_ai'):
+            from core.research.runtime import stop_platform_task
+            return stop_platform_task(task)
+
         if task.status not in (TaskStatus.QUEUING, TaskStatus.RUNNING, TaskStatus.PENDING):
             return False
 
@@ -261,6 +267,8 @@ class TaskScheduler:
         """
         import time as _time
         old_task = Task.objects.get(id=task_id, project=self.project)
+        if old_task.task_type in ('literature_search', 'search_ai'):
+            raise ValueError('检索任务请在检索页面开始新一轮；AI 辅助须使用新的请求编号重试。')
         if old_task.task_type == 'rescreen_ai':
             from core.rescreening.services.ai_runs import retry_run
             run = retry_run(run_id=old_task.config['rescreen_run_id'], user=old_task.created_by,

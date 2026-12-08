@@ -291,7 +291,7 @@ def pause_long_running_tasks():
 
     candidates = list(Task.objects.filter(
         status__in=(TaskStatus.QUEUING, TaskStatus.PENDING, TaskStatus.RUNNING),
-        task_type__in=AI_TASK_TYPES,
+        task_type__in=tuple(AI_TASK_TYPES) + ('literature_search', 'search_ai'),
     ).order_by('created_at'))
     paused, failed = [], []
     for task in candidates:
@@ -343,10 +343,26 @@ def reconcile_interrupted_tasks(*, apply=False):
             'project_id': task.project_id,
             'type': task.task_type,
             'status': task.status,
-            'action': 'pause_for_resume' if resumable else 'mark_failed',
+            'action': ('recover_search_journal' if task.task_type in ('literature_search', 'search_ai') else
+                       'pause_for_resume' if resumable else 'mark_failed'),
         }
         report['found'].append(item)
         if not apply:
+            continue
+
+        if task.task_type in ('literature_search', 'search_ai'):
+            item['action'] = 'recover_search_journal'
+            if task.task_type == 'literature_search':
+                from core.research.runtime import recover_and_cleanup
+                recover_and_cleanup(task_ids=[task.pk])
+            else:
+                from core.research.ai import recover_ai_calls
+                recover_ai_calls(task_ids=[task.pk])
+            task.refresh_from_db()
+            if task.status not in (TaskStatus.RUNNING, TaskStatus.STOPPING):
+                report['repaired'].append(item)
+            else:
+                item['error'] = '检索调用仍待恢复，请检查账本日志；后台将继续核对。'
             continue
 
         config = dict(task.config or {})

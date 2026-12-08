@@ -18,6 +18,8 @@ from .models import LiteratureSearch
 
 
 def validate_exportable(run):
+    if run.status == 'expired':
+        raise ResearchError('检索结果已到保留期限，请重新执行检索。', code='search_results_expired', status=410)
     if run.provenance.get('purpose') == 'preview':
         raise ResearchError('预览不能下载或转入初筛，请先全量获取。')
     if run.status not in ('completed', 'partial') or not run.retrieved:

@@ -1,6 +1,6 @@
 """Read-only search audit: original responses and imported snapshots are never edited here."""
 from django.contrib import admin
-from .models import LiteratureSearch, LiteratureRecord, SearchStrategy, ResearchPromptVersion
+from .models import LiteratureSearch, LiteratureRecord, SearchStrategy, ResearchPromptVersion, ResearchAICall
 
 
 class SearchAuditAdmin(admin.ModelAdmin):
@@ -29,7 +29,7 @@ class LiteratureSearchAdmin(SearchAuditAdmin):
     @admin.display(description='执行状态', ordering='status')
     def status_label(self, obj):
         return {'pending': '待执行', 'running': '运行中', 'completed': '已完成',
-                'partial': '部分完成', 'failed': '失败', 'cancelled': '已停止'}.get(obj.status, obj.status)
+                'partial': '部分完成', 'failed': '失败', 'cancelled': '已停止', 'expired': '已过保留期'}.get(obj.status, obj.status)
 
 
 @admin.register(LiteratureRecord)
@@ -46,3 +46,9 @@ class SearchStrategyAdmin(SearchAuditAdmin):
 @admin.register(ResearchPromptVersion)
 class ResearchPromptVersionAdmin(SearchAuditAdmin):
     list_display = ['id', 'project', 'created_by', 'created_at']
+
+
+@admin.register(ResearchAICall)
+class ResearchAICallAdmin(SearchAuditAdmin):
+    list_display = ['id', 'project', 'user', 'action', 'model_id', 'status', 'created_at']
+    list_filter = ['status', 'model_id', 'action']

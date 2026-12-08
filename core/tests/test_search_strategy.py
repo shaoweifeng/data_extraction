@@ -63,7 +63,7 @@ class StrategyTests(SimpleTestCase):
             d = draft(); d['groups'][0]['terms'][0]['text'] = text
             with self.assertRaises(ResearchError): compile_strategy(d)
 
-    @patch('core.research.strategy.requests.get')
+    @patch('core.research.network.bounded_get')
     def test_mesh_official_only_and_failure(self, get):
         cache.clear()
         get.return_value = Mock(json=lambda: [{'label': 'Exercise', 'resource': 'http://id.nlm.nih.gov/mesh/D015444'},
@@ -190,8 +190,9 @@ class SingleConceptTests(SimpleTestCase):
 
 
 class SingleConceptApiTests(StrategyApiTests):
+    @patch('core.research.ai.execute_ai', side_effect=lambda **kw: kw['operation']())
     @patch('core.research.strategy.suggest')
-    def test_group_generation_is_project_scoped(self, suggest_mock):
+    def test_group_generation_is_project_scoped(self, suggest_mock, metered):
         suggest_mock.return_value={'groups':[]}
         data={'project_id':self.project.pk,'topic':'示例主题','concept':'认知功能'}
         response=self.client.post('/api/research/strategies/suggest-group/',data,format='json')

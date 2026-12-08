@@ -72,7 +72,7 @@ class _PinnedHTTPS(_PinnedHTTP):
             raise
 
 
-def _open_pinned(url, *, timeout, deadline=None, budget=None):
+def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=None, request_headers=None):
     parsed = urlsplit(checked_url(url))
     port = 443 if parsed.scheme == 'https' else 80
     addresses = public_addresses(parsed.hostname, port, timeout)
@@ -86,10 +86,13 @@ def _open_pinned(url, *, timeout, deadline=None, budget=None):
             raise FulltextError('network_timeout', '全文获取超过总超时。')
         connection = (_PinnedHTTPS if parsed.scheme == 'https' else _PinnedHTTP)(
             parsed.hostname, address, port, min(timeout, remaining))
+        if response_class is not None:
+            connection.response_class = response_class
         try:
             connection.request('GET', urlunsplit(('', '', parsed.path, parsed.query, '')),
                 headers={'User-Agent': 'MetaFlow-Fulltext/1.0', 'Accept-Encoding': 'identity',
-                         'Accept': 'application/json, application/pdf, application/octet-stream;q=0.8'})
+                         'Accept': 'application/json, application/pdf, application/octet-stream;q=0.8',
+                         **(request_headers or {})})
             return connection, connection.getresponse()
         except (OSError, http.client.HTTPException):
             connection.close()

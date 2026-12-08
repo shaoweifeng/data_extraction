@@ -157,6 +157,8 @@ class TaskSerializer(serializers.ModelSerializer):
 
     def get_is_async(self, obj):
         """判断是否异步任务"""
+        if obj.task_type in ('literature_search', 'search_ai'):
+            return obj.task_type == 'literature_search'
         from .step_config import is_async_step
         return is_async_step(obj.task_type)
 

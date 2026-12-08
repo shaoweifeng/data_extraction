@@ -101,7 +101,12 @@ def user_storage_usage_bytes(user) -> int:
     )
     export_jobs = RescreenExport.objects.filter(project__owner=user)
     exports = _sum(export_jobs, 'output_size') + _sum(export_jobs, 'snapshot_size')
-    return data_files + screening_imports + qa_raw + qa_derived + feedback + rescreen_imports + shared_bytes + exports
+    from core.research.models import LiteratureSearch, ResearchAICall, SearchStrategy, ResearchPromptVersion
+    searches = _sum(LiteratureSearch.objects.filter(project__owner=user), 'storage_bytes')
+    search_ai = _sum(ResearchAICall.objects.filter(project__owner=user), 'storage_bytes')
+    search_config = _sum(SearchStrategy.objects.filter(project__owner=user), 'storage_bytes') + _sum(
+        ResearchPromptVersion.objects.filter(project__owner=user), 'storage_bytes')
+    return data_files + screening_imports + qa_raw + qa_derived + feedback + rescreen_imports + shared_bytes + exports + searches + search_ai + search_config
 
 
 def storage_quota_snapshot(user) -> StorageQuotaSnapshot:

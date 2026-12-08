@@ -1,6 +1,7 @@
 """Concept-based PubMed strategy builder. AI output is always an editable proposal."""
 import json
 import re
+import time
 import requests
 from django.core.cache import cache
 from django.utils import timezone
@@ -205,16 +206,19 @@ def compile_strategy(data):
                 base_query=base, query=query, filter_version=FILTER_VERSION)
 
 
-def mesh_lookup(label):
+def mesh_lookup(label, *, deadline=None):
     label = term(label)
+    deadline = deadline or time.monotonic()+25
     # A broad contains query can fill its first 15 results before the exact label.
     key = 'research-mesh-v2:' + label.casefold()
     cached = cache.get(key)
     if cached is not None:
         return cached
     def lookup(mode):
-        response = requests.get('https://id.nlm.nih.gov/mesh/lookup/descriptor',
-            params={'label': label, 'match': mode, 'limit': 15}, timeout=(5, 15))
+        from .network import bounded_get
+        response = bounded_get('https://id.nlm.nih.gov/mesh/lookup/descriptor',
+            params={'label': label, 'match': mode, 'limit': 15}, max_bytes=1024*1024,
+            total_deadline=deadline)
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, list):
@@ -226,7 +230,7 @@ def mesh_lookup(label):
         exact = lookup('exact')
         try:
             related = lookup('contains')
-        except (requests.RequestException, ValueError, KeyError, TypeError):
+        except (requests.RequestException, ValueError, KeyError, TypeError, ResearchError):
             if not exact:
                 raise
             related = []
@@ -243,10 +247,11 @@ def verify_mesh_candidates(values):
     if not isinstance(values, list) or len(values) > 20:
         raise ResearchError('每次最多核验 20 个 MeSH 候选。')
     labels = list(dict.fromkeys(term(v) for v in values))
+    deadline = time.monotonic()+25
 
     def verify(label):
         try:
-            rows = mesh_lookup(label)
+            rows = mesh_lookup(label, deadline=deadline)
             exact = next((r for r in rows if r['text'].casefold() == label.casefold()), None)
             return dict(candidate=label, status='matched' if exact else 'unmatched',
                         match=exact)
@@ -348,9 +353,10 @@ def annotate_terms(values, context='', *, translate=False):
         raise ResearchError('AI 未返回有效中文注释，请重试。', status=502)
 
 
-def preview(query):
+def preview(query, *, deadline=None):
     try:
         with requests.Session() as session:
+            session._search_deadline = deadline or time.monotonic()+25
             try:
                 response = request(session, 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',
                     {'db': 'pubmed', 'term': query, 'retmode': 'json', 'retmax': 5})

@@ -164,5 +164,14 @@ def delete_project(instance: Project, user) -> None:
         PermissionError: 权限不足
     """
     check_delete_permission(instance, user)
-    cleanup_project_files(instance)
-    instance.delete()
+    from django.db import transaction
+    from core.research.models import LiteratureSearch, ResearchAICall
+    with transaction.atomic():
+        # Search admission locks this same project before creating its task/journal.
+        # Do not remove the only recovery record while a credit hold is in flight.
+        Project.objects.select_for_update().get(pk=instance.pk)
+        if (LiteratureSearch.objects.filter(project=instance, status__in=('pending', 'running')).exists()
+                or ResearchAICall.objects.filter(project=instance, status__in=('pending', 'running', 'settling')).exists()):
+            raise PermissionError('项目仍有检索任务或待结算的 AI 操作，请停止并等待结算完成后再删除。')
+        cleanup_project_files(instance)
+        instance.delete()

@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 TASK_TYPE_DISPLAY: dict = {
+    'literature_search': '文献检索',
+    'search_ai': 'AI检索辅助',
     'rescreen_import': '复筛题录导入',
     'rescreen_pdf': '私有全文处理',
     'rescreen_fetch': '全文查找',

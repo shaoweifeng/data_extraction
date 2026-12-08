@@ -1,0 +1,498 @@
+"""Metering, task fencing and shared resource limits for literature search."""
+import copy
+import io
+import json
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from core.ai.usage_schema import normalize_provider_usage
+from core.models import Project, Task
+from core.models_billing import CreditReservation, TokenUsageLog, ModelUsageDetail
+from core.research.errors import ResearchError
+from core.research.models import LiteratureSearch, ResearchAICall, LiteratureRecord
+from core.research.runtime import create_search, claim_search, recover_and_cleanup, cancel_search, persist_page
+from core.research.ai import recover_ai_calls
+from core.research.metadata import europe_pmc_record
+from core.research.limits import budget
+from core.services.credit_ledger_service import grant_batch_credits
+from core.services.storage_quota_service import user_storage_usage_bytes
+from core.tests.test_search_metadata import EUROPE_RECORD
+
+
+def usage():
+    return normalize_provider_usage({'prompt_tokens': 1000, 'completion_tokens': 100, 'total_tokens': 1100},
+        provider='deepseek', model_id='deepseek-v4-flash', provider_model='deepseek-flash',
+        region='global', service_tier='standard', provider_request_id='test-provider-request')
+
+
+@override_settings(MODEL_WEIGHTED_BILLING_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True,
+                   BILLING_RESERVATION_ENABLED=True, MODEL_WEIGHTED_BILLING_ALLOW_DRAFT=False)
+class SearchAIBillingTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('search-ai-owner')
+        self.project = Project.objects.create(name='Search AI', owner=self.user)
+        grant_batch_credits(self.user, 10000, batch_type='manual', batch_key='search-ai-test')
+        self.client = APIClient(); self.client.force_authenticate(self.user)
+        self.endpoint = '/api/research/strategies/annotate/'
+        self.payload = {'project_id': self.project.pk, 'terms': ['exercise']}
+        patches = [patch('core.research.ai.provider_is_configured', return_value=True),
+                   patch('core.research.ai.slots.try_acquire', return_value=True),
+                   patch('core.research.ai.slots.release'),
+                   patch('core.research.ai._invoke_provider', return_value=(' {"exercise":"运动"} ', usage()))]
+        self.configured, self.slots, self.release, self.invoke = [p.start() for p in patches]
+        for p in patches: self.addCleanup(p.stop)
+
+    def post(self, key='unique-ai-request', payload=None, endpoint=None):
+        return self.client.post(endpoint or self.endpoint, payload or self.payload, format='json', HTTP_IDEMPOTENCY_KEY=key)
+
+    def balance(self):
+        self.user.credit_account.refresh_from_db()
+        return self.user.credit_account.balance
+
+    def test_known_usage_settles_once_and_duplicate_key_reuses_result(self):
+        before = self.balance()
+        first = self.post()
+        self.assertEqual(first.status_code, 200, first.data)
+        amount = first.data['billing']['credits_consumed']
+        self.assertGreater(amount, 0)
+        self.assertEqual(self.balance(), before-amount)
+        second = self.post()
+        self.assertEqual(second.data, first.data)
+        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(CreditReservation.objects.get().status, 'settled')
+        self.assertEqual(TokenUsageLog.objects.count(), 1)
+        self.assertEqual(ModelUsageDetail.objects.get().provider_request_id, 'test-provider-request')
+        self.assertEqual(Task.objects.get(task_type='search_ai').status, 'completed')
+        self.assertEqual(self.post(payload={**self.payload, 'definition': 'changed'}).status_code, 409)
+
+    def test_researcher_is_charged_while_admin_is_not(self):
+        self.user.profile.role = 'researcher'; self.user.profile.save(update_fields=['role'])
+        before = self.balance()
+        response = self.post()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertLess(self.balance(), before)
+        self.user.profile.role = 'admin'; self.user.profile.save(update_fields=['role'])
+        before = self.balance()
+        response = self.post(key='admin-request')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['billing']['credits_consumed'], 0)
+        self.assertTrue(response.data['billing']['is_unlimited'])
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(TokenUsageLog.objects.count(), 2)
+
+    def test_insufficient_balance_and_full_slots_never_call_provider(self):
+        from core.services.credit_ledger_service import consume_batch_credits
+        consume_batch_credits(self.user, self.balance(), idempotency_key='empty-balance')
+        response = self.post()
+        self.assertEqual(response.status_code, 402, response.data)
+        self.invoke.assert_not_called()
+        grant_batch_credits(self.user, 10000, batch_type='manual', batch_key='search-ai-second-grant')
+        before = self.balance()
+        self.slots.return_value = False
+        response = self.post(key='slots-full')
+        self.assertEqual(response.status_code, 429, response.data)
+        self.assertEqual(self.balance(), before)
+        self.invoke.assert_not_called()
+        self.release.assert_called()
+
+    def test_redis_failure_is_closed_and_refunds_hold(self):
+        before = self.balance()
+        self.slots.side_effect = RuntimeError('redis down')
+        self.assertEqual(self.post().status_code, 503)
+        self.assertEqual(self.balance(), before)
+        self.invoke.assert_not_called()
+
+    def test_bad_protocol_records_platform_cost_without_user_charge(self):
+        before = self.balance()
+        self.invoke.return_value = ('not JSON', usage())
+        response = self.post()
+        self.assertEqual(response.status_code, 502, response.data)
+        self.assertEqual(self.balance(), before)
+        detail = ModelUsageDetail.objects.get()
+        self.assertEqual(detail.charge_bearer, 'platform')
+        self.assertGreater(detail.estimated_cost_cny, 0)
+        self.assertEqual(TokenUsageLog.objects.get().credits_consumed, 0)
+        self.post()
+        self.assertEqual(self.invoke.call_count, 1)
+
+    def test_missing_usage_never_charges_and_no_automatic_provider_retry(self):
+        before = self.balance()
+        self.invoke.return_value = ('{"exercise":"运动"}', None)
+        response = self.post()
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.data['code'], 'search_usage_missing')
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(CreditReservation.objects.get().status, 'released')
+
+    def test_settlement_recovery_publishes_saved_result_without_calling_provider_again(self):
+        with patch('core.research.ai.AIUsageSettlementService.settle', side_effect=RuntimeError('temporary ledger failure')):
+            response = self.post()
+        self.assertEqual(response.status_code, 503)
+        row = ResearchAICall.objects.get()
+        self.assertEqual(row.status, 'settling')
+        self.assertTrue(row.result)
+        self.assertEqual(CreditReservation.objects.get().status, 'reserved')
+        ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+        self.assertEqual(recover_ai_calls(), 1)
+        response = self.post()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['annotations'], {'exercise': '运动'})
+        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(TokenUsageLog.objects.count(), 1)
+
+    def test_inflight_cancellation_preserves_slot_until_response_and_is_platform_borne(self):
+        from core.research.runtime import stop_platform_task
+        before = self.balance()
+        def stopped(*args):
+            task = Task.objects.get(task_type='search_ai')
+            self.assertTrue(stop_platform_task(task))
+            self.release.assert_not_called()
+            return '{"exercise":"运动"}', usage()
+        self.invoke.side_effect = stopped
+        response = self.post()
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(ModelUsageDetail.objects.get().charge_bearer, 'platform')
+        self.release.assert_called_once()
+
+    def test_cross_project_and_prompt_privilege_cannot_be_bypassed(self):
+        other = get_user_model().objects.create_user('search-ai-other')
+        self.client.force_authenticate(other)
+        self.assertEqual(self.post().status_code, 403)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.post(endpoint='/api/research/prompts/test/').status_code, 403)
+        self.invoke.assert_not_called()
+
+    def test_new_task_types_are_visible_but_generic_mutation_is_rejected(self):
+        result = self.post(); self.assertEqual(result.status_code, 200, result.data)
+        task = Task.objects.get(task_type='search_ai')
+        self.assertEqual(self.client.get('/api/tasks/').status_code, 200)
+        self.assertEqual(self.client.patch(f'/api/tasks/{task.pk}/', {'config': {}}, format='json').status_code, 400)
+        self.assertEqual(self.client.delete(f'/api/tasks/{task.pk}/').status_code, 400)
+        self.assertEqual(self.client.post(f'/api/tasks/{task.pk}/resume/').status_code, 400)
+
+    def test_stale_request_is_recovered_and_storage_is_not_held_forever(self):
+        result = self.post(); self.assertEqual(result.status_code, 200)
+        row = ResearchAICall.objects.get()
+        ResearchAICall.objects.filter(pk=row.pk).update(finished_at=timezone.now()-timedelta(days=31))
+        recover_ai_calls()
+        response = self.post()
+        self.assertEqual(response.status_code, 410)
+        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(TokenUsageLog.objects.count(), 1)
+
+
+    def test_process_interruption_releases_unknown_usage_hold_on_recovery(self):
+        before = self.balance()
+        self.invoke.side_effect = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.post()
+        row = ResearchAICall.objects.get()
+        self.assertEqual(CreditReservation.objects.get().status, 'reserved')
+        ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+        self.assertEqual(recover_ai_calls(), 1)
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(CreditReservation.objects.get().status, 'released')
+        row.refresh_from_db(); self.assertEqual(row.status, 'failed')
+        self.assertFalse(TokenUsageLog.objects.exists())
+        self.release.assert_called_once()
+
+
+    def test_replay_keeps_original_model_after_default_model_changes(self):
+        first = self.post()
+        self.assertEqual(first.status_code, 200)
+        with override_settings(LITERATURE_SEARCH_AI_MODEL_ID='qwen3-7-max'):
+            second = self.post()
+        self.assertEqual(second.data, first.data)
+        self.assertEqual(self.invoke.call_count, 1)
+
+    def test_active_hold_blocks_project_deletion_until_recovered(self):
+        self.invoke.side_effect = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt): self.post()
+        row = ResearchAICall.objects.get()
+        with patch('core.services.project_service.cleanup_project_files') as cleanup:
+            response = self.client.delete(f'/api/projects/{self.project.pk}/')
+            self.assertEqual(response.status_code, 403, response.data)
+            cleanup.assert_not_called()
+            ResearchAICall.objects.filter(pk=row.pk).update(created_at=timezone.now()-timedelta(minutes=5))
+            recover_ai_calls()
+            self.assertEqual(self.client.delete(f'/api/projects/{self.project.pk}/').status_code, 204)
+            cleanup.assert_called_once()
+        self.assertEqual(CreditReservation.objects.get().status, 'released')
+
+
+    def test_boot_reconciliation_recovers_saved_result_before_marking_task_failed(self):
+        from core.operations.services import reconcile_interrupted_tasks
+        with patch('core.research.ai.AIUsageSettlementService.settle', side_effect=RuntimeError('ledger unavailable')):
+            self.assertEqual(self.post().status_code, 503)
+        with patch('core.services.concurrency_service.reset_slots'):
+            report = reconcile_interrupted_tasks(apply=True)
+        self.assertEqual(report['repaired'][0]['action'], 'recover_search_journal')
+        self.assertEqual(self.post().status_code, 200)
+        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(CreditReservation.objects.get().status, 'settled')
+
+
+class SearchRuntimeTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('search-runtime-owner')
+        self.project = Project.objects.create(name='Search runtime', owner=self.user)
+
+    def create(self, project=None):
+        return create_search(project=project or self.project, user=self.user, source='europe_pmc', query='evidence',
+                             limit=0, provenance={}, strategy_snapshot={})
+
+    def test_claim_is_exclusive_and_global_capacity_requeues(self):
+        run = self.create()
+        claimed, acquired = claim_search(run.pk)
+        self.assertTrue(acquired)
+        self.assertTrue(claimed.execution_token)
+        self.assertFalse(claim_search(run.pk)[1])
+        with override_settings(LITERATURE_SEARCH_GLOBAL_RUNNING=1):
+            another = Project.objects.create(name='Another', owner=self.user)
+            waiting = self.create(another)
+            self.assertIsNone(claim_search(waiting.pk)[1])
+            waiting.task.refresh_from_db(); self.assertEqual(waiting.task.status, 'queuing')
+        cancel_search(claimed)
+        self.assertTrue(claim_search(waiting.pk)[1])
+
+    def test_user_and_global_pending_limits(self):
+        self.create()
+        another = Project.objects.create(name='Another', owner=self.user)
+        with override_settings(LITERATURE_SEARCH_USER_PENDING=1):
+            with self.assertRaises(ResearchError) as caught: self.create(another)
+        self.assertEqual(caught.exception.status, 429)
+        self.assertEqual(Task.objects.count(), 1)
+
+    def test_late_page_cannot_write_after_cancel_or_recovery(self):
+        run, _ = claim_search(self.create().pk)
+        cancel_search(run)
+        with self.assertRaises(ResearchError): persist_page(run, [europe_pmc_record(EUROPE_RECORD)])
+        self.assertFalse(LiteratureRecord.objects.exists())
+
+    def test_budget_limits_and_plan_storage_quota_are_enforced(self):
+        run, _ = claim_search(self.create().pk)
+        run.total = 1
+        data = europe_pmc_record(EUROPE_RECORD)
+        run.limits_snapshot['run_storage_bytes'] = 1
+        with self.assertRaises(ResearchError) as caught: persist_page(run, [data])
+        self.assertEqual(caught.exception.code, 'search_storage_limit')
+        run.limits_snapshot = budget()
+        self.user.profile.quota_storage_mb_override = 0; self.user.profile.save(update_fields=['quota_storage_mb_override'])
+        with self.assertRaises(ResearchError) as caught: persist_page(run, [data])
+        self.assertEqual(caught.exception.code, 'storage_quota_exceeded')
+        self.assertFalse(LiteratureRecord.objects.exists())
+
+    def test_progress_storage_recovery_and_expiration_preserve_linked_imports(self):
+        run, _ = claim_search(self.create().pk)
+        run.total = 1
+        persist_page(run, [europe_pmc_record(EUROPE_RECORD)])
+        self.assertGreater(user_storage_usage_bytes(self.user), 0)
+        before = run.storage_bytes
+        LiteratureSearch.objects.filter(pk=run.pk).update(heartbeat_at=timezone.now()-timedelta(minutes=5))
+        result = recover_and_cleanup()
+        self.assertEqual(result['recovered'], 1)
+        run.refresh_from_db(); self.assertEqual(run.status, 'partial')
+        self.assertEqual(run.records.count(), 1)
+        LiteratureSearch.objects.filter(pk=run.pk).update(finished_at=timezone.now()-timedelta(days=31))
+        result = recover_and_cleanup()
+        self.assertEqual(result['purged_records'], 1)
+        run.refresh_from_db(); self.assertEqual(run.status, 'expired')
+        self.assertLess(run.storage_bytes, before)
+        self.assertGreater(run.storage_bytes, 0)
+        self.assertEqual(user_storage_usage_bytes(self.user), run.storage_bytes)
+
+    def test_zero_limit_stops_at_disclosed_record_budget_as_partial(self):
+        from core.research.search import run_search
+        with override_settings(LITERATURE_SEARCH_MAX_RECORDS=1):
+            run, _ = claim_search(self.create().pk)
+        with patch('core.research.search.request', return_value=Mock(content=b'{}', json=lambda: {
+            'hitCount': 20, 'resultList': {'result': [EUROPE_RECORD]}, 'nextCursorMark': 'more'})) as request:
+            run_search(run)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.retrieved), ('partial', 1))
+        self.assertEqual(request.call_count, 1)
+        self.assertIn('上限', run.error)
+
+
+class SearchNetworkTests(SimpleTestCase):
+    @patch('core.research.network._get_redis')
+    def test_rate_limiter_failure_never_bypasses_global_pacing(self, redis):
+        from core.research.network import paced
+        redis.side_effect = RuntimeError('offline')
+        with self.assertRaises(ResearchError) as caught: paced('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi')
+        self.assertEqual(caught.exception.code, 'search_limiter_unavailable')
+
+    @patch('core.research.network.paced')
+    @patch('core.research.network._open_pinned')
+    def test_stream_byte_limits_and_slow_response_deadline(self, opening, paced):
+        from core.research.network import bounded_get
+        response = Mock(status=200)
+        response.getheader.side_effect = lambda key, default=None: {'Content-Length': '999999999'}.get(key, default)
+        connection = Mock(); opening.return_value = (connection, response)
+        with self.assertRaises(ResearchError) as caught: bounded_get('https://www.ebi.ac.uk/test', {}, max_bytes=100)
+        self.assertEqual(caught.exception.code, 'search_response_too_large')
+        response.read1.assert_not_called(); response.close.assert_called(); connection.close.assert_called()
+        response.reset_mock(); response.getheader.side_effect = lambda key, default=None: default
+        response.read1.return_value = b'x'
+        with patch('core.research.network.time.monotonic', side_effect=[0, 1, 2, 3, 40]):
+            with self.assertRaises(ResearchError) as caught: bounded_get('https://www.ebi.ac.uk/test', {})
+        self.assertEqual(caught.exception.code, 'search_network_timeout')
+        response.read1.assert_called_once()
+
+    def test_provider_process_has_a_real_wall_clock_timeout(self):
+        from core.research.ai import _invoke_provider
+        started = time.monotonic()
+        with patch('core.research.ai.budget', return_value={'ai_seconds': .05}):
+            with self.assertRaises(ResearchError) as caught:
+                _invoke_provider('deepseek-v4-flash', {'api_key': 'test', 'api_url': 'http://127.0.0.1:9'}, 'test')
+        self.assertEqual(caught.exception.code, 'search_provider_unknown')
+        self.assertLess(time.monotonic()-started, 3)
+
+
+class SearchTransportIntegrationTests(SimpleTestCase):
+    def test_slow_headers_obey_wall_deadline(self):
+        import socket
+        import threading
+        from core.research.network import deadline_response
+        client, server = socket.socketpair()
+        self.addCleanup(client.close); self.addCleanup(server.close)
+        def feed():
+            try:
+                for part in b'HTTP/1.1 200 OK\r\nX-Slow: 12345678901234567890\r\n\r\n':
+                    server.sendall(bytes([part]))
+                    time.sleep(.02)
+            except OSError:
+                pass
+        thread = threading.Thread(target=feed, daemon=True); thread.start()
+        started = time.monotonic()
+        response = deadline_response(started+.15, lambda: None)(client)
+        self.addCleanup(response.close)
+        with self.assertRaises((ResearchError, TimeoutError)):
+            response.begin()
+        self.assertLess(time.monotonic()-started, .8)
+
+    def test_real_child_runs_standard_provider_with_mock_http(self):
+        import subprocess
+        import sys
+        from core.research.ai import _invoke_provider
+        original_run = subprocess.run
+        # No listening port or real vendor traffic is needed in restricted CI.
+        script = """
+import requests
+from types import SimpleNamespace
+body = {'id': 'local-test-only', 'model': 'deepseek-flash',
+        'choices': [{'message': {'content': '{"exercise":"运动"}'}}],
+        'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}}
+def fake_post(url, headers, json, timeout):
+    assert url == 'http://local-test.invalid/v1/chat/completions'
+    assert json['max_tokens'] == 4096
+    assert headers['Authorization'] == 'Bearer local-test-key'
+    return SimpleNamespace(status_code=200, headers={}, json=lambda: body)
+requests.post = fake_post
+from core.research.provider_runner import main
+main()
+"""
+        def isolated_run(args, **kwargs):
+            return original_run([sys.executable, '-c', script], **kwargs)
+        with patch('core.research.ai.subprocess.run', side_effect=isolated_run):
+            response, stats = _invoke_provider('deepseek-v4-flash', {
+                'id': 'deepseek-v4-flash', 'provider': 'deepseek', 'model': 'deepseek-flash', 'api_key': 'local-test-key',
+                'api_url': 'http://local-test.invalid/v1', 'max_output_tokens': 4096,
+                'timeout': 2, 'region': 'global', 'service_tier': 'standard'}, 'exercise')
+        self.assertEqual(json.loads(response), {'exercise': '运动'})
+        self.assertEqual(stats['total'], 15)
+        self.assertEqual(stats['call_details'][0]['provider_request_id'], 'local-test-only')
+
+
+class SearchQuotaAndRecoveryTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('search-quota-owner')
+        self.project = Project.objects.create(name='Quota project', owner=self.user)
+
+    def create(self, **changes):
+        return create_search(project=self.project, user=self.user, source='europe_pmc', query='evidence',
+                             limit=0, provenance=changes, strategy_snapshot={})
+
+    def test_remaining_screening_capacity_caps_full_search_but_allows_preview(self):
+        from core.screening.models import ScreeningCorpus
+        corpus = ScreeningCorpus.objects.create(project=self.project, active_reference_count=99999)
+        run = self.create()
+        self.assertEqual(run.limits_snapshot['max_records'], 1)
+        cancel_search(run)
+        corpus.active_reference_count = 100000; corpus.save()
+        with self.assertRaises(ResearchError) as caught: self.create()
+        self.assertEqual(caught.exception.code, 'screening_capacity_full')
+        preview = self.create(purpose='preview')
+        self.assertGreater(preview.limits_snapshot['max_records'], 1)
+
+    def test_configuration_versions_are_included_in_storage_quota(self):
+        from core.research.models import SearchStrategy
+        from core.research.runtime import save_configuration, global_storage
+        row = save_configuration(SearchStrategy, project=self.project, user=self.user,
+                                 field='snapshot', value={'query': 'evidence'})
+        self.assertEqual(user_storage_usage_bytes(self.user), row.storage_bytes)
+        self.assertEqual(global_storage(), row.storage_bytes)
+        self.user.profile.quota_storage_mb_override = 0; self.user.profile.save(update_fields=['quota_storage_mb_override'])
+        with self.assertRaises(ResearchError) as caught:
+            save_configuration(SearchStrategy, project=self.project, user=self.user, field='snapshot', value={'query': 'new'})
+        self.assertEqual(caught.exception.code, 'storage_quota_exceeded')
+        self.assertEqual(SearchStrategy.objects.count(), 1)
+
+    def test_global_budget_counts_empty_searches_and_reconciles_deleted_projects(self):
+        import tempfile
+        from pathlib import Path
+        from core.research.runtime import global_storage, reconcile_storage
+        run = self.create()
+        self.assertGreater(global_storage(), 0)
+        self.assertEqual(global_storage(), run.storage_bytes)
+        # Project cleanup must never touch the real workspace when testing deletion.
+        with tempfile.TemporaryDirectory() as directory, override_settings(BASE_DIR=Path(directory), MEDIA_ROOT=Path(directory)/'media'):
+            self.project.delete()
+        self.assertEqual(reconcile_storage(), 0)
+
+    def test_linked_results_are_not_expired_or_purged(self):
+        from core.screening.models import ScreeningCorpus, ReferenceImportBatch
+        from core.research.runtime import finish_task
+        run, _ = claim_search(self.create().pk); run.total = 1
+        persist_page(run, [europe_pmc_record(EUROPE_RECORD)])
+        corpus = ScreeningCorpus.objects.create(project=self.project)
+        batch = ReferenceImportBatch.objects.create(project=self.project, corpus=corpus, operation='add',
+            base_revision=0, target_revision=1)
+        LiteratureSearch.objects.filter(pk=run.pk).update(status='completed', screening_batch=batch,
+            finished_at=timezone.now()-timedelta(days=31))
+        finish_task(run.task, 'completed')
+        self.assertEqual(recover_and_cleanup()['purged_records'], 0)
+        self.assertEqual(run.records.count(), 1)
+
+    def test_task_stop_endpoint_and_queued_timeout_are_synchronized(self):
+        run = self.create()
+        client = APIClient(); client.force_authenticate(self.user)
+        response = client.post(f'/api/tasks/{run.task_id}/stop/', {}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        run.refresh_from_db(); run.task.refresh_from_db()
+        self.assertEqual((run.status, run.task.status), ('cancelled', 'stopped'))
+        run = self.create()
+        LiteratureSearch.objects.filter(pk=run.pk).update(created_at=timezone.now()-timedelta(minutes=20))
+        self.assertFalse(claim_search(run.pk)[1])
+        run.refresh_from_db(); run.task.refresh_from_db()
+        self.assertEqual((run.status, run.task.status), ('failed', 'failed'))
+
+    def test_boot_reconciliation_closes_interrupted_search_immediately(self):
+        from core.operations.services import reconcile_interrupted_tasks
+        run, _ = claim_search(self.create().pk)
+        with patch('core.services.concurrency_service.reset_slots'):
+            preview = reconcile_interrupted_tasks()
+            self.assertEqual(preview['found'][0]['action'], 'recover_search_journal')
+            report = reconcile_interrupted_tasks(apply=True)
+        self.assertEqual(report['repaired'][0]['task_id'], run.task_id)
+        run.refresh_from_db(); run.task.refresh_from_db()
+        self.assertEqual((run.status, run.task.status), ('failed', 'failed'))

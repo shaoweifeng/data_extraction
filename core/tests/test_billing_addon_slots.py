@@ -84,3 +84,22 @@ class AddonRedisSlotTests(SimpleTestCase):
         self.assertFalse(slots.try_acquire(13, 1, user_id=99, user_limit=4, strict=True))
         slots.release(12)
         self.assertTrue(slots.try_acquire(13, 1, user_id=99, user_limit=4, strict=True))
+
+    def test_search_nowait_does_not_leave_a_queue_head_and_uses_short_bounded_lease(self):
+        self.assertTrue(slots.try_acquire(90, 4, user_id=99, user_limit=4, strict=True))
+        self.assertFalse(slots.try_acquire(91, 1, user_id=99, user_limit=4, strict=True,
+                                         enqueue=False, lease_seconds=105))
+        self.assertEqual(self.redis.zcard(slots._QUEUE_KEY), 0)
+        slots.release(90)
+        self.assertTrue(slots.try_acquire(91, 1, user_id=99, user_limit=4, strict=True,
+                                        enqueue=False, lease_seconds=105))
+        remaining = self.redis.zscore(slots._LEASES_KEY, '91:99:1')-time.time()
+        self.assertGreater(remaining, 100)
+        self.assertLessEqual(remaining, 105)
+
+    def test_upstream_rate_is_shared_between_independent_connections(self):
+        from core.research.network import _RATE
+        other = redis.Redis(connection_pool=self.redis.connection_pool)
+        key = 'literature-search:pace:eutils.ncbi.nlm.nih.gov'
+        self.assertEqual(self.redis.eval(_RATE, 1, key), 0)
+        self.assertGreater(other.eval(_RATE, 1, key), 0)

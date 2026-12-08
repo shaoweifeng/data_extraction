@@ -177,9 +177,10 @@ class AIUsageSettlementService:
             f'{context.feature} · {project_name} · 模型:{model_name}'
             f'（{stats.get("ref_count", 0)}篇/{total_tokens} tokens）'
         )
-        if context.feature == 'ai_rescreen':
+        if context.feature in ('ai_rescreen', 'search_ai'):
             from core.ai.features import AI_FEATURE_LABELS
-            detail = f'{AI_FEATURE_LABELS[context.feature]} · {project_name} · 模型:{model_name}（{stats.get("ref_count", 0)}篇）'[:255]
+            unit = '次' if context.feature == 'search_ai' else '篇'
+            detail = f'{AI_FEATURE_LABELS[context.feature]} · {project_name} · 模型:{model_name}（{stats.get("ref_count", 0)}{unit}）'[:255]
 
         if is_unlimited_ai_user(context.user):
             transaction_record = log_admin_usage(

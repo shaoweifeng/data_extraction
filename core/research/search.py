@@ -1,34 +1,29 @@
 """Bounded, auditable public literature searches; no claim of multi-database coverage."""
 import hashlib
 import json
-import threading
 import time
 import xml.etree.ElementTree as ET
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 from django.db import transaction
 from django.utils import timezone
 
 from .errors import ResearchError
 from .models import LiteratureRecord
 
-_lock = threading.Lock()
-_last_request = 0.0
-
-
 def request(session, url, params):
-    # One process's public E-utilities traffic is kept below three requests/sec.
-    global _last_request
-    with _lock:
-        time.sleep(max(0, 0.4 - (time.monotonic() - _last_request)))
-        _last_request = time.monotonic()
-        response = session.get(url, params=params, timeout=(10, 40))
-    response.raise_for_status()
-    if len(response.content) > 20_000_000:
-        raise ResearchError('检索服务返回内容过大，请缩小检索范围。')
-    return response
+    from .network import bounded_get
+    # Explicit retries stay finite; no requests adapter can hide extra network calls.
+    for attempt in range(3):
+        try:
+            return bounded_get(url, params, checkpoint=getattr(session, '_search_checkpoint', lambda: None),
+                               max_bytes=getattr(session, '_search_max_bytes', 8*1024*1024),
+                               total_deadline=getattr(session, '_search_deadline', None))
+        except requests.HTTPError:
+            if attempt == 2:
+                raise
+            getattr(session, '_search_checkpoint', lambda: None)()
+            time.sleep(.5*(attempt+1))
 
 
 def content(node, path):
@@ -93,34 +88,63 @@ def pubmed_batches(get, query, result, all_records, limit):
 def run_search(run):
     """Retrieve all by default, commit progress per page, never label truncation complete."""
     responses = []
-    deadline = time.monotonic() + 85500
+    from .limits import budget
+    from .runtime import check_live, persist_page, finish_task
+    limits = run.limits_snapshot or budget()
+    deadline = time.monotonic() + limits['run_seconds']
+    requested = run.limit or limits['max_records']
+    target_count = min(requested, limits['max_records'])
+    received_bytes = 0
     base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
     session = requests.Session()
-    session.mount('https://', HTTPAdapter(max_retries=Retry(total=2, backoff_factor=1,
-        status_forcelist=[429, 500, 502, 503, 504], respect_retry_after_header=False)))
+    last_checkpoint = [0.0]
+    def checkpoint():
+        now = time.monotonic()
+        if now-last_checkpoint[0] >= .5:
+            check_live(run)
+            last_checkpoint[0] = now
+    session._search_checkpoint = checkpoint
+    session._search_max_bytes = limits['response_bytes']
     all_records = run.limit == 0
     preview_mode = run.provenance.get('purpose') == 'preview'
 
     def get(url, params):
+        nonlocal received_bytes
+        check_live(run)
+        if len(responses) >= limits['requests']:
+            raise ResearchError('检索请求次数达到预算，已获取记录保留。', code='search_request_limit')
         if time.monotonic() >= deadline:
             raise ResearchError('本次检索达到执行期限，已获取记录保留，可重试。')
         if not type(run).objects.filter(pk=run.pk, status='running').exists():
             raise ResearchError('检索已停止。', code='cancelled')
+        session._search_max_bytes = min(limits['response_bytes'], limits['network_bytes']-received_bytes)
+        session._search_deadline = min(deadline, time.monotonic() + max(0,
+            limits['run_seconds']-(timezone.now()-run.started_at).total_seconds()))
+        if session._search_max_bytes <= 0:
+            raise ResearchError('检索网络字节预算已用完。', code='search_network_limit')
         response = request(session, url, params)
+        received_bytes += len(response.content)
+        if received_bytes > limits['network_bytes']:
+            raise ResearchError('检索网络字节预算已用完。', code='search_network_limit')
         if not type(run).objects.filter(pk=run.pk, status='running').exists():
             raise ResearchError('检索已停止。', code='cancelled')
         responses.append({'endpoint': url, 'sha256': hashlib.sha256(response.content).hexdigest(),
                           'received_at': timezone.now().isoformat()})
+        run.provenance = {**run.provenance, 'responses': responses, 'network_bytes': received_bytes}
+        persist_page(run, [])
         return response
 
     if not type(run).objects.filter(pk=run.pk, status__in=['pending', 'running']).update(status='running'):
         return
     run.status = 'running'
+    if run.started_at is None:
+        run.started_at, run.heartbeat_at = timezone.now(), timezone.now()
+        run.save(update_fields=['started_at', 'heartbeat_at'])
     seen = set()
     try:
         if run.source == 'pubmed':
             result = get(base + 'esearch.fcgi', {'db': 'pubmed', 'term': run.query, 'retmode': 'json',
-                'retmax': 9999 if all_records else min(9999, run.limit), 'sort': 'pub date'}).json()['esearchresult']
+                'retmax': min(9999, target_count), 'sort': 'pub date'}).json()['esearchresult']
             run.provenance = {**run.provenance, 'database_diagnostics': {
                 'translation': result.get('querytranslation'),
                 'warnings': result.get('warninglist', {}),
@@ -130,7 +154,7 @@ def run_search(run):
                 raise ResearchError('PubMed 未接受检索式，请检查字段与布尔表达式。')
             run.total = int(result['count'])
             run.save(update_fields=['total'])
-            pages = iter(pubmed_batches(get, run.query, result, all_records or run.limit > 9999, run.limit))
+            pages = iter(pubmed_batches(get, run.query, result, target_count > 9999, target_count))
         cursor = '*'
         while True:
             if run.source == 'pubmed':
@@ -144,22 +168,18 @@ def run_search(run):
             else:
                 result = get('https://www.ebi.ac.uk/europepmc/webservices/rest/search', {
                     'query': run.query, 'format': 'json', 'resultType': 'core',
-                    'pageSize': 100 if all_records else min(100, run.limit - len(seen)), 'cursorMark': cursor}).json()
+                    'pageSize': min(100, target_count-len(seen)), 'cursorMark': cursor}).json()
                 run.total = int(result['hitCount'])
                 from .metadata import europe_pmc_record
                 rows = [europe_pmc_record(r) for r in result.get('resultList', {}).get('result', [])]
             new_rows = list({r['identifier']: r for r in rows if r['identifier'] not in seen}.values())
-            if not all_records:
-                new_rows = new_rows[:run.limit-len(seen)]
-            with transaction.atomic():
-                LiteratureRecord.objects.bulk_create([LiteratureRecord(search=run, **r) for r in new_rows])
-                seen.update(r['identifier'] for r in new_rows)
-                run.retrieved = len(seen)
-                run.provenance = {**run.provenance, 'responses': responses, 'query': run.query, 'source': run.source,
-                    'limit': run.limit, 'coverage': 'all_results' if all_records else 'sample',
-                    'heartbeat': timezone.now().isoformat()}
-                run.save(update_fields=['retrieved', 'total', 'provenance'])
-            if len(seen) >= (run.total if all_records else min(run.limit, run.total)):
+            new_rows = new_rows[:target_count-len(seen)]
+            run.provenance = {**run.provenance, 'responses': responses, 'query': run.query, 'source': run.source,
+                'limit': run.limit, 'coverage': 'all_results' if all_records else 'sample',
+                'heartbeat': timezone.now().isoformat(), 'network_bytes': received_bytes}
+            persist_page(run, new_rows)
+            seen.update(r['identifier'] for r in new_rows)
+            if len(seen) >= min(target_count, run.total):
                 break
             if run.source != 'pubmed':
                 next_cursor = result.get('nextCursorMark')
@@ -172,8 +192,13 @@ def run_search(run):
         run.status = 'completed' if len(seen) == expected else 'partial'
         if run.status == 'partial':
             run.error = ('上游未返回所选范围内的预览题录，请重试。' if preview_mode else
-                '尚未获取全部命中记录。' + ('当前选择了抽样获取。' if not all_records else '上游未返回全部题录，请重试。'))
+                '尚未获取全部命中记录。' + ('达到本次获取数量或资源上限。' if len(seen) >= target_count else '上游未返回全部题录，请重试。'))
     except Exception as exc:
+        if isinstance(exc, ResearchError) and exc.code in ('search_storage_limit', 'storage_quota_exceeded'):
+            # Never bypass a rejected storage write in the terminal-state update below.
+            saved = type(run).objects.get(pk=run.pk)
+            run.provenance = saved.provenance
+            responses = saved.provenance.get('responses', [])
         run.status = 'cancelled' if isinstance(exc, ResearchError) and exc.code == 'cancelled' else ('partial' if seen else 'failed')
         run.error = str(exc) if isinstance(exc, ResearchError) else '网络或上游服务异常；已获取的记录已保存，请重试。'
         raise
@@ -182,10 +207,12 @@ def run_search(run):
         run.provenance = {**run.provenance, 'responses': responses, 'query': run.query,
                           'source': run.source, 'limit': run.limit, 'complete': run.status == 'completed' and not preview_mode}
         run.finished_at = timezone.now()
-        type(run).objects.filter(pk=run.pk, status='running').update(
+        updated = type(run).objects.filter(pk=run.pk, status='running', execution_token=run.execution_token).update(
             status=run.status, error=run.error, total=run.total, retrieved=run.retrieved,
-            provenance=run.provenance, finished_at=run.finished_at,
+            provenance=run.provenance, finished_at=run.finished_at, heartbeat_at=timezone.now(),
         )
+        if updated and run.task_id:
+            finish_task(run.task, 'completed' if run.status == 'completed' else 'stopped' if run.status == 'cancelled' else 'failed', run.error)
 
 
 # Keep stage-1 import paths available; serialization is owned by the search exporters.

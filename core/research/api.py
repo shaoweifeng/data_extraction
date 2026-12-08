@@ -67,15 +67,26 @@ def paginate(query, request, serialize):
 
 
 def search_payload(row):
-    return {k: getattr(row, k) for k in ('id', 'source', 'query', 'limit', 'status', 'total', 'retrieved',
-        'error', 'provenance', 'strategy_snapshot', 'screening_batch_id', 'created_at', 'finished_at')}
+    from datetime import timedelta
+    from django.conf import settings
+    result = {k: getattr(row, k) for k in ('id', 'source', 'query', 'limit', 'status', 'total', 'retrieved',
+        'error', 'provenance', 'strategy_snapshot', 'limits_snapshot', 'screening_batch_id', 'task_id', 'started_at', 'heartbeat_at', 'storage_bytes', 'created_at', 'finished_at')}
+    result['retention_expires_at'] = (row.finished_at + timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
+        if row.finished_at and not row.screening_batch_id else None)
+    return result
 
 
 def dispatch(task, row):
     try:
-        task.delay(row.pk)
+        result = task.delay(row.pk)
+        if row.task_id and isinstance(getattr(result, 'id', None), str):
+            from core.models import Task
+            Task.objects.filter(pk=row.task_id).update(celery_task_id=result.id)
     except Exception:
-        type(row).objects.filter(pk=row.pk).update(status='failed', error='任务未能派发，请检查本地 Redis 和 Celery Worker。')
+        type(row).objects.filter(pk=row.pk, status='pending').update(status='failed', error='任务未能派发，请检查 Redis 和 Celery Worker。', finished_at=timezone.now())
+        if row.task_id:
+            from .runtime import finish_task
+            finish_task(row.task, 'failed', '检索任务派发失败')
         raise ResearchError('后台任务不可用，请启动 Redis 和 Celery Worker。', status=503)
 
 
@@ -89,10 +100,11 @@ def searches(request):
     source, query = request.data.get('source'), request.data.get('query')
     if source not in ('pubmed', 'europe_pmc') or not isinstance(query, str) or not 2 <= len(query.strip()) <= 5000:
         raise ResearchError('请选择 PubMed/Europe PMC，并提供 2–5000 字符的检索式。')
-    # Zero means retrieve all; a positive value is an explicit sample size.
+    from .limits import budget
+    # Zero means retrieve all within the explicitly disclosed resource budgets.
     preview_mode = request.data.get('preview') is True
     limit = integer(request.data.get('limit', 50 if preview_mode else 0),
-                    minimum=1 if preview_mode else 0, maximum=200 if preview_mode else 1000000)
+                    minimum=1 if preview_mode else 0, maximum=200 if preview_mode else budget()['max_records'])
     preview_id = request.data.get('preview_id')
     provenance = {'purpose': 'preview'} if preview_mode else {}
     strategy_snapshot = {'source': source, 'query': query.strip()}
@@ -104,22 +116,18 @@ def searches(request):
             raise ResearchError('检索策略与当前项目、数据库或检索式不匹配。')
         strategy_snapshot['strategy_id'] = strategy.pk
         strategy_snapshot['snapshot'] = strategy.snapshot
-    with transaction.atomic():
-        from core.models import Project
-        Project.objects.select_for_update().get(pk=project.pk)
-        if LiteratureSearch.objects.filter(project=project, status__in=['pending', 'running']).exists():
-            raise ResearchError('当前项目已有检索任务运行。', status=409)
-        if preview_id is not None:
-            prior = LiteratureSearch.objects.filter(pk=integer(preview_id), project=project, source=source,
-                query=query.strip(), status='completed', limit__gt=0).first()
-            if preview_mode or limit or not prior or prior.provenance.get('purpose') != 'preview' or not prior.retrieved:
-                raise ResearchError('请先对当前数据库和检索式完成题录预览。')
-            provenance['preview_id'] = prior.pk
-            if strategy_id is not None and prior.strategy_snapshot != strategy_snapshot:
-                raise ResearchError('检索策略与预览时的策略不一致，请重新预览。')
-            strategy_snapshot = prior.strategy_snapshot or strategy_snapshot
-        row = LiteratureSearch.objects.create(project=project, created_by=request.user, source=source,
-            query=query.strip(), limit=limit, provenance=provenance, strategy_snapshot=strategy_snapshot)
+    if preview_id is not None:
+        prior = LiteratureSearch.objects.filter(pk=integer(preview_id), project=project, source=source,
+            query=query.strip(), status='completed', limit__gt=0).first()
+        if preview_mode or limit or not prior or prior.provenance.get('purpose') != 'preview' or not prior.retrieved:
+            raise ResearchError('请先对当前数据库和检索式完成题录预览。')
+        provenance['preview_id'] = prior.pk
+        if strategy_id is not None and prior.strategy_snapshot != strategy_snapshot:
+            raise ResearchError('检索策略与预览时的策略不一致，请重新预览。')
+        strategy_snapshot = prior.strategy_snapshot or strategy_snapshot
+    from .runtime import create_search
+    row = create_search(project=project, user=request.user, source=source, query=query.strip(),
+        limit=limit, provenance=provenance, strategy_snapshot=strategy_snapshot)
     dispatch(search_task, row)
     row.refresh_from_db()
     return Response(search_payload(row), status=202)
@@ -178,21 +186,13 @@ def retry(request, kind, run_id):
         raise ResearchError('任务类型不存在。', status=404)
     model, task = LiteratureSearch, search_task
     old = visible(model, request, run_id)
-    with transaction.atomic():
-        from core.models import Project
-        Project.objects.select_for_update().get(pk=old.project_id)
-        old.refresh_from_db()
-        expired = (timezone.now() - old.created_at).total_seconds() > 90000
-        if old.status not in ('failed', 'partial', 'cancelled') and not (old.status in ('pending', 'running') and expired):
-            raise ResearchError('仅失败、部分完成或超过执行期限的任务可以重试。', status=409)
-        if model.objects.filter(project=old.project, status__in=['pending', 'running']).exclude(pk=old.pk).exists():
-            raise ResearchError('该项目已有同类任务运行。', status=409)
-        if expired:
-            model.objects.filter(pk=old.pk).update(status='failed', error='任务已过期，已创建新的重试运行。')
-        row = LiteratureSearch.objects.create(project=old.project, created_by=request.user,
-            source=old.source, query=old.query, limit=old.limit,
-            strategy_snapshot=old.strategy_snapshot,
-            provenance={key: old.provenance[key] for key in ('purpose', 'preview_id') if key in old.provenance})
+    if old.status not in ('failed', 'partial', 'cancelled', 'expired'):
+        raise ResearchError('任务仍在执行，请先停止或等待异常恢复后重试。', status=409)
+    from .runtime import create_search
+    row = create_search(project=old.project, user=request.user, source=old.source, query=old.query,
+        limit=old.limit, strategy_snapshot=old.strategy_snapshot,
+        provenance={**{key: old.provenance[key] for key in ('purpose', 'preview_id') if key in old.provenance},
+                    'retry_of': old.pk, 'retry_mode': 'new_run'})
     dispatch(task, row)
     row.refresh_from_db()
     return Response(search_payload(row), status=202)
@@ -211,7 +211,9 @@ def strategies(request):
             'filters': FILTERS, 'filter_version': FILTER_VERSION, 'source': SOURCE,
             'pubmed_fields': [{'tag': tag, 'label': label} for tag, label in PUBMED_FIELDS.items()]})
     snapshot = compile_strategy(request.data)
-    row = SearchStrategy.objects.create(project=project, created_by=request.user, snapshot=snapshot)
+    from .runtime import save_configuration, throttle
+    throttle(request.user)
+    row = save_configuration(SearchStrategy, project=project, user=request.user, field='snapshot', value=snapshot)
     return Response({'id': row.pk, 'snapshot': snapshot, 'created_at': row.created_at}, status=201)
 
 
@@ -221,11 +223,18 @@ def strategies(request):
 def strategy_action(request, action):
     from .strategy import annotate_terms, compile_strategy, suggest, mesh_lookup, preview, verify_mesh_candidates
     project = project_for(request)
+    from .runtime import throttle
+    from .ai import execute_ai
+    throttle(request.user)
+    def metered(operation):
+        return execute_ai(user=request.user, project=project, action=action, payload=dict(request.data),
+            operation=operation, request_key=request.headers.get('Idempotency-Key'))
+
     if action == 'translate-terms':
-        return Response({'translations': annotate_terms(
-            request.data.get('terms'), request.data.get('definition', ''), translate=True)})
+        return Response(metered(lambda: {'translations': annotate_terms(
+            request.data.get('terms'), request.data.get('definition', ''), translate=True)}))
     if action == 'annotate':
-        return Response({'annotations': annotate_terms(request.data.get('terms'), request.data.get('definition', ''))})
+        return Response(metered(lambda: {'annotations': annotate_terms(request.data.get('terms'), request.data.get('definition', ''))}))
     if action == 'verify-mesh':
         return Response({'items': verify_mesh_candidates(request.data.get('candidates'))})
     if action == 'suggest-group':
@@ -236,26 +245,26 @@ def strategy_action(request, action):
         options = {'config': config} if revision else {}
         if 'definition' in request.data:
             options['definition'] = request.data['definition']
-        result = suggest(request.data.get('topic', ''), concept=request.data['concept'], **options)
-        return Response({**result, 'prompt_revision': revision})
+        return Response(metered(lambda: {**suggest(request.data.get('topic', ''), concept=request.data['concept'], **options), 'prompt_revision': revision}))
     if action == 'suggest':
         from .prompts import active_config
         config, revision = active_config(project)
         options = {'config': config} if revision else {}
         if 'decomposition_mode' in request.data:
             options['mode'] = request.data['decomposition_mode']
-        result = suggest(request.data.get('topic'), **options)
-        return Response({**result, 'prompt_revision': revision})
+        return Response(metered(lambda: {**suggest(request.data.get('topic'), **options), 'prompt_revision': revision}))
     if action == 'mesh':
         return Response({'items': mesh_lookup(request.data.get('label'))})
     snapshot = compile_strategy(request.data)
     if action == 'compile':
         return Response(snapshot)
     if action == 'preview':
+        import time
+        deadline = time.monotonic()+25
         if request.data.get('final_only') is True:
-            return Response({'final': preview(snapshot['query'])})
-        return Response({'base': preview(snapshot['base_query']),
-            'final': preview(snapshot['query']) if snapshot['study_types'] else None})
+            return Response({'final': preview(snapshot['query'], deadline=deadline)})
+        return Response({'base': preview(snapshot['base_query'], deadline=deadline),
+            'final': preview(snapshot['query'], deadline=deadline) if snapshot['study_types'] else None})
     raise ResearchError('未知操作。', status=404)
 
 
@@ -263,12 +272,8 @@ def strategy_action(request, action):
 @permission_classes([IsAuthenticated])
 @boundary
 def cancel_search(request, run_id):
-    row = visible(LiteratureSearch, request, run_id)
-    changed = LiteratureSearch.objects.filter(pk=row.pk, status__in=['pending', 'running']).update(
-        status='cancelled', error='用户已停止获取；已保存的记录仍可查看。', finished_at=timezone.now())
-    if not changed:
-        raise ResearchError('该任务已结束。', status=409)
-    row.refresh_from_db()
+    from .runtime import cancel_search as cancel_run
+    row = cancel_run(visible(LiteratureSearch, request, run_id))
     return Response(search_payload(row))
 
 
@@ -283,7 +288,9 @@ def prompt_settings(request):
     project = project_for(request)
     if request.method == 'POST':
         config = validate_config(request.data.get('config'))
-        row = ResearchPromptVersion.objects.create(project=project, created_by=request.user, config=config)
+        from .runtime import save_configuration, throttle
+        throttle(request.user)
+        row = save_configuration(ResearchPromptVersion, project=project, user=request.user, field='config', value=config)
         return Response({'id': row.pk, 'config': row.config, 'created_at': row.created_at}, status=201)
     rows = ResearchPromptVersion.objects.filter(project=project).order_by('-pk')[:20]
     return Response({'defaults': DEFAULTS, 'versions': [
@@ -298,7 +305,7 @@ def prompt_debug(request, action):
         raise PermissionDenied('仅研究者和管理员可配置或调试提示词。')
     from .prompts import validate_config, render_prompt
     from .strategy import suggest
-    project_for(request)
+    project = project_for(request)
     config = validate_config(request.data.get('config'))
     mode = request.data.get('mode')
     if mode not in ('topic', 'concept'):
@@ -310,5 +317,8 @@ def prompt_debug(request, action):
     if action == 'render':
         return Response({'rendered_prompt': render_prompt(topic, concept, config)})
     if action == 'test':
-        return Response(suggest(topic, concept=concept, config=config, debug=True))
+        from .ai import execute_ai
+        return Response(execute_ai(user=request.user, project=project, action='prompt-test', payload=dict(request.data),
+            operation=lambda: suggest(topic, concept=concept, config=config, debug=True),
+            request_key=request.headers.get('Idempotency-Key')))
     raise ResearchError('未知操作。', status=404)

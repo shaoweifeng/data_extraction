@@ -56,7 +56,7 @@ if can_try and global_used + slots_need <= global_limit and user_used + slots_ne
     redis.call('ZREM', queue_key, member)
     return 1
 end
-if redis.call('ZSCORE', queue_key, member) == false then
+if ARGV[9] ~= '0' and redis.call('ZSCORE', queue_key, member) == false then
     redis.call('ZADD', queue_key, now_ts, member)
 end
 return 0
@@ -83,10 +83,15 @@ return 1
 
 def _get_redis():
     import redis as redis_lib
+    from redis.retry import Retry
+    from redis.backoff import NoBackoff
 
     return redis_lib.from_url(
         getattr(settings, 'CELERY_BROKER_URL', 'redis://localhost:6379/0'),
         decode_responses=True,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+        retry=Retry(NoBackoff(), 0),
     )
 
 
@@ -138,7 +143,8 @@ def _make_member(task_id: int, user_id: int, slots: int) -> str:
     return f'{task_id}:{user_id}:{slots}'
 
 
-def try_acquire(task_id: int, slots: int, *, user_id: int = 0, user_limit: int | None = None, strict=False) -> bool:
+def try_acquire(task_id: int, slots: int, *, user_id: int = 0, user_limit: int | None = None,
+                strict=False, lease_seconds: int | None = None, enqueue=True) -> bool:
     global_limit = int(getattr(settings, 'AI_SCREEN_MAX_GLOBAL_THREADS', 64))
     user_limit = max(1, int(user_limit or global_limit))
     now = time.time()
@@ -147,6 +153,8 @@ def try_acquire(task_id: int, slots: int, *, user_id: int = 0, user_limit: int |
         # A long provider call must not outlive its leased slot. The worker's
         # hard timeout/recovery owns cleanup if it dies between call boundaries.
         ttl = max(ttl, settings.RESCREEN_AI_HARD_TIME_LIMIT + 300)
+    if lease_seconds is not None:
+        ttl = max(60, int(lease_seconds))
     queue_ttl = max(60, int(getattr(settings, 'AI_SLOT_QUEUE_TTL_SECONDS', ttl)))
     member = _make_member(task_id, user_id, slots)
     try:
@@ -154,6 +162,7 @@ def try_acquire(task_id: int, slots: int, *, user_id: int = 0, user_limit: int |
             _ACQUIRE_LUA, 2, _QUEUE_KEY, _LEASES_KEY,
             str(global_limit), str(user_limit), str(slots), member,
             str(user_id), str(now), str(now + ttl), str(now - queue_ttl),
+            '1' if enqueue else '0',
         ))
         logger.info(
             '[并发] task=%s user=%s slots=%s result=%s',

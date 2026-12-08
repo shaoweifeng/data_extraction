@@ -45,6 +45,16 @@ class TaskViewSet(viewsets.ModelViewSet):
         except Exception as e:
             raise drf_serializers.ValidationError(f"启动失败: {str(e)}")
 
+    def perform_update(self, serializer):
+        if serializer.instance.task_type in ('literature_search', 'search_ai') or serializer.validated_data.get('task_type') in ('literature_search', 'search_ai'):
+            raise drf_serializers.ValidationError('检索任务与计费记录只能通过专用接口操作。')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.task_type in ('literature_search', 'search_ai'):
+            raise drf_serializers.ValidationError('检索任务包含来源或计费审计记录，不能直接删除。')
+        instance.delete()
+
     @action(detail=True, methods=['post'])
     def stop(self, request, pk=None):
         from ..services import stop_task
@@ -66,6 +76,8 @@ class TaskViewSet(viewsets.ModelViewSet):
         from ..services import resume_task
 
         task = self.get_object()
+        if task.task_type in ('literature_search', 'search_ai'):
+            return Response({'error': '请在文献检索页面重新检索或重试 AI 辅助。'}, status=400)
 
         if task.status != TaskStatus.STOPPED:
             return Response({"error": "只能恢复已停止的任务"}, status=status.HTTP_400_BAD_REQUEST)

@@ -22,9 +22,9 @@ class ResearchRegistrationTests(SimpleTestCase):
                          'ResearchPromptVersion', 'PaymentOrder'}.issubset(names))
         self.assertTrue({'ExtractedEffect', 'MetaAnalysisRun'}.isdisjoint(names))
         loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0062_search_bibliography')])
+        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0063_search_runtime')])
         self.assertIn(('core', '0060_paymentorder'),
-                      loader.graph.forwards_plan(('core', '0062_search_bibliography')))
+                      loader.graph.forwards_plan(('core', '0063_search_runtime')))
 
     def test_search_and_payment_routes_coexist(self):
         self.assertEqual(resolve('/api/research/searches/').func.__module__, 'core.research.api')
@@ -51,8 +51,8 @@ class ResearchRegistrationTests(SimpleTestCase):
         for call in (lambda: suggest('运动与认知'), lambda: annotate_terms(['exercise'])):
             with self.subTest(call=call), self.assertRaises(ResearchError) as caught:
                 call()
-            self.assertEqual(caught.exception.status, 503)
-            self.assertEqual(caught.exception.code, 'search_ai_not_ready')
+            self.assertEqual(caught.exception.status, 403)
+            self.assertEqual(caught.exception.code, 'search_ai_context_required')
         provider.assert_not_called()
 
 
