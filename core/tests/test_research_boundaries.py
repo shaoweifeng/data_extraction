@@ -22,9 +22,9 @@ class ResearchRegistrationTests(SimpleTestCase):
                          'ResearchPromptVersion', 'PaymentOrder'}.issubset(names))
         self.assertTrue({'ExtractedEffect', 'MetaAnalysisRun'}.isdisjoint(names))
         loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0061_literature_search')])
+        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0062_search_bibliography')])
         self.assertIn(('core', '0060_paymentorder'),
-                      loader.graph.forwards_plan(('core', '0061_literature_search')))
+                      loader.graph.forwards_plan(('core', '0062_search_bibliography')))
 
     def test_search_and_payment_routes_coexist(self):
         self.assertEqual(resolve('/api/research/searches/').func.__module__, 'core.research.api')
@@ -84,8 +84,8 @@ class ResearchBoundaryApiTests(TestCase):
                                              status='completed', retrieved=1, total=1)
         with patch('core.screening.services.import_service.create_add_import') as create:
             response = self.client.post(f'/api/research/searches/{run.pk}/export/', {}, format='json')
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.data['code'], 'search_handoff_not_ready')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'search_record_count_mismatch')
         create.assert_not_called()
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.post(f'/api/research/searches/{run.pk}/export/', {}, format='json').status_code, 404)

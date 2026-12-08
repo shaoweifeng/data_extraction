@@ -1,6 +1,7 @@
 """XML reference parser."""
 
 import os
+import json
 import re
 import xml.etree.ElementTree as ET
 from typing import Dict, Iterator
@@ -287,11 +288,24 @@ def parse_xml(file_path: str) -> Iterator[Dict]:
                 raise ValueError(f'XML 嵌套深度超过 {_MAX_XML_DEPTH} 层上限')
             if root_tag is None:
                 root_tag = _local_name(elem.tag)
+                if root_tag == 'literaturesearchtransfer' and elem.get('version') != '1':
+                    raise ValueError('不支持的检索快照版本')
             continue
 
         tag = _local_name(elem.tag)
         normalized = None
-        if root_tag == "xml" and tag == "record":
+        if root_tag == "literaturesearchtransfer" and tag == "record":
+            # Server-generated transfer preserves normalized lists and the original response.
+            # Treat it purely as input data: embedded IDs never grant resource access.
+            from .common import REFERENCE_RECORD_FIELDS
+            position += 1
+            normalized = json.loads(elem.text or '{}')
+            if not isinstance(normalized, dict) or set(normalized) - REFERENCE_RECORD_FIELDS:
+                raise ValueError('检索快照包含无效字段')
+            if not isinstance(normalized.get('_raw_metadata'), dict):
+                raise ValueError('检索快照缺少原始元数据')
+            normalized.update(source_file=source_file, source_position=position)
+        elif root_tag == "xml" and tag == "record":
             position += 1
             normalized = _normalize_endnote_record(elem, source_file, position)
         elif root_tag == "bibdataset" and tag == "item":
@@ -302,9 +316,10 @@ def parse_xml(file_path: str) -> Iterator[Dict]:
             normalized = _normalize_internal_reference(elem, source_file, position)
 
         if normalized is not None:
-            normalized['_raw_metadata'] = {
-                'raw_xml': ET.tostring(elem, encoding='unicode'),
-            }
+            if root_tag != "literaturesearchtransfer":
+                normalized['_raw_metadata'] = {
+                    'raw_xml': ET.tostring(elem, encoding='unicode'),
+                }
             if len(element_stack) > 1:
                 element_stack[-2].remove(elem)
             elem.clear()

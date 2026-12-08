@@ -76,7 +76,9 @@ class ScreeningRisExporter:
                 output.write(f"KW  - {normalized_keyword}\n")
         for serial_number in (_get('ISSN', 'issn'), _get('ISBN', 'isbn')):
             if serial_number:
-                output.write(f"SN  - {serial_number}\n")
+                for value in str(serial_number).split(';'):
+                    if value.strip():
+                        output.write(f"SN  - {value.strip()}\n")
         pmid = _get('PMID', 'pmid')
         if pmid:
             output.write(f"AN  - {pmid}\n")

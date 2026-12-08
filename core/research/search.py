@@ -37,40 +37,16 @@ def content(node, path):
 
 
 def parse_pubmed(text):
+    from .metadata import pubmed_record
     root = ET.fromstring(text)
     if root.find('.//ERROR') is not None:
         raise ResearchError('PubMed 返回错误，请修改检索式后重试。')
     records = []
-    for article in root.findall('PubmedArticle'):
-        pmid = content(article, './MedlineCitation/PMID')
-        body = article.find('./MedlineCitation/Article')
-        if body is None or not pmid:
-            continue
-        doi = next((n.text or '' for n in article.findall('.//ArticleId') if n.get('IdType') == 'doi'), '')
-        records.append(dict(identifier=pmid, pmid=pmid, doi=doi,
-            title=content(body, 'ArticleTitle'),
-            abstract='\n'.join((n.get('Label', '') + ' ' + ''.join(n.itertext())).strip()
-                               for n in body.findall('./Abstract/AbstractText')),
-            year=content(body, './Journal/JournalIssue/PubDate/Year') or content(body, './Journal/JournalIssue/PubDate/MedlineDate')[:4],
-            journal=content(body, './Journal/Title'),
-            authors=[content(n, 'CollectiveName') or ' '.join(filter(None, [content(n, 'LastName'), content(n, 'Initials')]))
-                     for n in body.findall('./AuthorList/Author')],
-            raw={'xml': ET.tostring(article, encoding='unicode')}))
-    for article in root.findall('PubmedBookArticle'):
-        body = article.find('BookDocument')
-        if body is None:
-            continue
-        pmid = content(body, 'PMID')
-        if not pmid:
-            continue
-        records.append(dict(identifier=pmid, pmid=pmid,
-            doi=next((n.text or '' for n in article.findall('.//ArticleId') if n.get('IdType') == 'doi'), ''),
-            title=content(body, 'ArticleTitle') or content(body, 'Book/BookTitle'),
-            abstract='\n'.join(''.join(n.itertext()).strip() for n in body.findall('./Abstract/AbstractText')),
-            year=content(body, 'Book/PubDate/Year'), journal=content(body, 'Book/BookTitle'),
-            authors=[content(n, 'CollectiveName') or ' '.join(filter(None, [content(n, 'LastName'), content(n, 'Initials')]))
-                     for n in body.findall('./AuthorList/Author')],
-            raw={'xml': ET.tostring(article, encoding='unicode')}))
+    for article in root:
+        if article.tag in ('PubmedArticle', 'PubmedBookArticle'):
+            record = pubmed_record(article)
+            if record is not None:
+                records.append(record)
     return records
 
 
@@ -170,11 +146,8 @@ def run_search(run):
                     'query': run.query, 'format': 'json', 'resultType': 'core',
                     'pageSize': 100 if all_records else min(100, run.limit - len(seen)), 'cursorMark': cursor}).json()
                 run.total = int(result['hitCount'])
-                rows = [dict(identifier=f"{r['source']}:{r['id']}", pmid=r['id'] if r['source'] == 'MED' else '',
-                    doi=r.get('doi', ''), title=r.get('title', ''), abstract=r.get('abstractText', ''),
-                    year=r.get('pubYear', ''), journal=r.get('journalInfo', {}).get('journal', {}).get('title', ''),
-                    authors=[a.get('fullName', '') for a in r.get('authorList', {}).get('author', [])], raw=r)
-                    for r in result.get('resultList', {}).get('result', [])]
+                from .metadata import europe_pmc_record
+                rows = [europe_pmc_record(r) for r in result.get('resultList', {}).get('result', [])]
             new_rows = list({r['identifier']: r for r in rows if r['identifier'] not in seen}.values())
             if not all_records:
                 new_rows = new_rows[:run.limit-len(seen)]
@@ -215,29 +188,5 @@ def run_search(run):
         )
 
 
-def ris_bytes(records):
-    def clean(value):
-        return ' '.join(str(value).split())
-    lines = []
-    for row in records:
-        lines.extend(['TY  - JOUR', f'TI  - {clean(row.title)}', f'AB  - {clean(row.abstract)}',
-            f'DO  - {clean(row.doi)}', f'PY  - {clean(row.year)}', f'JO  - {clean(row.journal)}'])
-        lines.extend(f'AU  - {clean(a)}' for a in row.authors)
-        if row.pmid:
-            lines.append(f'AN  - {clean(row.pmid)}')
-        lines.extend(['ER  - ', ''])
-    return '\n'.join(lines).encode('utf-8')
-
-def nbib_chunks(records):
-    """Export stored bibliographic fields in MEDLINE tagged text format."""
-    for row in records.iterator(chunk_size=500):
-        fields = [
-            ('PMID', row.pmid), ('TI', row.title), ('AB', row.abstract),
-            ('DP', row.year), ('JT', row.journal),
-            ('AID', f'{row.doi} [doi]' if row.doi else ''),
-        ]
-        fields.extend(('FAU', author) for author in row.authors)
-        yield ''.join(
-            f'{tag:<4}- {" ".join(str(value).split())}\n'
-            for tag, value in fields if value
-        ).encode('utf-8') + b'\n'
+# Keep stage-1 import paths available; serialization is owned by the search exporters.
+from .exports import ris_bytes, nbib_chunks  # noqa: E402,F401

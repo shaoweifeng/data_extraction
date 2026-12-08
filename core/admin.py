@@ -1008,3 +1008,4 @@ class CreditReservationAllocationAuditAdmin(BillingAuditAdmin):
 from core.screening import admin as _screening_admin  # noqa: E402,F401
 
 from core.payments import admin as _payment_admin  # noqa: E402,F401
+from core.research import admin as _research_admin  # noqa: E402,F401

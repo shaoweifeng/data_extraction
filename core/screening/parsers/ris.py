@@ -1,6 +1,7 @@
 """RIS reference parser."""
 
 import os
+import re
 from typing import Dict, Iterator
 
 from .enw import _detect_text_encoding
@@ -68,8 +69,19 @@ def _normalize_ris_entry(entry: Dict, file_path: str, position: int) -> Dict:
     pmid = explicit_pmid
     if not pmid and accession_number and (database or '').casefold() in {'pubmed', 'medline'}:
         pmid = accession_number.removeprefix('PMID:').strip()
-    serial_number = first_value(entry, ['serial_number', 'SN'])
     is_book = (reference_type or '').upper() in {'BOOK', 'CHAP', 'EBOOK'}
+    serial_numbers = []
+    for key in ('serial_number', 'SN', 'issn'):
+        value = entry.get(key)
+        serial_numbers.extend(value if isinstance(value, list) else [value] if value else [])
+    def serial_length(value):
+        return len(re.sub(r'[^0-9Xx]', '', str(value)))
+    isbn = '; '.join(dict.fromkeys(str(v) for v in serial_numbers if serial_length(v) in (10, 13))) or None
+    issn = '; '.join(dict.fromkeys(str(v) for v in serial_numbers if serial_length(v) == 8)) or None
+    if not isbn and is_book:
+        isbn = next((str(v) for v in serial_numbers if serial_length(v) != 8), None)
+    if not issn and not is_book and serial_numbers and not isbn:
+        issn = str(serial_numbers[0])
 
     normalized = {
         'title': entry.get('title') or entry.get('primary_title'),
@@ -87,8 +99,8 @@ def _normalize_ris_entry(entry: Dict, file_path: str, position: int) -> Dict:
         'doi': doi,
         'pmid': pmid,
         'pmcid': first_value(entry, ['pmcid', 'PMCID', 'custom2', 'C2']),
-        'isbn': first_value(entry, ['isbn', 'ISBN']) or (serial_number if is_book else None),
-        'issn': first_value(entry, ['issn']) or (None if is_book else serial_number),
+        'isbn': first_value(entry, ['isbn', 'ISBN']) or isbn,
+        'issn': issn,
         'abstract': entry.get('abstract'),
         'url': url,
         'address': joined_values(entry, ['author_address', 'address', 'AD']),
@@ -112,7 +124,7 @@ def parse_ris(file_path: str) -> Iterator[Dict]:
     if rispy is None:
         raise ImportError("rispy 未安装，请运行: pip install rispy")
 
-    parser = rispy.RisParser(list_tags=[*LIST_TYPE_TAGS, 'AD'])
+    parser = rispy.RisParser(list_tags=[*LIST_TYPE_TAGS, 'AD', 'SN'])
     position = 0
     encoding = _detect_text_encoding(file_path)
     with open(file_path, 'r', encoding=encoding, errors='strict') as source:

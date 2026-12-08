@@ -26,7 +26,7 @@
           "Literature Search"
         ],
         "summary": "分页读取项目检索任务",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -64,7 +64,7 @@
           "Literature Search"
         ],
         "summary": "创建预览或获取任务",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "202": {
             "description": "操作成功"
@@ -114,7 +114,7 @@
           "Literature Search"
         ],
         "summary": "读取检索任务及分页题录",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -154,7 +154,7 @@
           "Literature Search"
         ],
         "summary": "停止检索，保留已获取记录",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -194,7 +194,7 @@
           "Literature Search"
         ],
         "summary": "创建新的重试检索任务",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "202": {
             "description": "操作成功"
@@ -233,8 +233,8 @@
         "tags": [
           "Literature Search"
         ],
-        "summary": "下载 RIS 或 NBIB 题录",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "summary": "流式下载完整书目 RIS 或 NBIB；无 PMID 时请用 RIS",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -253,30 +253,75 @@
           },
           "503": {
             "description": "阶段能力未就绪、后台不可用或平台维护"
+          },
+          "422": {
+            "description": "NBIB 要求每条记录有 PMID；无 PMID 时使用 RIS"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "export_format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ris",
+                "nbib"
+              ],
+              "default": "ris"
+            }
+          }
+        ]
       },
       "post": {
         "tags": [
           "Literature Search"
         ],
-        "summary": "初筛衔接待阶段 2 完成",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "summary": "通过结构化快照转入初筛，重复请求复用批次",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
-          "503": {
-            "description": "阶段能力未就绪、后台不可用或平台维护"
+          "202": {
+            "description": "初筛导入已派发；返回 batch_id、batch_status、message"
+          },
+          "200": {
+            "description": "重复请求返回已有初筛批次"
           },
           "400": {
-            "description": "输入或任务状态不正确"
-          },
-          "403": {
-            "description": "未登录或项目/角色权限不足"
+            "description": "预览不可导入、尚未完成或部分结果未确认"
           },
           "404": {
             "description": "资源不存在或不可见"
           },
           "409": {
-            "description": "已有任务运行或状态冲突"
+            "description": "任务记录数量不一致或已有导入任务"
+          },
+          "413": {
+            "description": "快照文件或用户存储配额超限"
+          },
+          "422": {
+            "description": "字段超出存储上限或项目文献容量超限"
+          },
+          "429": {
+            "description": "现有初筛导入频率限制"
+          },
+          "503": {
+            "description": "导入派发失败；保留 batch_id 供初筛重试"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "acknowledge_partial": {
+                    "type": "boolean",
+                    "description": "部分结果必须明确为 true"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -287,7 +332,7 @@
           "Literature Search"
         ],
         "summary": "读取策略历史和字段定义",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -325,7 +370,7 @@
           "Literature Search"
         ],
         "summary": "保存策略版本",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "201": {
             "description": "操作成功"
@@ -384,7 +429,7 @@
           "Literature Search"
         ],
         "summary": "编译策略、预检、MeSH 查询/核验或 AI 辅助",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -423,7 +468,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员读取提示词版本",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"
@@ -461,7 +506,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员保存提示词",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "201": {
             "description": "操作成功"
@@ -514,7 +559,7 @@
           "Literature Search"
         ],
         "summary": "研究者/管理员预览或测试提示词",
-        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助返回 search_ai_not_ready；转入初筛返回 search_handoff_not_ready，均为 503。",
+        "description": "分阶段集成接口，尚未挂入工作区。AI 辅助仍返回 search_ai_not_ready（503）；已接通完整书目快照的初筛导入。",
         "responses": {
           "200": {
             "description": "操作成功"

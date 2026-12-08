@@ -115,7 +115,7 @@
 
 ## 文献检索（分阶段接入）
 
-`/api/research/` 目前完成模块拆分和基础注册，尚未挂入工作区。完整范围及后续状态见 [文献检索合入计划](./literature-search-integration-plan.md)。接口使用 Session/CSRF 和项目访问策略，错误为 `{"error": "...", "code": "..."}`（部分通用错误不含 code）。
+`/api/research/` 目前完成模块拆分和基础注册，尚未挂入工作区。已完成阶段 2 的书目存储和初筛衔接，完整范围及后续状态见 [文献检索合入计划](./literature-search-integration-plan.md)。接口使用 Session/CSRF 和项目访问策略，错误为 `{"error": "...", "code": "..."}`（部分通用错误不含 code）。
 
 | 方法 | 路径（省略 `/api`） | 当前行为 |
 |---|---|---|
@@ -123,8 +123,8 @@
 | GET | `/research/searches/{run_id}/` | 任务状态及分页题录 |
 | POST | `/research/searches/{run_id}/cancel/` | 停止获取，保留已存记录 |
 | POST | `/research/searches/{run_id}/retry/` | 新建重试任务，返回 202 |
-| GET | `/research/searches/{run_id}/export/` | RIS，或 `export_format=nbib`；预览不能导出，字段完整性在阶段 2 扩充 |
-| POST | `/research/searches/{run_id}/export/` | 阶段 2 前返回 503 / `search_handoff_not_ready`，不使用来源有损 RIS 初筛导入 |
+| GET | `/research/searches/{run_id}/export/` | 流式 RIS，或 `export_format=nbib`；预览不能导出；无 PMID 的 NBIB 请求返回 422，须改用 RIS |
+| POST | `/research/searches/{run_id}/export/` | 完整结构化快照送入初筛（202），重复请求返回原批次（200）；部分结果须 `acknowledge_partial=true` |
 | GET / POST | `/research/strategies/` | 策略历史/可用字段 / 保存策略版本（201） |
 | POST | `/research/strategies/{action}/` | compile、preview、mesh、verify-mesh、suggest、suggest-group、annotate、translate-terms |
 | GET / POST | `/research/prompts/` | researcher/管理员读取/保存提示词版本 |
@@ -133,3 +133,10 @@
 GET 项目列表用 `project_id` 查询参数；POST 创建/策略/提示词操作在 JSON 中传 `project_id`。运行级接口按用户可见项目查询，无权资源返回 404；项目级参数无权限返回 403。同项目只能有一个 pending/running 检索任务。题录分页 `page_size` 默认 50、最多 200。
 
 阶段 1 中 AI 辅助（含 test）返回 503 / `search_ai_not_ready`，不会调用模型；阶段 3 接入统一计费后替换该边界。排空期间阻止新检索/策略写入，但允许读取和停止检索；支付通知等原有例外保持不变。
+
+阶段 2 的补充契约：
+
+- 创建检索可选传 `strategy_id`：须是本项目、PubMed 且检索式相同的策略；执行时保存策略副本，后续编辑不会改变旧任务。全量获取和重试继承原快照。
+- 任务响应增加 `strategy_snapshot` 和 `screening_batch_id`；题录响应增加完整 `bibliography` 与逐字段 `field_status`，含义见实施计划。原始响应保存在服务端，不在列表中返回。
+- 初筛衔接复用上传导入的权限、容量、文件、并发、存储配额及任务状态机；超限不截断数据。派发失败返回 503、`batch_id`、`batch_status` 和错误，重复点击不新建批次，应到初筛重试原批次。
+- 筛选参考记录通过“导入批次 + 来源记录标识”关联检索原记录；私有快照包含执行策略、原始响应及哈希，去重保留成员来源。

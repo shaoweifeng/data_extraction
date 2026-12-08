@@ -5,7 +5,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.utils import timezone
-from django.http import HttpResponse
+from django.http import StreamingHttpResponse
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -68,7 +68,7 @@ def paginate(query, request, serialize):
 
 def search_payload(row):
     return {k: getattr(row, k) for k in ('id', 'source', 'query', 'limit', 'status', 'total', 'retrieved',
-        'error', 'provenance', 'created_at', 'finished_at')}
+        'error', 'provenance', 'strategy_snapshot', 'screening_batch_id', 'created_at', 'finished_at')}
 
 
 def dispatch(task, row):
@@ -95,6 +95,15 @@ def searches(request):
                     minimum=1 if preview_mode else 0, maximum=200 if preview_mode else 1000000)
     preview_id = request.data.get('preview_id')
     provenance = {'purpose': 'preview'} if preview_mode else {}
+    strategy_snapshot = {'source': source, 'query': query.strip()}
+    strategy_id = request.data.get('strategy_id')
+    if strategy_id is not None:
+        from .models import SearchStrategy
+        strategy = visible(SearchStrategy, request, integer(strategy_id))
+        if strategy.project_id != project.pk or source != 'pubmed' or strategy.snapshot.get('query') != query.strip():
+            raise ResearchError('检索策略与当前项目、数据库或检索式不匹配。')
+        strategy_snapshot['strategy_id'] = strategy.pk
+        strategy_snapshot['snapshot'] = strategy.snapshot
     with transaction.atomic():
         from core.models import Project
         Project.objects.select_for_update().get(pk=project.pk)
@@ -106,8 +115,11 @@ def searches(request):
             if preview_mode or limit or not prior or prior.provenance.get('purpose') != 'preview' or not prior.retrieved:
                 raise ResearchError('请先对当前数据库和检索式完成题录预览。')
             provenance['preview_id'] = prior.pk
+            if strategy_id is not None and prior.strategy_snapshot != strategy_snapshot:
+                raise ResearchError('检索策略与预览时的策略不一致，请重新预览。')
+            strategy_snapshot = prior.strategy_snapshot or strategy_snapshot
         row = LiteratureSearch.objects.create(project=project, created_by=request.user, source=source,
-            query=query.strip(), limit=limit, provenance=provenance)
+            query=query.strip(), limit=limit, provenance=provenance, strategy_snapshot=strategy_snapshot)
     dispatch(search_task, row)
     row.refresh_from_db()
     return Response(search_payload(row), status=202)
@@ -117,10 +129,16 @@ def searches(request):
 @permission_classes([IsAuthenticated])
 @boundary
 def search_detail(request, run_id):
+    from .metadata import metadata_for_record
     row = visible(LiteratureSearch, request, run_id)
     data = search_payload(row)
-    data['records'] = paginate(row.records.order_by('pk'), request, lambda r: {k: getattr(r, k)
-        for k in ('id', 'identifier', 'title', 'abstract', 'doi', 'pmid', 'year', 'authors', 'journal')})
+    def serialize(record):
+        record.search = row
+        bibliography, field_status = metadata_for_record(record)
+        return {'id': record.pk, 'identifier': record.identifier,
+                **{key: bibliography[key] for key in ('title', 'abstract', 'doi', 'pmid', 'authors', 'journal')},
+                'year': bibliography['publication_year'], 'bibliography': bibliography, 'field_status': field_status}
+    data['records'] = paginate(row.records.order_by('pk'), request, serialize)
     return Response(data)
 
 
@@ -128,23 +146,27 @@ def search_detail(request, run_id):
 @permission_classes([IsAuthenticated])
 @boundary
 def search_export(request, run_id):
+    from .exports import ris_chunks, nbib_chunks, records_for_run
+    from .handoff import handoff_to_screening, validate_exportable
     row = visible(LiteratureSearch, request, run_id)
     if request.method == 'POST':
-        raise ResearchError('书目字段完整导入正在适配，暂时不能转入初筛。', code='search_handoff_not_ready', status=503)
-    from .search import ris_bytes
-    if row.provenance.get('purpose') == 'preview':
-        raise ResearchError('请全量获取后再下载或转入初筛。')
-    if row.status not in ('completed', 'partial') or not row.retrieved:
-        raise ResearchError('检索尚未完成或没有可导出的记录。')
-    if request.method == 'GET' and request.query_params.get('export_format') == 'nbib':
-        from django.http import StreamingHttpResponse
-        from .search import nbib_chunks
-        response = StreamingHttpResponse(nbib_chunks(row.records.order_by('pk')), content_type='text/plain; charset=utf-8')
-        response['Content-Disposition'] = f'attachment; filename="search-{row.pk}.nbib"'
-        return response
-    raw = ris_bytes(row.records.order_by('pk'))
-    response = HttpResponse(raw, content_type='application/x-research-info-systems; charset=utf-8')
-    response['Content-Disposition'] = f'attachment; filename="search-{row.pk}.ris"'
+        batch, created = handoff_to_screening(row, request.user,
+            acknowledge_partial=request.data.get('acknowledge_partial') is True)
+        failed = batch.status in ('failed', 'cancelled')
+        message = (f'初筛导入批次 #{batch.pk} 未完成，请到初筛查看原因并重试该批次。' if failed else
+                   '已交给现有初筛导入流程。' if created else '已转入初筛，继续查看已有导入批次。')
+        return Response({'batch_id': batch.pk, 'batch_status': batch.status, 'message': message,
+                         **({'error': message} if failed else {})}, status=503 if failed else 202 if created else 200)
+    validate_exportable(row)
+    export_format = request.query_params.get('export_format', 'ris')
+    if export_format not in ('ris', 'nbib'):
+        raise ResearchError('导出格式支持 RIS 或 NBIB。')
+    if export_format == 'nbib' and row.records.filter(pmid='').exists():
+        raise ResearchError('部分题录没有 PMID，无法生成完整 NBIB，请使用 RIS 导出。', code='nbib_requires_pmid', status=422)
+    records = records_for_run(row)
+    response = StreamingHttpResponse(nbib_chunks(records) if export_format == 'nbib' else ris_chunks(records),
+        content_type='text/plain; charset=utf-8' if export_format == 'nbib' else 'application/x-research-info-systems; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="search-{row.pk}.{export_format}"'
     return response
 
 
@@ -169,6 +191,7 @@ def retry(request, kind, run_id):
             model.objects.filter(pk=old.pk).update(status='failed', error='任务已过期，已创建新的重试运行。')
         row = LiteratureSearch.objects.create(project=old.project, created_by=request.user,
             source=old.source, query=old.query, limit=old.limit,
+            strategy_snapshot=old.strategy_snapshot,
             provenance={key: old.provenance[key] for key in ('purpose', 'preview_id') if key in old.provenance})
     dispatch(task, row)
     row.refresh_from_db()
