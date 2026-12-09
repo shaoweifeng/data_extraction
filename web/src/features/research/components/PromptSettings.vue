@@ -1,6 +1,6 @@
 <template>
-  <dialog ref="dialog" class="prompt-dialog" aria-label="提示词配置与调试" @cancel.prevent="close">
-    <header><div><h2>提示词配置与调试</h2><p>仅作用于当前项目 · {{ activeId ? `当前生效版本 #${activeId}` : '使用系统默认' }} <b v-if="dirty">· 有未保存修改</b></p></div><button aria-label="关闭提示词配置" @click="close">关闭</button></header>
+  <dialog ref="dialog" class="prompt-dialog" aria-label="自定义提示词" @cancel.prevent="close">
+    <header><div><h2>自定义提示词</h2><p>仅作用于当前项目 · {{ activeId ? `当前生效版本 #${activeId}` : '使用系统默认' }} <b v-if="dirty">· 有未保存修改</b></p></div><button aria-label="关闭提示词配置" @click="close">关闭</button></header>
     <div class="dialog-body"><p v-if="error" role="alert" class="notice error">{{ error }}</p><p v-if="message" role="status" class="notice">{{ message }}</p>
       <fieldset :disabled="busy || loading || !loaded"><div class="settings-actions"><label>载入历史配置<select v-model="historyId" @change="loadHistory"><option value="">选择版本</option><option v-for="v in versions" :key="v.id" :value="v.id">#{{ v.id }} · {{ new Date(v.created_at).toLocaleString() }}</option></select></label><button @click="defaultsToDraft">载入系统默认</button></div>
         <label class="block">主题拆解提示词<textarea v-model="config.topic_prompt" rows="6" maxlength="12000" /></label><label class="block">单个概念扩展提示词<textarea v-model="config.concept_prompt" rows="6" maxlength="12000" /></label>

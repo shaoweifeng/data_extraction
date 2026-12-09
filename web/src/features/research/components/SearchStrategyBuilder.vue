@@ -1,20 +1,20 @@
 <template>
-  <section class="strategy">
-    <header class="design-header">
-      <h1>从研究问题，构建检索策略</h1>
-      <button v-if="canConfigurePrompt" class="quiet" :disabled="disabled" @click="promptOpen = true">提示词配置与调试</button>
+  <section class="strategy step-wrap">
+    <header class="design-header step-head">
+      <div class="design-heading">
+        <div class="step-head-icon search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></svg></div>
+        <div><h1 class="step-title">设计检索式</h1><p class="step-subtitle">从研究主题整理概念组，组合生成 PubMed 检索式</p></div>
+      </div>
+      <div class="design-tools">
+        <SearchModelSelect v-if="assistance" :ai="assistance" :disabled="disabled" />
+        <button v-if="canConfigurePrompt" class="quiet" :disabled="disabled" @click="promptOpen = true">自定义提示词</button>
+      </div>
     </header>
-    <ol class="design-steps" aria-label="检索式设计进度">
-      <li class="current">① 输入研究主题</li>
-      <li :class="{ current: draft.groups.length || reviewRows.length }">② 确认概念与定义</li>
-      <li :class="{ current: draft.groups.length }">③ 编辑词条并检索</li>
-    </ol>
     <p v-if="error" role="alert" class="feedback error">{{ error }}</p><p v-if="notice" role="status" class="feedback">{{ notice }}</p>
     <PromptSettings v-if="canConfigurePrompt" :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="id => { notice = `提示词版本 #${id} 已生效` }" />
     <fieldset :disabled="busy || loading || disabled || assistance?.busy.value">
       <section class="topic-card">
         <div class="section-title"><h2>研究主题</h2><button class="quiet" @click="resetDraft">重置草稿</button></div>
-        <p class="hint">先明确检索要包含哪些元素，再生成每组词条。</p>
         <div class="topic-bar">
           <input v-model="draft.topic" aria-label="研究主题" maxlength="2000" placeholder="例如：运动干预对老年人认知功能的影响" />
           <button class="primary" :disabled="!canUseAi" @click="openDecomposition">✦ AI 生成建议</button>
@@ -83,8 +83,8 @@
             <button @click="addGroup">＋ {{ isPicos ? '新增关键词组' : '新增概念组' }}</button>
           </div>
           <div v-if="!draft.groups.length" class="empty">
-            <span aria-hidden="true">✧</span><h3>让检索从清晰的概念开始</h3>
-            <p class="hint">输入主题并点击「AI 生成建议」，也可以手动新增组。</p>
+            <div class="empty-symbol" aria-hidden="true">＋</div><h3>暂无概念组</h3>
+            <p class="hint">根据研究主题生成建议，或点击上方按钮手动添加。</p>
           </div>
           <template v-for="(g, index) in draft.groups" :key="g.key">
             <div v-if="index > 0" class="group-connector">
@@ -218,6 +218,7 @@ import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
 import OfficialMeshLookup from './OfficialMeshLookup.vue'
 import SearchTermSuggestions from './SearchTermSuggestions.vue'
 import PromptSettings from './PromptSettings.vue'
+import SearchModelSelect from './SearchModelSelect.vue'
 const props = defineProps({ projectId: { type: Number, required: true }, userId: { type: Number, default: 0 }, canConfigurePrompt: Boolean, disabled: Boolean })
 const emit = defineEmits(['apply', 'strategy-change'])
 const assistance = inject('researchAssistance', null)
@@ -707,6 +708,8 @@ onMounted(async () => {
 })
 </script>
 <style scoped>
+.design-tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; min-width: 0; }
+
 .strategy {
   --design-bg: #f6f7fb;
   --design-ink: #26324a;

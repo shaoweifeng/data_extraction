@@ -1,18 +1,20 @@
 <template>
-  <section class="migration">
-    <div class="migration-header">
-      <div><h2>更多数据库检索式迁移</h2><p>沿用设计页的概念组、布尔逻辑和研究类型，生成各数据库的检索草案。</p></div>
-      <button @click="emit('edit')">返回设计检索式</button>
+  <section class="migration step-wrap">
+    <div class="migration-header step-head">
+      <div class="migration-heading"><div class="step-head-icon search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4" /></svg></div><div><h2 class="step-title">检索式迁移</h2><p class="step-subtitle">复用当前策略，生成其他数据库的检索草案</p></div></div>
+      <div class="migration-tools"><SearchModelSelect v-if="assistance" :ai="assistance" /><button @click="emit('edit')">返回设计检索式</button></div>
     </div>
-    <p v-if="!draft" role="status">请先完成有效的检索策略。</p>
+    <div v-if="!draft" class="migration-empty" role="status"><strong>尚未准备好检索策略</strong><p>请先在设计页确认概念组，再生成各数据库的检索式。</p><button class="primary" @click="emit('edit')">前往设计检索式</button></div>
     <div>
-      <p v-if="draft" class="guidance">中文库逐条翻译为中文检索词，保留概念组和布尔逻辑。PubMed 专属字段与主题词需在目标库核对，研究类型按自由词近似迁移。</p>
-      <button v-if="draft" :disabled="translating || !assistance?.ready.value || !!assistance?.pending.value || assistance?.busy.value" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
+      <div v-if="draft" class="translation-toolbar">
+        <p class="guidance">中文库需翻译检索词；字段、主题词和研究类型请在目标数据库核对。</p>
+        <button v-if="draft" :disabled="translating || !assistance?.ready.value || !!assistance?.pending.value || assistance?.busy.value" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
+      </div>
       <p v-if="translationError" role="alert">{{ translationError }}</p>
-      <div class="migration-grid">
+      <div v-if="draft" class="migration-grid">
         <article v-for="item in results" :key="item.key">
           <div class="migration-header">
-            <h3>{{ item.label }}</h3>
+            <h3><span class="database-mark" aria-hidden="true">{{ item.label.slice(0, 1).toUpperCase() }}</span>{{ item.label }}</h3>
             <button v-if="item.query" @click="copy(item)">{{ copiedKey === item.key ? '已复制' : '复制检索式' }}</button>
           </div>
           <div class="links">
@@ -33,6 +35,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { dateFields, migrationTargets, translateQuery } from '../strategy'
+import SearchModelSelect from './SearchModelSelect.vue'
 
 const assistance = inject('researchAssistance', null)
 let disposed = false
@@ -122,6 +125,8 @@ async function copy(item) {
 </script>
 
 <style scoped>
+.migration-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+
 .migration { padding: 22px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; }
 .migration-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 h2, h3 { font-weight: 700; }

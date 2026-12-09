@@ -6,7 +6,7 @@ vi.mock('../api',()=>({getResearch:vi.fn(),postResearch:vi.fn()}))
 describe('search entry points',()=>{
  it('hides prompt configuration from ordinary users',async()=>{
   const html=await renderToString(createSSRApp(Builder,{projectId:1,canConfigurePrompt:false}))
-  expect(html).not.toContain('提示词配置与调试')
+  expect(html).not.toContain('自定义提示词')
   expect(html).not.toContain('prompt-dialog')
  })
  it('offers exactly one-click search and save in the execution area',async()=>{
@@ -15,6 +15,6 @@ describe('search entry points',()=>{
   expect((actions.match(/<button/g)||[])).toHaveLength(2)
   expect(actions).toContain('一键检索');expect(actions).toContain('保存版本')
   expect(actions).not.toContain('试检索');expect(actions).not.toContain('获取全部文献')
-  expect(html).toContain('提示词配置与调试')
+  expect(html).toContain('自定义提示词')
  })
 })

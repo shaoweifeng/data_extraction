@@ -12,29 +12,31 @@
     </div>
 
     <!-- 中间：面包屑（工作台 → 项目 → 当前阶段） -->
-    <nav v-if="project.currentProject" class="header-breadcrumb" aria-label="当前位置">
+    <nav v-if="auth.user && !['Landing', 'Home'].includes(route.name)" class="header-breadcrumb" aria-label="当前位置">
       <button class="bc-link bc-workbench" type="button" @click="goWorkbench">
         <i class="fas fa-table-columns"></i>
         <span>工作台</span>
       </button>
-      <span class="bc-sep"><i class="fas fa-chevron-right"></i></span>
-      <button
-        class="bc-link bc-item"
-        type="button"
-        :title="`返回项目「${project.currentProject.name}」首页`"
-        @click="goProject"
-      >
-        {{ project.currentProject.name }}
-      </button>
-      <span class="bc-sep"><i class="fas fa-chevron-right"></i></span>
-      <button
-        class="bc-link bc-stage"
-        type="button"
-        :title="`前往${currentStageName}`"
-        @click="goCurrentStage"
-      >
-        {{ currentStageName }}
-      </button>
+      <template v-if="route.name === 'Workspace' && project.currentProject">
+        <span class="bc-sep"><i class="fas fa-chevron-right"></i></span>
+        <button
+          class="bc-link bc-item"
+          type="button"
+          :title="`返回项目「${project.currentProject.name}」首页`"
+          @click="goProject"
+        >
+          {{ project.currentProject.name }}
+        </button>
+        <span class="bc-sep"><i class="fas fa-chevron-right"></i></span>
+        <button
+          class="bc-link bc-stage"
+          type="button"
+          :title="`前往${currentStageName}`"
+          @click="goCurrentStage"
+        >
+          {{ currentStageName }}
+        </button>
+      </template>
     </nav>
 
     <!-- 右侧：余额 + 用户信息 + 退出 -->
@@ -87,12 +89,13 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/features/account/store'
 import { useProjectStore } from '@/features/projects/store'
 import * as billingApi from '@/features/billing/api'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const project = useProjectStore()
 
@@ -217,7 +220,7 @@ async function handleLogout() {
 /* ── 面包屑 ── */
 .header-breadcrumb {
   display: flex; align-items: center; gap: 6px;
-  flex: 1; margin-left: 6px;
+  flex: 1; min-width: 0; margin-left: 6px;
   overflow: hidden;
 }
 .bc-sep { color: #d1d5db; font-size: 0.65rem; }
@@ -229,7 +232,7 @@ async function handleLogout() {
 .bc-link:hover, .bc-link:focus-visible { background: #f1f5f9; color: #4f46e5; outline: none; }
 .bc-workbench {
   display: inline-flex; align-items: center; gap: 5px;
-  color: #64748b; font-size: .8rem; white-space: nowrap;
+  color: #64748b; font-size: .8rem; white-space: nowrap; flex-shrink: 0;
 }
 .bc-workbench i { color: #94a3b8; font-size: .7rem; }
 .bc-item {
@@ -310,5 +313,15 @@ async function handleLogout() {
 @media (max-width: 900px) {
   .header-feedback { width: 32px; padding: 0; }
   .header-feedback span { display: none; }
+}
+@media (max-width: 700px) {
+  .app-header { padding-inline: 8px; }
+  .header-brand { padding-inline: 0; gap: 5px; }
+  .header-brand-sub, .header-username, .header-user-caret, .header-balance-unit,
+  .header-logout span, .header-ops span { display: none; }
+  .header-right { gap: 5px; }
+  .header-user { padding: 4px; }
+  .header-logout, .header-ops { padding: 7px 8px; }
+  .header-balance { padding-inline: 8px; }
 }
 </style>
