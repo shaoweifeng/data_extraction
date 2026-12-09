@@ -1,5 +1,5 @@
 <template>
-  <div class="fulltext-step">
+  <div class="fulltext-step rs-step-surface">
     <div class="step-header">
       <div
         class="step-icon-wrap"
@@ -13,6 +13,19 @@
           自动查找已有或开放全文，查看、更改或手动上传文献对应的 PDF
         </p>
       </div>
+      <div class="status-cards">
+        <div class="status-card">
+          <span class="status-num">{{ ws.state.info.counts.total }}</span><span class="status-label">全部</span>
+        </div>
+        <div class="status-card status-card--bound">
+          <span class="status-num">{{
+            ws.state.info.counts.bound ?? ws.state.info.counts.ready
+          }}</span><span class="status-label">已绑定全文</span>
+        </div>
+        <div class="status-card status-card--unbound">
+          <span class="status-num">{{ ws.state.info.counts.missing ?? '—' }}</span><span class="status-label">未绑定全文</span>
+        </div>
+      </div>
     </div>
     <input
       ref="uploadInput"
@@ -22,19 +35,6 @@
       :disabled="blocked"
       @change="uploadForReference"
     />
-    <div class="status-cards">
-      <div class="status-card">
-        <span class="status-num">{{ ws.state.info.counts.total }}</span><span class="status-label">全部</span>
-      </div>
-      <div class="status-card status-card--bound">
-        <span class="status-num">{{
-          ws.state.info.counts.bound ?? ws.state.info.counts.ready
-        }}</span><span class="status-label">已绑定全文</span>
-      </div>
-      <div class="status-card status-card--unbound">
-        <span class="status-num">{{ ws.state.info.counts.missing ?? '—' }}</span><span class="status-label">未绑定全文</span>
-      </div>
-    </div>
     <div class="ref-list-section">
       <div class="ref-list-header">
         <h4>全文绑定列表</h4>

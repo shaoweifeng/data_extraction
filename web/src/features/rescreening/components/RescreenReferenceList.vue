@@ -164,7 +164,7 @@
               }}</span>
             </td>
             <td class="center op-cell">
-              <template v-if="variant === 'fulltext'">
+              <div v-if="variant === 'fulltext'" class="fulltext-row-actions">
                 <button
                   v-if="row.asset_id"
                   class="btn-link"
@@ -184,7 +184,7 @@
                 >
                   本地选择
                 </button><button class="btn-link" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('local', row)">本地匹配</button><button class="btn-link" @click="$emit('results', row)">查找结果</button><label class="row-download"><input type="checkbox" :checked="downloadChoices[row.id] !== false" :disabled="ws.state.working || ws.state.info.busy" @change="downloadChoices[row.id] = $event.target.checked" /><span>自动下载</span></label>
-              </template>
+              </div>
               <button
                 v-else
                 class="btn-link"

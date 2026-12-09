@@ -1,5 +1,5 @@
 <template>
-  <div class="rs-page">
+  <div class="rs-page rs-step-surface rescreen-criteria">
     <section class="rs-head">
       <div class="rs-head-icon"><i class="fas fa-list-check"></i></div>
       <div>

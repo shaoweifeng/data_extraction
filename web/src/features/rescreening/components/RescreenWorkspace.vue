@@ -16,7 +16,7 @@
                     ? 'step-node-done'
                     : 'step-node-idle'
               "
-              :disabled="!ws.state.info.steps[index].enabled"
+              :disabled="!canVisitRescreenStep(index + 1, ws.state.info)"
               :aria-current="ws.state.step === index + 1 ? 'step' : undefined"
               @click="navigate(index + 1)"
             >
@@ -83,7 +83,7 @@
                 class="nav-btn nav-next"
                 :disabled="
                   ws.state.step !== 6 &&
-                    !ws.state.info.steps[ws.state.step]?.enabled
+                    !canVisitRescreenStep(ws.state.step + 1, ws.state.info)
                 "
                 @click="
                   ws.state.step === 6
@@ -129,7 +129,7 @@ import {
 } from 'vue-router'
 import { useAuthStore } from '@/features/account/store'
 import { createRescreenWorkspace } from '../useWorkspace'
-import { STEPS, stepNumber, emptyPage } from '../state'
+import { STEPS, stepNumber, emptyPage, canVisitRescreenStep } from '../state'
 import RescreenUpload from './RescreenUpload.vue'
 import RescreenFulltext from './RescreenFulltext.vue'
 import RescreenCriteria from './RescreenCriteria.vue'
@@ -143,7 +143,9 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const ws = createRescreenWorkspace()
-const sidebarCollapsed = ref(false)
+const compactViewport = window.matchMedia('(max-width: 1100px)')
+const sidebarCollapsed = ref(compactViewport.matches)
+const collapseSidebar = event => { if (event.matches) sidebarCollapsed.value = true }
 const footerTip = computed(() => {
   const counts = ws.state.info?.counts || {}
   if (ws.state.step === 1) return `已形成 ${counts.total || 0} 条复筛文献记录`
@@ -177,7 +179,7 @@ function confirmLeave() {
   return !dirty() || window.confirm('当前存在未保存修改，确定离开此步骤？')
 }
 async function navigate(index) {
-  if (!ws.state.info.steps.find((step) => step.index === index)?.enabled) return
+  if (!canVisitRescreenStep(index, ws.state.info)) return
   await router.replace({
     query: { ...route.query, stage: 'SCREEN_2', rescreen_step: index },
   })
@@ -219,9 +221,13 @@ function beforeUnload(event) {
     event.returnValue = ''
   }
 }
-onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onMounted(() => {
+  window.addEventListener('beforeunload', beforeUnload)
+  compactViewport.addEventListener('change', collapseSidebar)
+})
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
+  compactViewport.removeEventListener('change', collapseSidebar)
   ws.dispose()
 })
 </script>
@@ -240,6 +246,7 @@ onBeforeUnmount(() => {
   display: flex;
   overflow: hidden;
   min-height: 0;
+  position: relative;
 }
 /* step 内容区外层：上方可滚动内容区 + 下方固定页脚 */
 .ws-step-wrap {
@@ -457,17 +464,18 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 1100px) {
   .ws-task-sidebar:not(.ws-task-sidebar--collapsed) {
-    width: 240px;
-    min-width: 240px;
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 30;
+    width: min(280px, 100%);
+    min-width: 0;
+    box-shadow: -8px 0 24px #3341551a;
   }
   .step-nav-info {
     font-size: 0.7rem;
   }
 }
 @media (max-width: 900px) {
-  .ws-task-sidebar {
-    display: none;
-  }
   .rs-workspace-body.rescreen-review-mode {
     overflow: auto;
   }

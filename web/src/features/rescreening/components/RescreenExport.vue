@@ -1,5 +1,5 @@
 <template>
-  <div class="rs-page">
+  <div class="rs-page rs-step-surface rescreen-export">
     <section class="rs-head">
       <div class="rs-head-icon"><i class="fas fa-file-export"></i></div>
       <div>
@@ -199,69 +199,7 @@
         @change="(page, size) => ws.read(() => ws.loadExports(page, size))"
       />
     </section>
-    <section class="rs-card rs-stack">
-      <h3>导入质量评价</h3>
-      <p class="rs-muted">
-        仅追加当前人工确认纳入的文献，共享已有
-        PDF，不重复上传或收取模型积分。已存在的 QA 文献、AI
-        评价和人工成果均保留，不自动更新或删除。
-      </p>
-      <div class="rs-toolbar">
-        <button class="rs-btn" :disabled="blocked" @click="previewQA">
-          预览待导入内容
-        </button><a
-          class="rs-btn"
-          :href="`/workspace/${ws.state.projectId}?stage=QUALITY`"
-        >前往质量评价</a>
-      </div>
-      <div v-if="handoffPreview" class="rs-inset rs-stack">
-        <p>
-          当前纳入 {{ handoffPreview.counts.included }} 篇 · 新增
-          {{ handoffPreview.counts.new }} 篇 · 已有
-          {{ handoffPreview.counts.existing }} 篇
-        </p>
-        <p v-if="differences" class="rs-warning">
-          {{ differences }} 篇来源已变化或不再纳入，原 QA
-          快照和评价将原样保留，不会同步覆盖。
-        </p>
-        <ul v-if="handoffPreview.differences.length" class="rs-differences">
-          <li
-            v-for="row in handoffPreview.differences"
-            :key="row.qa_reference_id"
-            :title="row.title"
-          >
-            {{ row.title }} ·
-            {{ row.kind === 'changed' ? '来源版本已变化' : '来源不再纳入' }}
-          </li>
-        </ul>
-        <p v-if="handoffPreview.differences_truncated" class="rs-muted">
-          仅展示前 100 条差异。
-        </p>
-        <label v-if="differences" class="rs-checkbox"><input
-          v-model="acknowledged"
-          type="checkbox"
-        />我已了解差异，保留已有 QA 及其成果，仅追加新文献</label>
-        <button
-          class="rs-btn rs-btn--primary"
-          :disabled="
-            blocked ||
-              !handoffPreview.counts.new ||
-              (!!differences && !acknowledged)
-          "
-          @click="importQA"
-        >
-          确认增量导入
-        </button>
-      </div>
-      <p v-if="handoffResult" class="rs-success">
-        新增 {{ handoffResult.imported }} 篇，保留已有
-        {{ handoffResult.preserved }} 篇。{{
-          handoffResult.no_fulltext
-            ? `其中 ${handoffResult.no_fulltext} 篇仍需获取全文。`
-            : ''
-        }}
-      </p>
-    </section>
+
   </div>
 </template>
 <script setup>
@@ -278,15 +216,6 @@ const scope = ref('all'),
 const batched = ref(false),
   first = ref(1),
   size = ref(100)
-const handoffPreview = ref(null),
-  handoffResult = ref(null),
-  acknowledged = ref(false)
-const differences = computed(() =>
-  handoffPreview.value
-    ? handoffPreview.value.counts.changed +
-      handoffPreview.value.counts.no_longer_included
-    : 0,
-)
 const scopeLabels = {
   all: '所有文献',
   included: '纳入文献',
@@ -336,27 +265,6 @@ async function generate(overrides = {}) {
       ),
     '导出任务已创建，完成后可在生成记录中下载。',
   )
-}
-async function previewQA() {
-  acknowledged.value = false
-  handoffResult.value = null
-  handoffPreview.value = await ws.read(() =>
-    ws.api.qaPreview(ws.state.projectId),
-  )
-}
-async function importQA() {
-  const result = await ws.action(
-    () =>
-      ws.api.qaHandoff(ws.state.projectId, {
-        confirmation_token: handoffPreview.value.confirmation_token,
-        acknowledge_differences: acknowledged.value,
-      }),
-    '已增量导入质量评价，已有成果保持不变。',
-  )
-  if (result) {
-    handoffResult.value = result
-    handoffPreview.value = null
-  }
 }
 async function purge(row) {
   if (

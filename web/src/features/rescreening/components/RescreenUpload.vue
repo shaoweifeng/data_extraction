@@ -1,5 +1,5 @@
 <template>
-  <div class="qa-upload rescreen-upload">
+  <div class="qa-upload rescreen-upload rs-step-surface">
     <div class="step-header">
       <div
         class="step-icon-wrap"
@@ -22,26 +22,26 @@
         清空当前文献
       </button>
     </div>
-    <div class="upload-tabs">
-      <button
-        v-for="tab in tabs"
-        :key="tab.key"
-        class="upload-tab"
-        :class="{ active: activeTab === tab.key }"
-        :disabled="blocked || (!!activeTab && activeTab !== tab.key)"
-        @click="selectMode(tab.key)"
-      >
-        <i :class="tab.icon"></i>{{ tab.label }}
-      </button>
+    <div class="import-switcher">
+      <div class="upload-tabs" aria-label="选择导入方式">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          class="upload-tab"
+          :class="{ active: activeTab === tab.key }"
+          :aria-pressed="activeTab === tab.key"
+          :disabled="blocked"
+          @click="selectMode(tab.key)"
+        >
+          <i :class="tab.icon"></i>{{ tab.label }}
+        </button>
+      </div>
+      <p class="import-mode-hint">
+        可切换方式追加导入，已导入的文献和审核记录会保留。
+      </p>
     </div>
     <div class="upload-panel">
-      <p v-if="!activeTab" class="mode-placeholder">
-        请选择一种导入模式。选择后将固定，清空当前文献后才可更换。
-      </p>
-      <p v-else-if="activeTab === 'mixed'" class="mode-placeholder">
-        当前存在历史混合导入数据。请先清空当前文献，再选择一种导入模式。
-      </p>
-      <template v-else-if="activeTab === 'screening'">
+      <template v-if="activeTab === 'screening'">
         <div class="dropzone dropzone--import">
           <i
             class="fas fa-database"
@@ -52,9 +52,7 @@
             保留完整题录和来源，重复导入不会重复创建；来源变化须先核对。
           </p>
           <div class="import-inline-actions">
-            <select class="qa-select" aria-label="初筛导入范围">
-              <option>从文献初筛导入最终纳入文献</option>
-            </select><button class="btn-primary" :disabled="blocked" @click="preview">
+            <button class="btn-primary" :disabled="blocked" @click="preview">
               <i class="fas fa-download"></i>预览导入
             </button>
           </div>
@@ -105,14 +103,14 @@
           ></i>
           <p>
             拖拽{{
-              activeTab === 'pdf' ? ' PDF 全文' : '题录文件'
+              activeTab === "pdf" ? " PDF 全文" : "题录文件"
             }}到此处，或<span class="link-text">点击选择文件</span>
           </p>
           <p class="upload-hint">
             {{
-              activeTab === 'pdf'
-                ? '支持批量上传 PDF；处理完成后创建复筛文献，进入全文绑定步骤核对。'
-                : '支持 XML、RIS、NBIB、BibTeX 等现有解析格式，大小与数量由服务器校验。'
+              activeTab === "pdf"
+                ? "批量上传 PDF 新增复筛文献；给已有题录补充 PDF，请到「全文查找绑定」。"
+                : "支持 XML、RIS、NBIB、BibTeX 等现有解析格式，大小与数量由服务器校验。"
             }}
           </p>
           <input
@@ -142,7 +140,7 @@
     >
       <p>
         将删除当前复筛的全部文献、导入记录、排除标准、全文绑定、AI
-        结果、人工审核、导出和任务记录，之后可重新选择导入模式。
+        结果、人工审核、导出和任务记录。切换导入方式无需清空。
       </p>
       <p>
         初筛数据不受影响。当前关联的
@@ -363,21 +361,18 @@ import RescreenReferenceList from './RescreenReferenceList.vue'
 import RescreenDialog from './RescreenDialog.vue'
 import { label } from '../state'
 const ws = inject('rescreen')
-const activeTab = computed(() =>
-  ws.state.info.import_mode === 'bibliography'
-    ? 'index'
-    : ws.state.info.import_mode || '',
-)
-const resetOpen = ref(false)
-async function selectMode(mode) {
-  if (activeTab.value || blocked.value) return
-  await ws.action(() =>
-    ws.api.selectImportMode(
-      ws.state.projectId,
-      mode === 'index' ? 'bibliography' : mode,
-      ws.state.info.revision,
-    ),
-  )
+const activeTab = ref(
+  ws.state.info.import_mode === "bibliography"
+    ? "index"
+    : ws.state.info.import_mode === "pdf"
+      ? "pdf"
+      : "screening",
+);
+const resetOpen = ref(false);
+function selectMode(mode) {
+  if (blocked.value || !tabs.some((tab) => tab.key === mode)) return;
+  activeTab.value = mode;
+  dragging.value = false;
 }
 async function resetCorpus() {
   const result = await ws.action(
@@ -515,13 +510,6 @@ async function removeSelected() {
 .clear-corpus-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-.mode-placeholder {
-  padding: 28px 18px;
-  margin: 0;
-  text-align: center;
-  color: #64748b;
-  font-size: 0.86rem;
 }
 .qa-upload {
   display: flex;

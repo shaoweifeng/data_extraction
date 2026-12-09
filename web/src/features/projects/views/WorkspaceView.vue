@@ -1,5 +1,5 @@
 <template>
-  <div class="page-layout" :class="{ 'search-layout': project.currentStage === 'SEARCH' }">
+  <div class="page-layout" :class="{ 'search-layout': project.currentStage === 'SEARCH', 'rescreen-layout': project.currentStage === 'SCREEN_2' }">
     <!-- 统一顶部导航（贯穿全页面顶部） -->
     <AppHeader />
 
@@ -71,6 +71,7 @@
                 <template v-for="(step, idx) in qaSteps" :key="step.key">
                   <button
                     :class="['step-node', getQANodeClass(step)]"
+                    :disabled="!canVisitQAStep(step.index)"
                     @click="jumpToQAStep(step.index)"
                   >
                     <span class="step-node-num">
@@ -160,6 +161,7 @@ import ResearchWorkspace from '@/features/research/components/ResearchWorkspace.
 import RescreenWorkspace from '@/features/rescreening/components/RescreenWorkspace.vue'
 import { useQAStore } from '@/features/quality/store'
 import {
+  canVisitWorkflowStep,
   SCREENING_STEPS,
   QUALITY_STEPS,
   isQualityNextDisabled,
@@ -185,7 +187,8 @@ onBeforeUnmount(() => searchViewport?.removeEventListener('change', collapseSear
 const qaSidebarCollapsed = ref(false)
 
 // QA 页脚：下一步禁用条件 + 中间提示文字
-const qaNextDisabled = computed(() => isQualityNextDisabled(qa.currentStep, qa.refs, qa.evalCompleted))
+const qaNextDisabled = computed(() => !canVisitWorkflowStep('QUALITY', qa.currentStep + 1, QUALITY_STEPS.length,
+  !isQualityNextDisabled(qa.currentStep, qa.refs, qa.evalCompleted)))
 const qaFooterTip = computed(() => qualityFooterTip(qa.currentStep, qa.refs))
 const screen1Steps = SCREENING_STEPS
 const qaSteps = QUALITY_STEPS
@@ -210,8 +213,12 @@ function getQANodeClass(step) {
   return 'step-node-idle'
 }
 
+function canVisitQAStep(index) {
+  return canVisitWorkflowStep('QUALITY', index, QUALITY_STEPS.length, index <= qa.maxReachedStep)
+}
+
 function jumpToQAStep(index) {
-  if (index > qa.maxReachedStep) return
+  if (!canVisitQAStep(index)) return
   qa.currentStep = index
 }
 
@@ -397,6 +404,7 @@ watch(
 .step-node-done:hover { background: #d1fae5; }
 .step-node-done .step-node-num { background: #10b981; color: #fff; }
 .step-node-idle { background: transparent; color: #64748b; cursor: default; }
+.step-node-idle:not(:disabled) { cursor: pointer; }
 .step-node-idle .step-node-num { background: #e2e8f0; color: #64748b; }
 .step-line {
   flex: 1; min-width: 8px; max-width: 28px; height: 2px;
@@ -407,24 +415,24 @@ watch(
   .search-layout .ws-task-sidebar:not(.ws-task-sidebar--collapsed) { position: absolute; inset: 0 0 0 auto; z-index: 30; width: min(280px, 100%); min-width: 0; box-shadow: -8px 0 24px #3341551a; }
 }
 @media (max-width: 700px) {
-  .search-layout :deep(.sidebar) { width: 54px; min-width: 54px; }
-  .search-layout :deep(.sidebar-project-section) { padding: 10px 6px; }
-  .search-layout :deep(.sidebar-project-card) { padding: 4px; justify-content: center; }
-  .search-layout :deep(.sidebar-project-info),
-  .search-layout :deep(.sidebar-section-label),
-  .search-layout :deep(.sidebar-nav-label),
-  .search-layout :deep(.sidebar-back-btn span) { display: none; }
-  .search-layout :deep(.sidebar-nav) { padding-inline: 5px; }
-  .search-layout :deep(.sidebar-nav-item) { padding: 8px 3px; justify-content: center; }
-  .search-layout :deep(.sidebar-back-section) { padding-inline: 6px; }
-  .search-layout :deep(.sidebar-back-btn) { padding: 9px 5px; }
-  .search-layout :deep(.app-header) { padding-inline: 8px; gap: 8px; }
-  .search-layout :deep(.header-brand-sub),
-  .search-layout :deep(.header-username),
-  .search-layout :deep(.header-user-caret),
-  .search-layout :deep(.header-balance-unit) { display: none; }
-  .search-layout :deep(.header-brand) { gap: 5px; padding-inline: 0; }
-  .search-layout :deep(.header-right) { gap: 5px; margin-left: auto; }
-  .search-layout :deep(.header-user) { padding: 4px; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar) { width: 54px; min-width: 54px; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-project-section) { padding: 10px 6px; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-project-card) { padding: 4px; justify-content: center; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-project-info),
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-section-label),
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-nav-label),
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-back-btn span) { display: none; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-nav) { padding-inline: 5px; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-nav-item) { padding: 8px 3px; justify-content: center; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-back-section) { padding-inline: 6px; }
+  :is(.search-layout, .rescreen-layout) :deep(.sidebar-back-btn) { padding: 9px 5px; }
+  :is(.search-layout, .rescreen-layout) :deep(.app-header) { padding-inline: 8px; gap: 8px; }
+  :is(.search-layout, .rescreen-layout) :deep(.header-brand-sub),
+  :is(.search-layout, .rescreen-layout) :deep(.header-username),
+  :is(.search-layout, .rescreen-layout) :deep(.header-user-caret),
+  :is(.search-layout, .rescreen-layout) :deep(.header-balance-unit) { display: none; }
+  :is(.search-layout, .rescreen-layout) :deep(.header-brand) { gap: 5px; padding-inline: 0; }
+  :is(.search-layout, .rescreen-layout) :deep(.header-right) { gap: 5px; margin-left: auto; }
+  :is(.search-layout, .rescreen-layout) :deep(.header-user) { padding: 4px; }
 }
 </style>

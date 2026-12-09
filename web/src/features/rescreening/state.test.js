@@ -10,11 +10,14 @@ describe('rescreening state contracts', () => {
     expect(fulltextLabel('missing')).toBe('未绑定')
     expect(fulltextLabel('extracting')).toBe('提取中')
   })
-  it('only enables steps from server state, not from a visited-step counter', () => {
+  it('allows previewing unfinished steps while rejecting invalid destinations', () => {
     const state = { steps: [{ index: 1, enabled: true }, { index: 5, enabled: false }] }
-    expect(stepNumber(5, state)).toBe(1)
+    expect(stepNumber(5, state)).toBe(5)
     expect(stepNumber('1', state)).toBe(1)
     expect(stepNumber(1.5, state)).toBe(1)
+    expect(stepNumber(7, state)).toBe(1)
+    expect(stepNumber(0, state)).toBe(1)
+    expect(stepNumber(5, null)).toBe(1)
     state.steps[1].enabled = true
     expect(stepNumber('5', state)).toBe(5)
   })

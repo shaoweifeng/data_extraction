@@ -1,4 +1,4 @@
-"""Exclusive import modes, explicit reset, and independent QA preservation."""
+"""Mixed import sources, explicit reset, and independent QA preservation."""
 from django.core.files.uploadedfile import SimpleUploadedFile
 from core.models import Project, ProjectStage, Task, QAReference, StageStep
 from core.fulltext.models import FulltextAsset
@@ -23,14 +23,58 @@ class RescreenResetTests(RescreenDeliveryFixture):
         return reset_corpus(project=self.project, user=self.user, **(dict(expected_revision=state['revision'],
             expected_mode=state['import_mode'], expected_fingerprint=state['fingerprint']) | changes))
 
-    def test_mode_is_persistent_and_all_import_paths_enforce_it(self):
+    def test_all_three_sources_append_without_losing_review_binding_or_qa(self):
+        from core.tests.test_rescreening import RescreeningTests
+        from core.rescreening.services.source import source_preview
+        from core.rescreening.services.processing import process_import
+        save_configuration(project=self.project, user=self.user, expected_version=0,
+            criteria=['排除非人类研究'], model_ids=['deepseek-v4-flash'])
+        suggestion = workspace_tests.RescreenWorkspaceTests.suggestion(self)
+        self.review(note='混合导入前的人工确认')
+        self.transfer()
+        self.ref.refresh_from_db()
+        review_id, binding_id = self.ref.current_review_id, self.ref.current_binding_id
+        qa = QAReference.objects.get()
+        snapshot = qa.rescreen_source_snapshot.bibliography
+        exported = self.generate()
+        self.assertEqual(workspace_state(self.project, self.user)['export_completed_id'], exported.pk)
         self.assertEqual(workspace_state(self.project, self.user)['import_mode'], 'pdf')
-        with self.assertRaisesMessage(RescreenError, '导入模式'):
-            select_import_mode(self.project, self.user, 'bibliography')
-        with self.assertRaisesMessage(RescreenError, '导入模式'):
-            start_import(project=self.project, user=self.user, idempotency_key='different-mode', uploads=[ris_file()])
-        self.assertEqual(select_import_mode(self.project, self.user, 'pdf'), 'pdf')
-        self.assertEqual(RescreenReference.objects.count(), 1)
+        batch = start_import(project=self.project, user=self.user,
+            idempotency_key='bibliography-after-pdf', uploads=[ris_file()])
+        process_import(batch.pk)
+        Task.objects.filter(pk=batch.task_id).update(status='completed')
+        source, _, _ = RescreeningTests.screening_source(self)
+        batch = start_import(project=self.project, user=self.user,
+            idempotency_key='screening-after-bibliography', preview=source_preview(self.project))
+        process_import(batch.pk)
+        Task.objects.filter(pk=batch.task_id).update(status='completed')
+        self.assertEqual(workspace_state(self.project, self.user)['import_mode'], 'mixed')
+        self.assertEqual(RescreenReference.objects.active().count(), 3)
+        self.assertEqual(RescreenReference.objects.get(source_reference=source).title, source.title)
+        self.ref.refresh_from_db()
+        self.assertEqual((self.ref.current_review_id, self.ref.current_binding_id), (review_id, binding_id))
+        self.assertEqual(self.ref.current_review.note, '混合导入前的人工确认')
+        self.assertEqual(self.ref.current_binding.asset_id, self.asset.pk)
+        qa.refresh_from_db()
+        self.assertEqual(qa.rescreen_source_snapshot.bibliography, snapshot)
+        self.assertEqual(qa.source_rescreen_reference_id, self.ref.pk)
+        again = start_import(project=self.project, user=self.user,
+            idempotency_key='repeat-screening', preview=source_preview(self.project))
+        process_import(again.pk)
+        Task.objects.filter(pk=again.task_id).update(status='completed')
+        self.assertEqual(RescreenReference.objects.active().count(), 3)
+        _, added = create_assets(project=self.project, user=self.user, create_references=True, schedule=False,
+            files=[SimpleUploadedFile('additional.pdf', make_pdf(text='Another study body. ' * 40), content_type='application/pdf')])
+        self.assertEqual(len(added), 1)
+        self.assertEqual(RescreenReference.objects.active().count(), 4)
+        self.ref.refresh_from_db()
+        self.assertEqual((self.ref.current_review_id, self.ref.current_binding_id), (review_id, binding_id))
+        suggestion.refresh_from_db()
+        self.assertEqual((suggestion.status, suggestion.consensus), ('completed', 'included'))
+        state = workspace_state(self.project, self.user)
+        self.assertEqual((state['counts']['finalized'], state['counts']['ai_completed']), (1, 1))
+        self.assertIsNone(state['export_completed_id'])
+        self.assertEqual(select_import_mode(self.project, self.user, 'pdf'), 'mixed')
 
     def test_reset_deletes_complete_rescreen_graph_and_unused_private_files(self):
         save_configuration(project=self.project, user=self.user, expected_version=0,
@@ -153,8 +197,9 @@ class RescreenResetTests(RescreenDeliveryFixture):
         self.assertEqual(self.client.get('/api/rescreening/workspace/', {'project_id':self.project.pk}).data['data']['import_mode'], 'bibliography')
         response = self.client.post('/api/fulltext/assets/upload/', {'project_id':self.project.pk,
             'create_references':'true', 'files':SimpleUploadedFile('wrong.pdf', make_pdf(), content_type='application/pdf')}, format='multipart')
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.data['code'], 'import_mode_locked')
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(workspace_state(self.project, self.user)['import_mode'], 'mixed')
+        self.assertEqual(RescreenReference.objects.active().count(), 1)
 
     def test_migration_recognizes_historical_mixed_modes_without_deleting_data(self):
         from importlib import import_module

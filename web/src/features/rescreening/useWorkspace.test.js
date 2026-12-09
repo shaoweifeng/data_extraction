@@ -70,8 +70,10 @@ describe('rescreen workspace controller', () => {
     expect(ws.state.exports.items).toEqual([])
     ws.dispose()
   })
-  it('recovers requested step from server gates on reload', async () => {
-    const ws = createRescreenWorkspace(fakeApi())
+  it('restores an unfinished requested step on reload when navigation is unrestricted', async () => {
+    const api = fakeApi()
+    api.workspace.mockResolvedValue({ ...info(1), steps: info(1).steps.map(step => ({ ...step, enabled: step.index === 1 })) })
+    const ws = createRescreenWorkspace(api)
     await ws.initialize(1, '5')
     expect(ws.state.step).toBe(5)
     expect(ws.state.refs.page_size).toBe(50)

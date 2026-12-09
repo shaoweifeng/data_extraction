@@ -127,18 +127,26 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('rows="12"')
     expect(html).not.toContain('更改后已有审核需要重新确认')
   })
-  it('locks upload modes after selection and requires reset before switching', async () => {
+  it('allows switching import sources without resetting existing literature', async () => {
     const ws = workspace()
     ws.state.info.import_mode = 'pdf'
     const html = await render(RescreenUpload, ws)
     expect(html).toContain('清空当前文献')
     expect(html).toContain('确认清空')
-    const tabs = html.match(/<button[^>]*class="upload-tab[^"]*"[^>]*>/g)
-    expect(tabs.filter((tag) => tag.includes('disabled'))).toHaveLength(2)
+    const tabs = html.match(/<button[^>]*class="[^"]*upload-tab[^"]*"[^>]*>/g)
+    expect(tabs).toHaveLength(3)
+    expect(tabs.some(tag => tag.includes('disabled'))).toBe(false)
     expect(html).not.toContain('dropzone--import')
     const fresh = workspace()
     fresh.state.info.import_mode = ''
-    expect(await render(RescreenUpload, fresh)).toContain('请选择一种导入模式')
+    expect(await render(RescreenUpload, fresh)).toContain('dropzone--import')
+    fresh.state.info.import_mode = 'mixed'
+    const mixed = await render(RescreenUpload, fresh)
+    expect(mixed).toContain('可切换方式追加导入')
+    expect((mixed.match(/<button[^>]*class="[^"]*upload-tab[^"]*"[^>]*>/g)).some(tag => tag.includes('disabled'))).toBe(false)
+    fresh.state.info.busy = true
+    const busy = await render(RescreenUpload, fresh)
+    expect((busy.match(/<button[^>]*class="[^"]*upload-tab[^"]*"[^>]*>/g)).every(tag => tag.includes('disabled'))).toBe(true)
   })
   it('places literature on the left and AI model, billing and progress controls on the right', async () => {
     const ws = workspace()
@@ -254,14 +262,14 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('rs-review-inspector')
     expect(html).not.toContain('rs-review-grid')
   })
-  it('restores export cards while keeping a shared format selector and QA handoff', async () => {
+  it('keeps export cards and format selector without a QA handoff panel', async () => {
     const html = await render(RescreenExport, workspace())
     expect(html).toContain('summary-grid')
     expect(html).toContain('export-grid')
     expect(html.match(/class="export-card"/g)).toHaveLength(5)
     expect(html.match(/aria-label="导出文件格式"/g)).toHaveLength(1)
     expect(html).toContain('分批导出')
-    expect(html).toContain('导入质量评价')
+    expect(html).not.toContain('导入质量评价')
   })
   it('does not render private prompt UI or text for an ordinary account', async () => {
     const html = await render(RescreenAI, workspace(), { canPrompt: false })
@@ -324,11 +332,11 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(disclosure).not.toMatch(/\bopen(?:\s|=|>)/)
     expect(html).toContain('第 2 页')
   })
-  it('exports expose a single format selector, draft restrictions and safe QA handoff', async () => {
+  it('exports expose a single format selector and draft restrictions', async () => {
     const html = await render(RescreenExport, workspace())
     expect(html).toContain('EndNote / RIS')
     expect(html).toContain('仅可导出草稿')
-    expect(html).toContain('已存在的 QA 文献、AI 评价和人工成果')
+    expect(html).not.toContain('预览待导入内容')
     expect(html).toContain('994')
     expect(html).not.toContain('download=')
   })

@@ -1,3 +1,5 @@
+import { canVisitWorkflowStep } from '@/features/projects/workspaceNavigation'
+
 export const STEPS = [
   '上传 / 导入',
   '全文查找绑定',
@@ -66,12 +68,13 @@ export const criteriaLines = (text) =>
     .split('\n')
     .map((row) => row.trim())
     .filter(Boolean)
+export const canVisitRescreenStep = (index, info) => {
+  const step = info?.steps?.find(step => step.index === index)
+  return !!step && canVisitWorkflowStep('SCREEN_2', index, STEPS.length, step.enabled)
+}
 export const stepNumber = (value, info) => {
   const index = Number(value)
-  return Number.isInteger(index) &&
-    info?.steps?.some((step) => step.index === index && step.enabled)
-    ? index
-    : 1
+  return canVisitRescreenStep(index, info) ? index : 1
 }
 export const safePdfUrl = (url, page = 1) =>
   /^\/api\/fulltext\/assets\/\d+\/download\/$/.test(url || '')

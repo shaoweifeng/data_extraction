@@ -1,3 +1,15 @@
+// Page navigation only. Task submission, permissions and backend validation stay enforced.
+// Set the corresponding value to true to restore prerequisite-based navigation.
+export const STEP_NAVIGATION_RESTRICTIONS = {
+  SCREEN_2: false,
+  QUALITY: false,
+}
+
+export function canVisitWorkflowStep(stage, index, total, prerequisitesMet) {
+  return Number.isInteger(index) && index >= 1 && index <= total &&
+    (STEP_NAVIGATION_RESTRICTIONS[stage] === false || !!prerequisitesMet)
+}
+
 export const SCREENING_STEPS = [
   { id: 1, name: '文献解析', stepKey: 'parse' },
   { id: 2, name: '自动去重', stepKey: 'dedup' },
