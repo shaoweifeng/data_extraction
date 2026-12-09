@@ -161,6 +161,108 @@ class PaymentTests(TestCase):
             with self.assertRaisesMessage(PaymentError,'验签失败'):
                 call('alipay.trade.query',{'out_trade_no':'MFtest'})
 
+    def query_response(self, raw, *, encoding='utf-8', content_type='', signed=True):
+        import json
+        from unittest.mock import MagicMock
+        signature = base64.b64encode(self.alipay_key.sign(raw.encode(encoding), padding.PKCS1v15(), hashes.SHA256())).decode()
+        text = '{"alipay_trade_query_response":' + raw + (',"sign":' + json.dumps(signature) if signed else '') + '}'
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.headers = {'Content-Type': content_type}
+        data = text.encode(encoding)
+        response.iter_content.return_value = [data[:135], data[135:]]
+        return response
+
+    def test_query_public_parameters_are_in_url_with_explicit_utf8_form_encoding(self):
+        from core.payments.alipay import call
+        raw = '{"code":"10000","out_trade_no":"MFtest","trade_status":"WAIT_BUYER_PAY"}'
+        with patch('core.payments.alipay.requests.post', return_value=self.query_response(raw)) as post:
+            call('alipay.trade.query', {'out_trade_no': 'MFtest'})
+        args = post.call_args.kwargs
+        self.assertEqual(args['params']['charset'], 'utf-8')
+        self.assertEqual(args['headers']['Content-Type'], 'application/x-www-form-urlencoded;charset=utf-8')
+        self.assertEqual(set(args['data']), {'biz_content'})
+        signed = {**args['params'], **args['data']}
+        signature = base64.b64decode(signed.pop('sign'))
+        original = '&'.join(f'{key}={value}' for key, value in sorted(signed.items()) if value != '')
+        self.app_key.public_key().verify(signature, original.encode(), padding.PKCS1v15(), hashes.SHA256())
+
+    def test_chinese_query_responses_preserve_the_original_signature_bytes(self):
+        from core.payments.alipay import call
+        raw = '{"code":"10000","out_trade_no":"MFtest","trade_status":"WAIT_BUYER_PAY","buyer_logon_id":"测试买家"}'
+        for encoding, header in [('utf-8', 'application/json;charset=UTF-8'),
+                ('gbk', 'application/json; charset=GBK'), ('gb18030', 'application/json;charset=GB18030'),
+                ('gbk', ''), ('gbk', 'application/json;charset=UTF-8')]:
+            with self.subTest(encoding=encoding, header=header):
+                with patch('core.payments.alipay.requests.post', return_value=self.query_response(raw, encoding=encoding, content_type=header)):
+                    self.assertEqual(call('alipay.trade.query', {'out_trade_no': 'MFtest'})['buyer_logon_id'], '测试买家')
+
+    def test_non_utf8_response_does_not_bypass_signature_or_fulfill_orders(self):
+        from core.payments.alipay import call
+        raw = '{"code":"10000","out_trade_no":"MFtest","trade_status":"TRADE_SUCCESS","buyer_logon_id":"测试买家"}'
+        response = self.query_response(raw, encoding='gbk')
+        data = b''.join(response.iter_content.return_value).replace(b'MFtest', b'MFevil')
+        response.iter_content.return_value = [data]
+        with patch('core.payments.alipay.requests.post', return_value=response):
+            with self.assertRaisesMessage(PaymentError, '验签失败'):
+                call('alipay.trade.query', {'out_trade_no': 'MFtest'})
+        response = self.query_response(raw, encoding='gbk', signed=False)
+        with patch('core.payments.alipay.requests.post', return_value=response):
+            with self.assertRaisesMessage(PaymentError, '未签名'):
+                call('alipay.trade.query', {'out_trade_no': 'MFtest'})
+        self.assertFalse(PaymentOrder.objects.exists())
+
+    def test_unsigned_gbk_gateway_error_has_actionable_diagnostic(self):
+        from core.payments.alipay import call
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.headers = {'Content-Type': 'text/html;charset=GBK'}
+        response.iter_content.return_value = ['{"error_response":{"code":"40002","msg":"参数无效","sub_msg":"字符编码错误"}}'.encode('gbk')]
+        with patch('core.payments.alipay.requests.post', return_value=response):
+            with self.assertRaisesMessage(PaymentError, '未签名响应（未验签: code=40002）'):
+                call('alipay.trade.query', {'out_trade_no': 'MFtest'})
+
+    def test_signed_gbk_query_fulfills_actual_order_only_once(self):
+        import json
+        order = self.order()
+        initial = self.user.credit_account.balance
+        raw = json.dumps({'code': '10000', **self.receipt(order), 'buyer_logon_id': '测试买家'}, ensure_ascii=False)
+        with patch('core.payments.alipay.requests.post', return_value=self.query_response(raw, encoding='gbk')) as post:
+            paid = reconcile(order)
+            self.assertEqual(paid.status, 'fulfilled')
+            self.assertEqual(reconcile(paid).status, 'fulfilled')
+        post.assert_called_once()
+        self.user.credit_account.refresh_from_db()
+        self.assertEqual(self.user.credit_account.balance, initial+5000)
+        self.assertEqual(CreditGrantBatch.objects.filter(addon_version=self.addon).count(), 1)
+
+    def test_gbk_response_with_wrong_amount_cannot_fulfill_actual_order(self):
+        import json
+        order = self.order()
+        initial = self.user.credit_account.balance
+        raw = json.dumps({'code': '10000', **self.receipt(order, total_amount='0.01'), 'buyer_logon_id': '测试买家'}, ensure_ascii=False)
+        with patch('core.payments.alipay.requests.post', return_value=self.query_response(raw, encoding='gbk')):
+            with self.assertRaises(PaymentError):
+                reconcile(order)
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'pending')
+        self.user.credit_account.refresh_from_db()
+        self.assertEqual(self.user.credit_account.balance, initial)
+        self.assertFalse(CreditGrantBatch.objects.filter(addon_version=self.addon).exists())
+
+    def test_unsupported_or_broken_response_never_yields_a_trade(self):
+        from core.payments.alipay import call
+        for content_type, data in [('application/json;charset=unknown-codec', b'{}'),
+                ('application/json', b'\xff'), ('text/html', b'<html>gateway error</html>')]:
+            response = self.query_response('{"code":"10000"}')
+            response.headers['Content-Type'] = content_type
+            response.iter_content.return_value = [data]
+            with self.subTest(content_type=content_type, data=data):
+                with patch('core.payments.alipay.requests.post', return_value=response):
+                    with self.assertRaises(PaymentError):
+                        call('alipay.trade.query', {'out_trade_no': 'MFtest'})
+
     def test_notification_still_processes_during_maintenance(self):
         order = self.order()
         with patch('core.operations.middleware.get_system_state',return_value={'mode':'maintenance','message':'维护'}):

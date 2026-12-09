@@ -34,7 +34,7 @@ http.interceptors.response.use(
     if (err.response?.status === 503 && (code === 'SYSTEM_MAINTENANCE' || code === 'SYSTEM_DRAINING')) {
       window.dispatchEvent(new CustomEvent('app:maintenance', { detail: err.response.data }))
     }
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && !err.config?.skipAuthRedirect) {
       // 用全局事件通知 auth store，避免循环 import
       window.dispatchEvent(new CustomEvent('app:unauthorized'))
     }
@@ -63,7 +63,7 @@ httpNoTimeout.interceptors.response.use(
     if (err.response?.status === 503 && (code === 'SYSTEM_MAINTENANCE' || code === 'SYSTEM_DRAINING')) {
       window.dispatchEvent(new CustomEvent('app:maintenance', { detail: err.response.data }))
     }
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && !err.config?.skipAuthRedirect) {
       window.dispatchEvent(new CustomEvent('app:unauthorized'))
     }
     return Promise.reject(err)

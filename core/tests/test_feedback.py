@@ -130,7 +130,7 @@ class FeedbackApiTests(TransactionTestCase):
         self.client.force_login(self.admin)
         self.assertEqual(self.submit().status_code, 403)
         self.client.logout()
-        self.assertEqual(self.submit().status_code, 403)
+        self.assertEqual(self.submit().status_code, 401)
 
     def test_project_context_must_be_visible_to_reporter(self):
         project = Project.objects.create(name='别人的项目', owner=self.other)

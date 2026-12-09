@@ -127,4 +127,4 @@ class BillingPortalApiTests(TestCase):
             '/api/billing/balance/', '/api/billing/plans/',
             '/api/billing/batches/', '/api/billing/transactions/',
         ):
-            self.assertIn(anonymous.get(path).status_code, {302, 403})
+            self.assertEqual(anonymous.get(path).status_code, 401)

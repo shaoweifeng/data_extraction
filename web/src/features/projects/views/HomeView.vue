@@ -11,6 +11,10 @@
 
     <!-- 主内容 -->
     <div class="home-body">
+      <div v-if="pageError" class="project-error" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" aria-label="关闭错误提示" @click="pageError = ''">×</button>
+      </div>
       <!-- 空状态 -->
       <div v-if="!loading && project.projects.length === 0" class="home-empty">
         <div class="empty-icon"><i class="fas fa-folder-open"></i></div>
@@ -92,7 +96,7 @@
                 <label class="form-label">项目名称 <span style="color:#ef4444">*</span></label>
                 <input
                   v-model="newProject.name"
-                  type="text" required autofocus
+                  type="text" required autofocus maxlength="255"
                   class="input-base"
                   placeholder="例如：糖尿病文献筛查 2024"
                 />
@@ -106,7 +110,7 @@
                   placeholder="（可选）简述项目研究方向"
                 />
               </div>
-              <p v-if="createError" class="form-error-msg">
+              <p v-if="createError" class="form-error-msg" role="alert">
                 <i class="fas fa-exclamation-circle mr-1"></i>{{ createError }}
               </p>
               <div class="modal-actions">
@@ -132,6 +136,7 @@ import { useProjectStore } from '@/features/projects/store'
 import { useScreeningStore } from '@/features/screening/store'
 import { useTaskStore } from '@/features/workflow/store'
 import AppHeader from '@/shared/components/AppHeader.vue'
+import { projectErrorMessage } from '../projectErrors'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -144,17 +149,24 @@ const showModal = ref(false)
 const newProject = ref({ name: '', description: '' })
 const creating = ref(false)
 const createError = ref('')
+const pageError = ref('')
 
 onMounted(async () => {
-  await project.fetchProjects()
-  loading.value = false
+  try { await project.fetchProjects() }
+  catch (error) { pageError.value = `项目列表加载失败：${projectErrorMessage(error)}` }
+  finally { loading.value = false }
 })
 
-async function handleSelectProject(p) {
-  screening.reset()
-  taskStore.reset()
-  await project.selectProject(p)
-  router.push({ name: 'Workspace', params: { projectId: p.id }, query: { stage: 'SCREEN_1' } })
+async function handleSelectProject(p, justCreated = false) {
+  pageError.value = ''
+  try {
+    screening.reset()
+    taskStore.reset()
+    await project.selectProject(p)
+    await router.push({ name: 'Workspace', params: { projectId: p.id }, query: { stage: 'SCREEN_1' } })
+  } catch (error) {
+    pageError.value = `${justCreated ? '项目已创建，但打开失败' : '打开项目失败'}：${projectErrorMessage(error)} 可在项目列表点击该项目重试。`
+  }
 }
 
 async function handleDeleteProject(projectId) {
@@ -174,15 +186,19 @@ async function handleCreate() {
     const created = await project.createProject({ ...newProject.value })
     showModal.value = false
     newProject.value = { name: '', description: '' }
-    await project.selectProject(created)
-    router.push({ name: 'Workspace', params: { projectId: created.id }, query: { stage: 'SCREEN_1' } })
+    await handleSelectProject(created, true)
   } catch (e) {
-    createError.value = e.response?.data?.error || '创建失败'
+    createError.value = projectErrorMessage(e, '创建失败，请稍后重试。')
   } finally {
     creating.value = false
   }
 }
 </script>
+<style scoped>
+.project-error { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 20px; padding: 12px 16px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #b91c1c; font-size: .85rem; line-height: 1.6; }
+.project-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.project-error button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; font-size: 1rem; }
+</style>
 
 <style scoped>
 .home-page {

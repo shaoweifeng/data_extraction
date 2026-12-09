@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+from email.message import Message
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -84,7 +85,8 @@ def canonical(params):
 
 def verify(content, signature):
     try:
-        public_key().verify(base64.b64decode(signature, validate=True), content.encode('utf-8'), padding.PKCS1v15(), hashes.SHA256())
+        content_bytes = content if isinstance(content, bytes) else content.encode('utf-8')
+        public_key().verify(base64.b64decode(signature, validate=True), content_bytes, padding.PKCS1v15(), hashes.SHA256())
         return True
     except PaymentError:
         raise
@@ -117,22 +119,40 @@ def payment_url(order):
 def call(method, biz):
     ensure_configured()
     try:
-        with requests.post(gateway(), data=parameters(method,biz), timeout=(5,15), stream=True, allow_redirects=False) as response:
+        common = parameters(method, biz)
+        body = {'biz_content': common.pop('biz_content')}
+        # Like the official SDK, expose charset/common parameters in the URL so
+        # the gateway knows the encoding before it parses the form body.
+        with requests.post(gateway(), params=common, data=body,
+                headers={'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8'},
+                timeout=(5,15), stream=True, allow_redirects=False) as response:
             response.raise_for_status()
             data = bytearray()
             for chunk in response.iter_content(8192):
                 data.extend(chunk)
                 if len(data) > 262144:
                     raise PaymentError('支付宝响应过大')
-            text = data.decode('utf-8')
+            text, encoding = decode_response(data, response.headers.get('Content-Type', ''))
         payload = json.loads(text)
         name = method.replace('.','_') + '_response'
+        if not isinstance(payload, dict):
+            raise PaymentError('支付宝响应格式无效')
+        if name not in payload and 'error_response' in payload:
+            name = 'error_response'
+        if not isinstance(payload.get(name), dict):
+            raise PaymentError('支付宝响应缺少查单结果')
+        if not isinstance(payload.get('sign'), str) or not payload['sign']:
+            # Only bounded protocol codes are diagnostic here; an unsigned
+            # error must never become a confirmed/not-found trade result.
+            codes = ', '.join(f'{key}={payload[name][key]}' for key in ('code', 'sub_code')
+                if isinstance(payload[name].get(key), str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', payload[name][key]))
+            raise PaymentError(f'支付宝返回未签名响应（未验签{": " + codes if codes else ""}），请检查请求编码、APPID、密钥及接口权限')
         # Verify the exact JSON object bytes, without reserializing numeric/escaped values.
         marker = json.dumps(name)
         start = text.index(':', text.index(marker)) + 1
         start += len(text[start:]) - len(text[start:].lstrip())
         record, length = json.JSONDecoder().raw_decode(text[start:])
-        if not verify(text[start:start+length], payload.get('sign','')):
+        if record != payload[name] or not verify(text[start:start+length].encode(encoding), payload['sign']):
             raise PaymentError('支付宝响应验签失败')
         if record.get('code') != '10000':
             if record.get('sub_code') == 'ACQ.TRADE_NOT_EXIST':
@@ -143,3 +163,26 @@ def call(method, biz):
         raise
     except (requests.RequestException, ValueError, KeyError) as exc:
         raise PaymentError('支付宝查单暂时不可用，请稍后重试') from exc
+
+
+def decode_response(data, content_type):
+    """Strict decoding only; never replace bytes that will later be verified."""
+    header = Message()
+    header['content-type'] = content_type if isinstance(content_type, str) else ''
+    declared = (header.get_content_charset() or '').lower()
+    allowed = {'utf-8': 'utf-8', 'utf8': 'utf-8', 'gbk': 'gbk',
+               'gb2312': 'gb18030', 'gb18030': 'gb18030'}
+    if declared and declared not in allowed:
+        raise PaymentError('支付宝响应使用不支持的字符编码')
+    # Missing or incorrect charset headers occur on gateway error responses.
+    # Each candidate is strict, and only a signed raw object can affect an order.
+    candidates = list(dict.fromkeys([allowed.get(declared, 'utf-8'), 'utf-8', 'gb18030']))
+    for encoding in candidates:
+        try:
+            text = data.decode(encoding)
+            if text.startswith('\ufeff'):
+                text = text[1:]
+            return text, encoding
+        except UnicodeDecodeError:
+            continue
+    raise PaymentError('支付宝响应字符编码无效，请稍后重试')

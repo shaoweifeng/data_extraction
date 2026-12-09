@@ -545,7 +545,7 @@ AI_SCREEN_QUEUE_MAX_RETRIES = int(os.getenv('AI_SCREEN_QUEUE_MAX_RETRIES', '120'
 REST_FRAMEWORK = {
     # 认证方式
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.SessionAuthentication',  # Session 认证
+        'core.account.authentication.PlatformSessionAuthentication',
     ],
 
     # 默认权限：必须登录

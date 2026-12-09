@@ -7,7 +7,9 @@ import http from '@/shared/api/http'
 /** 获取当前登录用户，未登录返回 null */
 export async function fetchCurrentUser() {
   try {
-    const res = await http.get('/auth/me/')
+    // Anonymous visits to public pages probe this endpoint too. Only protected
+    // business requests should trigger the global expired-session redirect.
+    const res = await http.get('/auth/me/', { skipAuthRedirect: true })
     return res.data
   } catch {
     return null
