@@ -9,7 +9,7 @@ from .storage import feedback_storage
 
 def feedback_attachment_path(instance, filename):
     extension = os.path.splitext(filename)[1].lower()
-    return f'{instance.feedback.reporter_user_id}/{instance.feedback_id}/{instance.id}{extension}'
+    return f'platform/feedback/{instance.feedback.reporter_user_id}/{instance.feedback_id}/{instance.id}{extension}'
 
 
 class UserFeedback(models.Model):

@@ -1,9 +1,11 @@
 """Import commands and private source inspection; no public file URLs."""
 from uuid import uuid4
-from django.http import FileResponse
+from django.http import Http404
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from core.services.file_access import FileAccessPolicy
+from core.services.file_response import private_file_response
 from core.fulltext.models import FulltextAsset
 from core.rescreening.api.common import boundary, paginated, project_for, visible, integer
 from core.rescreening.errors import RescreenError
@@ -137,13 +139,13 @@ def cancel(request, batch_id):
     return Response({'ok': True, 'data': _batch(batch, request.user)})
 
 
-@api_view(['GET'])
+@api_view(['GET', 'HEAD'])
 @permission_classes([IsAuthenticated])
 @boundary
 def download(request, file_id):
-    source = RescreenImportFile.objects.filter(batch__project__in=ProjectAccessPolicy.visible_projects(request.user)).get(pk=file_id)
+    source = FileAccessPolicy.project_resources(RescreenImportFile.objects.all(), request.user,
+        project_field='batch__project').get(pk=file_id)
     try:
-        handle = source.raw_file.open('rb')
-    except OSError:
+        return private_file_response(request, source.raw_file, filename=source.original_filename)
+    except Http404:
         raise RescreenError('file_missing', '源文件不存在。', status=404)
-    return FileResponse(handle, as_attachment=True, filename=source.original_filename, content_type='application/octet-stream')

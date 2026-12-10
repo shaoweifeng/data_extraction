@@ -1,37 +1,21 @@
+from core.storage_backend import PrivateDataStorage
 import os
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from django.conf import settings
-from django.core.files.storage import FileSystemStorage
 from django.utils.deconstruct import deconstructible
 
 
 @deconstructible
-class PrivateFulltextStorage(FileSystemStorage):
-    def __init__(self):
-        super().__init__(location=None, base_url=None)
-
-    @property
-    def base_location(self):
-        return getattr(settings, 'FULLTEXT_UPLOAD_ROOT', '') or os.path.join(settings.BASE_DIR, 'private_media', 'fulltext')
-
-    @property
-    def location(self):
-        return os.path.abspath(self.base_location)
-
-    @property
-    def base_url(self):
-        return None
-
-    def url(self, name):
-        raise ValueError('全文资产为私有文件，请使用鉴权下载接口。')
+class PrivateFulltextStorage(PrivateDataStorage):
+    pass
 
 
 def fulltext_upload_path(instance, filename):
-    return f'projects/{instance.project_id}/{instance.asset_key}/{uuid4().hex}{Path(filename).suffix.lower()}'
+    from core.storage_layout import generated_project_key
+    return generated_project_key(instance.project_id, 'fulltext', str(instance.asset_key), filename)
 
 
 @contextmanager
@@ -47,7 +31,10 @@ def materialized_storage_path(field_file, *, suffix='', max_bytes=None):
             raise FulltextError('file_too_large', '私有 PDF 超过允许大小。')
         yield path
         return
-    temporary = NamedTemporaryFile(prefix='metaflow-fulltext-', suffix=suffix, delete=False)
+    from core.storage_layout import scratch_directory
+    instance = field_file.instance
+    folder = scratch_directory(instance.project_id, 'fulltext')
+    temporary = NamedTemporaryFile(prefix='fulltext-', suffix=suffix, dir=folder, delete=False)
     try:
         field_file.open('rb')
         size = 0

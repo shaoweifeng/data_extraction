@@ -5,7 +5,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from core.artifacts.services import cleanup_expired_workspaces
 
@@ -13,10 +13,10 @@ from core.artifacts.services import cleanup_expired_workspaces
 class WorkspaceCleanupTests(SimpleTestCase):
     def test_cleanup_removes_only_expired_managed_task_directories(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir) / 'workspaces'
-            project = root / 'project_7'
-            expired = project / 'export_task_11_20260101_010101'
-            current = project / 'export_task_12_20260928_010101'
+            root = Path(temp_dir) / 'projects'
+            project = root / '7' / 'tasks'
+            expired = project / '11'
+            current = project / '12'
             unmanaged = project / 'keep-me'
             for path in (expired, current, unmanaged):
                 path.mkdir(parents=True)
@@ -25,7 +25,8 @@ class WorkspaceCleanupTests(SimpleTestCase):
             os.utime(current, (now, now))
             os.utime(unmanaged, (now - 10_000, now - 10_000))
 
-            cleaned = cleanup_expired_workspaces(root, now - 100)
+            with override_settings(PLATFORM_STORAGE_ROOT=temp_dir):
+                cleaned = cleanup_expired_workspaces(root, now - 100)
 
             self.assertEqual(cleaned, 1)
             self.assertFalse(expired.exists())
@@ -34,5 +35,5 @@ class WorkspaceCleanupTests(SimpleTestCase):
 
     def test_cleanup_rejects_a_broad_or_unexpected_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            with self.assertRaisesRegex(ValueError, 'workspaces'):
+            with self.assertRaisesRegex(ValueError, 'projects'):
                 cleanup_expired_workspaces(Path(temp_dir), time.time())

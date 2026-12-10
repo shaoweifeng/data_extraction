@@ -20,17 +20,19 @@ from core.workflow.services.task_launcher import ACTIVE_EXECUTION_STATUSES
 
 
 def _cleanup_workspaces(project_id, task_ids):
-    root = Path(settings.BASE_DIR) / 'workspaces' / f'project_{project_id}'
-    if not root.is_dir() or root.is_symlink():
+    from core.storage_layout import project_directory, storage_path_is_safe
+    root = project_directory('workspaces', project_id)
+    if not root.is_dir() or not storage_path_is_safe(root):
         return
-    for folder in root.iterdir():
-        match = re.fullmatch(r'rescreen_[a-z]+_task_(\d+)_\d{8}_\d{6}', folder.name)
-        if not match or int(match[1]) not in task_ids or folder.is_symlink() or not folder.is_dir():
+    for task_id in task_ids:
+        from core.storage_layout import task_directory
+        folder = task_directory(project_id, task_id)
+        if folder.is_symlink() or not folder.is_dir():
             continue
         try:
             shutil.rmtree(folder)
         except OSError:
-            logging.getLogger(__name__).exception('复筛任务工作目录清理失败 project_id=%s task_id=%s', project_id, match[1])
+            logging.getLogger(__name__).exception('Rescreen task cleanup failed project=%s task=%s', project_id, task_id)
 
 
 def reset_corpus(*, project, user, expected_revision, expected_mode, expected_fingerprint):

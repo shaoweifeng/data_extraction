@@ -41,7 +41,7 @@ export function createChartCapability() {
       if (task.status !== 'completed') throw new Error(task.error_message || '图表生成任务未完成')
       if (!task.result) throw new Error('图表生成任务未返回结果')
       chartData.value = task.result
-      try { sessionStorage.setItem(`qa_chart_${projectId}_${qualityMethod}`, JSON.stringify(task.result)) } catch { /* ignore */ }
+      clearLegacyCache(projectId, qualityMethod)
       return chartData.value
     } finally {
       if (chartAbortController === controller) {
@@ -58,16 +58,22 @@ export function createChartCapability() {
   }
 
   async function fetchChartInfo(projectId, qualityMethod = 'QUADAS2') {
+    clearLegacyCache(projectId, qualityMethod)
+    // Always ask the server again; a browser cache is not authorization.
     try {
-      const cached = sessionStorage.getItem(`qa_chart_${projectId}_${qualityMethod}`)
-      if (cached) {
-        chartData.value = JSON.parse(cached)
-        return chartData.value
-      }
-    } catch { /* fall through */ }
-    const response = await qualityApi.fetchChartInfo(projectId, qualityMethod)
-    if (response.data.data && chartData.value) chartData.value = { ...chartData.value, ...response.data.data }
-    return response.data.data
+      const response = await qualityApi.fetchChartInfo(projectId, qualityMethod)
+      const info = response.data.data
+      if (info) chartData.value = { ...(chartData.value?.quality_method === qualityMethod ? chartData.value : {}), ...info }
+      else chartData.value = null
+      return info
+    } catch (error) {
+      chartData.value = null
+      throw error
+    }
+  }
+
+  function clearLegacyCache(projectId, qualityMethod) {
+    try { sessionStorage.removeItem(`qa_chart_${projectId}_${qualityMethod}`) } catch { /* storage unavailable */ }
   }
 
   async function exportExcel(projectId, qualityMethod = 'QUADAS2', includeUnconfirmed = false) {

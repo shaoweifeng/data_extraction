@@ -36,7 +36,7 @@ def persist_generated_artifact(
     incoming_bytes = Path(file_path).stat().st_size
     with user_storage_quota_guard(project.owner, incoming_bytes):
         with Path(file_path).open('rb') as source_file:
-            return DataFile.objects.create(
+            artifact = DataFile.objects.create(
                 project=project,
                 stage=stage,
                 step=step,
@@ -48,35 +48,42 @@ def persist_generated_artifact(
                 metadata=artifact_metadata,
                 created_by=creator,
             )
+        from django.db import transaction
+        from core.storage_layout import project_directory
+        original = Path(file_path)
+        task_root = project_directory('workspaces', project.pk).resolve()
+        if original.resolve().is_relative_to(task_root):
+            parts = original.resolve().relative_to(task_root).parts
+            if len(parts) >= 3 and parts[0].isdigit() and parts[1] == 'temporary':
+                transaction.on_commit(lambda: original.unlink(missing_ok=True), robust=True)
+        return artifact
 
 
-def cleanup_expired_workspaces(root: Path, cutoff_timestamp: float) -> int:
+def cleanup_expired_workspaces(root: Path, cutoff_timestamp: float, *, protected_project_ids=()) -> int:
     """Remove expired task workspaces below the configured root only."""
-    root = Path(root).resolve()
-    if root.name != 'workspaces':
-        raise ValueError('工作区清理根目录必须明确指向 workspaces 目录。')
+    from core.storage_layout import data_root
+    root = Path(root)
+    if root.is_symlink() or root.resolve() != (data_root() / 'projects').resolve():
+        raise ValueError('Workspace cleanup requires the configured projects root.')
     if not root.exists():
         return 0
     cleaned = 0
     for project_dir in root.iterdir():
-        if (
-            not project_dir.is_dir()
-            or project_dir.is_symlink()
-            or not re.fullmatch(r'project_\d+', project_dir.name)
-        ):
+        if (not project_dir.is_dir() or project_dir.is_symlink()
+                or not re.fullmatch(r'[1-9]\d*', project_dir.name)
+                or int(project_dir.name) in protected_project_ids):
             continue
-        for task_dir in project_dir.iterdir():
-            if (
-                not task_dir.is_dir()
-                or task_dir.is_symlink()
-                or not re.search(r'(?:_task_\d+_\d{8}_\d{6}|_\d{14})$', task_dir.name)
-            ):
+        tasks = project_dir / 'tasks'
+        if tasks.is_symlink() or not tasks.is_dir():
+            continue
+        for task_dir in tasks.iterdir():
+            if (not task_dir.is_dir() or task_dir.is_symlink()
+                    or not re.fullmatch(r'[1-9]\d*', task_dir.name)):
                 continue
-            try:
-                expired = task_dir.stat().st_mtime < cutoff_timestamp
-            except OSError:
-                continue
-            if expired:
+            # Nested log/checkpoint writes may not update the parent directory mtime.
+            from core.storage_layout import iter_local_files
+            modified = max([task_dir.stat().st_mtime, *(p.stat().st_mtime for p in iter_local_files(task_dir))])
+            if modified < cutoff_timestamp:
                 shutil.rmtree(task_dir)
                 cleaned += 1
     return cleaned

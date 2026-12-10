@@ -4,9 +4,10 @@ from pathlib import Path
 
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, Paginator
-from django.db.models import Count, Q
-from django.http import FileResponse
+from django.db.models import Count, F, Q
 from django.views.decorators.http import require_http_methods
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 
 from core.models import DataFile, QAFulltextAsset, QAReference
 from core.quality.api.common import (
@@ -18,6 +19,7 @@ from core.quality.api.serializers import (
 )
 from core.quality.domain.methods import get_all_methods_meta
 from core.services.access_policy import ProjectAccessPolicy
+from core.services.file_access import FileAccessPolicy
 
 
 @login_required
@@ -209,14 +211,14 @@ def ref_upload(request):
     return _json_ok({'created': len(created_refs), 'refs': created_refs}, status=201)
 
 
-@login_required
-@require_http_methods(['GET'])
+@api_view(['GET', 'HEAD'])
+@permission_classes([IsAuthenticated])
 def fulltext_download(request, asset_id):
     """Stream a private QA PDF only to users who can access its project."""
-    asset = QAFulltextAsset.objects.select_related('qa_reference__project').filter(
-        pk=asset_id,
-        qa_reference__project__in=ProjectAccessPolicy.visible_projects(request.user),
-    ).first()
+    asset = FileAccessPolicy.project_resources(
+        QAFulltextAsset.objects.select_related('qa_reference__project'), request.user,
+        project_field='qa_reference__project',
+    ).filter(pk=asset_id, project_id=F('qa_reference__project_id')).first()
     if not asset or not asset.raw_file:
         return _json_err('无权访问该全文或文件不存在', 404)
     from core.fulltext.downloads import pdf_response

@@ -1,19 +1,11 @@
-from django.conf import settings
-from django.core.files.storage import FileSystemStorage
+"""Private files with unified data-root-relative keys."""
 from django.utils.deconstruct import deconstructible
+from core.storage_backend import PrivateDataStorage
 
 
 @deconstructible
-class ServiceContactStorage(FileSystemStorage):
-    """Private storage for the service contact QR code."""
-
-    def __init__(self):
-        super().__init__(
-            location=settings.SERVICE_CONTACT_UPLOAD_ROOT,
-            base_url=None,
-            file_permissions_mode=0o600,
-            directory_permissions_mode=0o700,
-        )
+class ServiceContactStorage(PrivateDataStorage):
+    namespace = 'platform/service_contact'
 
 
 service_contact_storage = ServiceContactStorage()

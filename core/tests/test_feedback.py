@@ -34,7 +34,7 @@ class FeedbackApiTests(TransactionTestCase):
     def setUpClass(cls):
         cls._feedback_temp_dir = TemporaryDirectory(prefix='feedback-tests-')
         cls._feedback_settings = override_settings(
-            FEEDBACK_UPLOAD_ROOT=cls._feedback_temp_dir.name,
+            MEDIA_ROOT=cls._feedback_temp_dir.name,
         )
         cls._feedback_settings.enable()
         cls._attachment_file_field = FeedbackAttachment._meta.get_field('file')
@@ -184,7 +184,7 @@ class FeedbackApiTests(TransactionTestCase):
         self.assertEqual(FeedbackDailyQuota.objects.count(), 0)
 
     def test_storage_failure_rolls_back_feedback_quota_and_written_file(self):
-        root = Path(settings.FEEDBACK_UPLOAD_ROOT)
+        root = Path(settings.MEDIA_ROOT) / 'platform/feedback'
         before = {path for path in root.rglob('*') if path.is_file()} if root.exists() else set()
         with patch('core.feedback.services.FeedbackAttachment.save', side_effect=RuntimeError('disk metadata failure')):
             with self.assertRaisesMessage(RuntimeError, 'disk metadata failure'):
@@ -196,7 +196,7 @@ class FeedbackApiTests(TransactionTestCase):
         self.assertEqual(FeedbackDailyQuota.objects.get(user=self.user).used_count, 0)
 
     def test_orphan_cleanup_command_is_safe_by_default_and_explicit_on_apply(self):
-        orphan = Path(settings.FEEDBACK_UPLOAD_ROOT) / 'orphan' / 'old.png'
+        orphan = Path(settings.MEDIA_ROOT) / 'platform/feedback' / 'orphan' / 'old.png'
         orphan.parent.mkdir(parents=True, exist_ok=True)
         orphan.write_bytes(b'orphan')
         old_timestamp = 1_600_000_000

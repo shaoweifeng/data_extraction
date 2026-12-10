@@ -57,7 +57,7 @@ def http_response(body):
 class SearchDeliveryTests(SharedFulltextFixture):
     def setUp(self):
         super().setUp()
-        override = override_settings(SCREENING_IMPORT_UPLOAD_ROOT=self.root/'search-imports')
+        override = override_settings(MEDIA_ROOT=self.root/'search-imports')
         override.enable(); self.addCleanup(override.disable)
         grant_batch_credits(self.user, 100000, batch_type='manual', batch_key='delivery-test-funds')
 

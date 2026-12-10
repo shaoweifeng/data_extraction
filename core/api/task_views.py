@@ -5,7 +5,8 @@ from rest_framework.response import Response
 
 from ..models import Task
 from ..serializers import TaskSerializer
-from ..services.access_policy import ProjectAccessPolicy
+from ..services.file_access import FileAccessPolicy
+from ..services.file_response import private_cache_headers
 from ..workflow.domain.statuses import TaskStatus
 
 
@@ -14,9 +15,7 @@ class TaskViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = Task.objects.filter(
-            project__in=ProjectAccessPolicy.visible_projects(self.request.user)
-        )
+        queryset = FileAccessPolicy.project_resources(Task.objects.all(), self.request.user)
 
         project_id = self.request.query_params.get('project')
         if project_id:
@@ -93,7 +92,7 @@ class TaskViewSet(viewsets.ModelViewSet):
         from ..services import read_task_logs
 
         task = self.get_object()
-        return Response(read_task_logs(task.id, last_n=200))
+        return private_cache_headers(Response(read_task_logs(task.id, last_n=200)))
 
     @action(detail=True, methods=['get'])
     def tail(self, request, pk=None):
@@ -103,4 +102,4 @@ class TaskViewSet(viewsets.ModelViewSet):
         last_n = int(request.query_params.get('n', 50))
         lines = tail_task_logs(task.id, last_n=last_n)
 
-        return Response({"lines": lines, "log_content": '\n'.join(lines) if lines else '暂无日志'})
+        return private_cache_headers(Response({"lines": lines, "log_content": '\n'.join(lines) if lines else '暂无日志'}))

@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from django.conf import settings
+from core.storage_layout import data_root, platform_directory, iter_local_files
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -17,7 +17,7 @@ class Command(BaseCommand):
         parser.add_argument('--older-than-hours', type=int, default=24, help='只处理早于该小时数的文件')
 
     def handle(self, *args, **options):
-        root = Path(settings.EXTERNAL_IMAGE_UPLOAD_ROOT)
+        root = platform_directory('external_images')
         if not root.exists():
             self.stdout.write('外部图片目录不存在，无需清理。')
             return
@@ -25,16 +25,11 @@ class Command(BaseCommand):
         cutoff = timezone.now() - timedelta(hours=max(1, options['older_than_hours']))
         referenced = set(ExternalImageUpload.objects.values_list('file', flat=True))
         orphans = []
-        for directory, _, filenames in os.walk(root):
-            for filename in filenames:
-                path = Path(directory) / filename
-                relative_name = path.relative_to(root).as_posix()
-                modified_at = datetime.fromtimestamp(
-                    path.stat().st_mtime,
-                    tz=timezone.get_current_timezone(),
-                )
-                if relative_name not in referenced and modified_at < cutoff:
-                    orphans.append(path)
+        for path in iter_local_files(root):
+            relative_name = path.relative_to(data_root()).as_posix()
+            modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.get_current_timezone())
+            if relative_name not in referenced and modified_at < cutoff:
+                orphans.append(path)
 
         if options['apply']:
             for path in orphans:

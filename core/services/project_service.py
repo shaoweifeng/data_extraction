@@ -11,10 +11,7 @@
 """
 
 import logging
-import os
-import shutil
 
-from django.conf import settings
 
 from core.models import ActivityLog, Project, ProjectStage, StageStep
 from core.workflow.domain.statuses import ProjectStageStatus, StageStepStatus
@@ -117,39 +114,19 @@ def cleanup_project_files(instance: Project) -> None:
     """
     删除项目关联的所有物理文件和目录。
 
-    包括：
-    - DataFile 对应的 media 文件
-    - media/projects/project_{id}/ 目录
-    - workspaces/project_{id}/ 目录
+    清理 data/projects/{id} 整棵子树，在事务提交后执行。
+    新业务功能遵循项目目录约定即可自动纳入，无需新增清理分支。
     """
-    # 1. 清理 DataFile 对应的文件
-    try:
-        for data_file in instance.files.all():
-            if data_file.file:
-                try:
-                    path = data_file.file.path
-                    if os.path.exists(path):
-                        os.remove(path)
-                except Exception as e:
-                    logger.warning(f"[project_service] 删除文件失败: {e}")
-    except Exception as e:
-        logger.warning(f"[project_service] 清理 DataFile 时出错: {e}")
-
-    # 2. 清理 media 目录
-    media_dir = os.path.join(settings.MEDIA_ROOT, 'projects', f'project_{instance.id}')
-    try:
-        if os.path.exists(media_dir):
-            shutil.rmtree(media_dir)
-    except Exception as e:
-        logger.warning(f"[project_service] 删除 media 目录失败: {e}")
-
-    # 3. 清理 workspace 目录
-    workspace_dir = os.path.join(settings.BASE_DIR, 'workspaces', f'project_{instance.id}')
-    try:
-        if os.path.exists(workspace_dir):
-            shutil.rmtree(workspace_dir)
-    except Exception as e:
-        logger.warning(f"[project_service] 删除 workspace 目录失败: {e}")
+    from django.db import transaction
+    from core.storage_layout import remove_project_directory
+    project_id = instance.pk
+    def cleanup():
+        for key in ('media',):
+            try:
+                remove_project_directory(key, project_id)
+            except OSError:
+                logger.exception('Project storage cleanup failed project=%s domain=%s', project_id, key)
+    transaction.on_commit(cleanup)
 
 
 def delete_project(instance: Project, user) -> None:
@@ -173,5 +150,4 @@ def delete_project(instance: Project, user) -> None:
         if (LiteratureSearch.objects.filter(project=instance, status__in=('pending', 'running')).exists()
                 or ResearchAICall.objects.filter(project=instance, status__in=('pending', 'running', 'settling')).exists()):
             raise PermissionError('项目仍有检索任务或待结算的 AI 操作，请停止并等待结算完成后再删除。')
-        cleanup_project_files(instance)
         instance.delete()

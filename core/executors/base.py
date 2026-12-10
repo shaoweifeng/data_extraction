@@ -25,6 +25,8 @@ from core.workflow.services.lifecycle import (
     transition_task,
 )
 
+from core.storage_layout import relative_storage_key
+
 logger = logging.getLogger(__name__)
 
 
@@ -111,7 +113,7 @@ class BaseExecutor(ABC):
                 'started_at': self.task_obj.started_at or timezone.now(),
                 'stage': self.stage_obj,
                 'step': self.step_obj,
-                'log_file': str(self.logger.log_file),
+                'log_file': relative_storage_key(self.logger.log_file),
             },
             expected_from={TaskStatus.PENDING, TaskStatus.QUEUING, TaskStatus.RUNNING},
         )
@@ -210,14 +212,14 @@ class BaseExecutor(ABC):
                     log_meta = self.logger.get_metadata()
                     task_updates = {
                         'logs': json.dumps(log_meta, ensure_ascii=False),
-                        'log_file': str(self.logger.log_file),
+                        'log_file': relative_storage_key(self.logger.log_file),
                         'completed_at': timezone.now(),
                     }
-                    # 将 checkpoint 绝对路径写入 config，方便 resume_task() 直接读取
+                    # 将 checkpoint 的根目录相对键写入 config，续传时按当前根目录解析
                     cp_path = self.logger.checkpoint_file
                     if cp_path.exists():
                         task_config = dict(self.task_obj.config or {})
-                        task_config["checkpoint_path"] = str(cp_path)
+                        task_config["checkpoint_path"] = relative_storage_key(cp_path)
                         task_updates['config'] = task_config
                     transition_task(self.task_obj, TaskStatus.STOPPED, updates=task_updates)
                 else:
@@ -227,7 +229,7 @@ class BaseExecutor(ABC):
                         'completed_at': timezone.now(),
                         'progress': 1.0 if success else self.task_obj.progress,
                         'logs': json.dumps(log_meta, ensure_ascii=False),
-                        'log_file': str(self.logger.log_file),
+                        'log_file': relative_storage_key(self.logger.log_file),
                     }
                     if error_msg:
                         task_updates['error_message'] = error_msg

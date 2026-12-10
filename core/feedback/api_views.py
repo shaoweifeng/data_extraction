@@ -2,7 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.http import FileResponse
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -11,6 +11,8 @@ from rest_framework.response import Response
 
 from core.operations.services import is_platform_admin
 from core.services.storage_quota_service import StorageQuotaExceeded
+from core.services.file_access import FileAccessPolicy
+from core.services.file_response import private_file_response
 
 from .models import FeedbackAttachment, FeedbackDailyQuota, UserFeedback
 from .serializers import FeedbackSubmissionSerializer
@@ -108,24 +110,17 @@ def feedback_submit(request):
     return _submission_response(result.feedback, result.remaining_today, created=result.created)
 
 
-@api_view(['GET'])
+@api_view(['GET', 'HEAD'])
 @permission_classes([IsAuthenticated])
 def feedback_attachment(request, attachment_id):
     attachment = FeedbackAttachment.objects.select_related('feedback__user').filter(pk=attachment_id).first()
     if attachment is None:
         return _error('ATTACHMENT_NOT_FOUND', '图片不存在', status.HTTP_404_NOT_FOUND)
-    if not is_platform_admin(request.user) and attachment.feedback.user_id != request.user.id:
+    if not FileAccessPolicy.can_read_personal_attachment(request.user, attachment.feedback.user_id):
         # 不暴露附件是否真实存在。
         return _error('ATTACHMENT_NOT_FOUND', '图片不存在', status.HTTP_404_NOT_FOUND)
-    if not attachment.file or not attachment.file.storage.exists(attachment.file.name):
+    try:
+        return private_file_response(request, attachment.file,
+            content_type=attachment.mime_type, filename=attachment.original_name, as_attachment=False)
+    except Http404:
         return _error('ATTACHMENT_NOT_FOUND', '图片不存在', status.HTTP_404_NOT_FOUND)
-
-    response = FileResponse(
-        attachment.file.storage.open(attachment.file.name, 'rb'),
-        content_type=attachment.mime_type,
-        filename=attachment.original_name,
-    )
-    response['X-Content-Type-Options'] = 'nosniff'
-    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
-    response['Cache-Control'] = 'private, max-age=300'
-    return response

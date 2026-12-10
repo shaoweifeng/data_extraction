@@ -29,7 +29,7 @@ class ExternalImageUploadApiTests(TestCase):
         cls._settings = override_settings(
             EXTERNAL_IMAGE_UPLOAD_ENABLED=True,
             EXTERNAL_IMAGE_UPLOAD_API_KEY=API_KEY,
-            EXTERNAL_IMAGE_UPLOAD_ROOT=cls._temp_dir.name,
+            MEDIA_ROOT=cls._temp_dir.name,
         )
         cls._settings.enable()
         super().setUpClass()
@@ -59,7 +59,7 @@ class ExternalImageUploadApiTests(TestCase):
         self.assertEqual(upload.height, 18)
         self.assertEqual(upload.source, 'private-tool')
         self.assertNotIn('unsafe', upload.file.name)
-        self.assertRegex(upload.file.name, r'^\d{4}/\d{2}/\d{2}/[0-9a-f]{32}\.png$')
+        self.assertRegex(upload.file.name, r'^platform/external_images/\d{4}/\d{2}/\d{2}/[0-9a-f]{32}\.png$')
         self.assertEqual(response.json()['path'], upload.file.path)
         self.assertEqual(response.json()['relative_path'], upload.file.name)
         self.assertTrue(upload.file.storage.exists(upload.file.name))
@@ -112,7 +112,7 @@ class ExternalImageUploadApiTests(TestCase):
         self.assertFalse(storage.exists(name))
 
     def test_orphan_cleanup_is_preview_first(self):
-        orphan = Path(self._temp_dir.name) / '2020' / '01' / '01' / 'orphan.png'
+        orphan = Path(self._temp_dir.name) / 'platform/external_images' / '2020' / '01' / '01' / 'orphan.png'
         orphan.parent.mkdir(parents=True, exist_ok=True)
         orphan.write_bytes(b'orphan')
         os.utime(orphan, (1_600_000_000, 1_600_000_000))

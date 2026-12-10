@@ -11,11 +11,10 @@ def validate_settings():
             raise ImproperlyConfigured(f'{name} 必须为正数。')
     if settings.RESCREEN_EXPORT_HARD_TIME_LIMIT <= settings.RESCREEN_EXPORT_SOFT_TIME_LIMIT:
         raise ImproperlyConfigured('复筛导出硬超时必须大于软超时。')
-    from core.rescreening.storage import PrivateRescreenExportStorage
-    export_root = os.path.realpath(PrivateRescreenExportStorage().location)
-    media_root = os.path.realpath(settings.MEDIA_ROOT)
-    if os.path.commonpath([export_root, media_root]) == media_root:
-        raise ImproperlyConfigured('RESCREEN_EXPORT_UPLOAD_ROOT 不能位于公开 MEDIA_ROOT 内。')
+    from core.storage_layout import validate_storage_roots
+    problems = validate_storage_roots()
+    if problems:
+        raise ImproperlyConfigured('; '.join(problems))
     for name in ('FULLTEXT_MAX_PENDING_PER_USER', 'FULLTEXT_MAX_ASSETS_PER_PROJECT',
             'FULLTEXT_UPLOAD_RATE_PER_MINUTE', 'FULLTEXT_LOOKUP_MAX_REFERENCES',
             'FULLTEXT_LOOKUP_MAX_REQUESTS', 'FULLTEXT_LOOKUP_MAX_BYTES', 'FULLTEXT_LOOKUP_DAILY_BYTES',
@@ -35,6 +34,3 @@ def validate_settings():
         raise ImproperlyConfigured('复筛 AI 超时或启动限额无效。')
     if settings.FULLTEXT_LOOKUP_MAX_REDIRECTS < 0 or settings.FULLTEXT_LOOKUP_HARD_TIME_LIMIT <= settings.FULLTEXT_LOOKUP_SOFT_TIME_LIMIT:
         raise ImproperlyConfigured('全文重定向次数必须非负，硬超时必须大于软超时。')
-    root, public = os.path.realpath(settings.FULLTEXT_UPLOAD_ROOT), os.path.realpath(settings.MEDIA_ROOT)
-    if os.path.commonpath([root, public]) == public:
-        raise ImproperlyConfigured('FULLTEXT_UPLOAD_ROOT 不能位于公开 MEDIA_ROOT 内。')

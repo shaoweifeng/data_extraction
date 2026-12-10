@@ -78,7 +78,6 @@ class ScreeningImportApiTests(TransactionTestCase):
         self.settings_override = override_settings(
             BASE_DIR=root,
             MEDIA_ROOT=root / 'media',
-            SCREENING_IMPORT_UPLOAD_ROOT=root / 'private-imports',
         )
         self.settings_override.enable()
         self.user = User.objects.create_user('import-user', password='pw')

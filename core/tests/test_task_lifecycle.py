@@ -12,6 +12,8 @@ from django.utils import timezone
 from core.executors.executor import StepExecutor
 from core.models import ActivityLog, Project, Task
 from core.scheduler import TaskScheduler
+from core.workflow.runtime.workspace import WorkspaceManager
+from core.storage_layout import task_directory, relative_storage_key
 from core.services.project_service import initialize_project
 from core.workflow.domain.statuses import StageStepStatus, TaskStatus
 
@@ -44,7 +46,7 @@ class TaskLifecycleIntegrationTests(TestCase):
             task.refresh_from_db()
             self.assertEqual(task.status, 'stopped')
             self.assertIsNotNone(task.completed_at)
-            self.assertTrue((Path(temp_dir) / 'workspaces' / f'project_{self.project.id}' / 'criteria.STOP').exists())
+            self.assertTrue(WorkspaceManager(self.project.id, 'criteria', task.id).stop_file.exists())
 
             resume = self.client.post(f'/api/tasks/{task.id}/resume/')
             self.assertEqual(resume.status_code, 200)
@@ -146,6 +148,12 @@ class TaskLifecycleIntegrationTests(TestCase):
             created_by=self.user,
         )
 
+        checkpoint = task_directory(self.project.pk, task.pk) / 'checkpoints/checkpoint.json'
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint.write_text('{}')
+        task.config['checkpoint_path'] = str(checkpoint)
+        task.save(update_fields=['config'])
+
         response = self.client.post(f'/api/tasks/{task.id}/resume/')
 
         self.assertEqual(response.status_code, 200)
@@ -154,7 +162,7 @@ class TaskLifecycleIntegrationTests(TestCase):
         self.assertEqual(successor.config['resume_progress'], 0.625)
         self.assertEqual(
             successor.config['resume_checkpoint_path'],
-            '/tmp/old-task/checkpoint.json',
+            relative_storage_key(checkpoint),
         )
         self.assertNotIn('checkpoint_path', successor.config)
 
@@ -326,6 +334,6 @@ class WorkerFinalizationContractTests(TestCase):
             self.assertEqual(task.error_message, '')
             self.assertEqual(
                 task.config['checkpoint_path'],
-                str(executor.logger.checkpoint_file),
+                relative_storage_key(executor.logger.checkpoint_file),
             )
             self.assertIsNotNone(task.completed_at)

@@ -148,7 +148,6 @@ class ScreeningCapacityCommandTests(TestCase):
             with override_settings(
                 BASE_DIR=root,
                 MEDIA_ROOT=root / 'media',
-                SCREENING_IMPORT_UPLOAD_ROOT=root / 'private-imports',
             ):
                 call_command(
                     'benchmark_screening_capacity',

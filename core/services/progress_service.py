@@ -4,7 +4,9 @@
 - 统一日志读取：优先读 task_*.log 文件，回退 Task.logs 字段
 - 统一日志路径推导规则
 """
+import json
 from pathlib import Path
+from core.services.file_links import public_log_metadata
 from typing import List, Optional
 from django.conf import settings
 
@@ -29,13 +31,20 @@ def read_task_logs(task_id: int, last_n: int = 200) -> dict:
                 'total_lines': len(lines),
                 'returned_lines': len(tail),
             }
-        except Exception as e:
-            return {'log_content': f'读取日志失败: {e}', 'total_lines': 0, 'returned_lines': 0}
+        except Exception:
+            return {'log_content': '读取日志失败，请稍后重试。', 'total_lines': 0, 'returned_lines': 0}
     empty = ('任务等待公共执行器认领，日志将在开始执行后生成。' if task.status in ('pending', 'queuing') else
         '任务正在初始化，日志即将生成...' if task.status == 'running' else
         task.error_message or '任务已结束，未产生执行日志。')
+    fallback = task.logs or empty
+    try:
+        metadata = json.loads(fallback)
+        if isinstance(metadata, dict):
+            fallback = json.dumps(public_log_metadata(metadata), ensure_ascii=False)
+    except (ValueError, TypeError):
+        pass
     return {
-        'log_content': task.logs or empty,
+        'log_content': fallback,
         'total_lines': 0,
         'returned_lines': 0,
     }
@@ -56,8 +65,8 @@ def tail_task_logs(task_id: int, last_n: int = 50) -> List[str]:
                 if len(lines) > last_n:
                     lines.pop(0)
         return lines
-    except Exception as e:
-        return [f"Error reading log: {str(e)}"]
+    except Exception:
+        return ["读取日志失败，请稍后重试。"]
 
 
 def _resolve_log_file(task) -> Optional[Path]:
@@ -65,7 +74,5 @@ def _resolve_log_file(task) -> Optional[Path]:
     log_file = task.log_file
     if not log_file:
         return None
-    path = Path(log_file)
-    if path.is_absolute():
-        return path
-    return Path(settings.MEDIA_ROOT) / log_file
+    from core.storage_layout import existing_project_file
+    return existing_project_file(log_file, task.project_id)

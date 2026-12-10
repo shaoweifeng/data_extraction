@@ -119,7 +119,7 @@
              :style="{ color: h.type === 'image' ? '#6366f1' : '#10b981' }"></i>
           <span class="history-name">{{ h.name }}</span>
           <span class="history-time">{{ h.time }}</span>
-          <a :href="h.url" download class="history-dl" v-if="h.url">
+          <a :href="h.url" class="history-dl" v-if="h.url" @click.prevent="downloadHistory(h)">
             <i class="fas fa-download"></i>
           </a>
         </div>
@@ -139,6 +139,7 @@
 </template>
 
 <script setup>
+import { downloadPrivateFile } from '@/shared/api/files'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQAStore } from '@/features/quality/store'
 import { useProjectStore } from '@/features/projects/store'
@@ -193,13 +194,13 @@ async function doExportImage() {
 
     const method = qa.chartData?.quality_method || exportMethod.value
     if (qa.chartData?.traffic_light_image) {
-      _dl(qa.chartData.traffic_light_image, `qa_traffic_light_${method}.png`)
-      addHistory('image', `qa_traffic_light_${method}.png`, null)
+      await downloadPrivateFile(qa.chartData.traffic_light_image, `qa_traffic_light_${method}.png`)
+      addHistory('image', `qa_traffic_light_${method}.png`, qa.chartData.traffic_light_image)
       downloaded = true
     }
     if (qa.chartData?.proportion_image) {
-      setTimeout(() => _dl(qa.chartData.proportion_image, `qa_proportion_${method}.png`), 200)
-      addHistory('image', `qa_proportion_${method}.png`, null)
+      await downloadPrivateFile(qa.chartData.proportion_image, `qa_proportion_${method}.png`)
+      addHistory('image', `qa_proportion_${method}.png`, qa.chartData.proportion_image)
       downloaded = true
     }
     if (!downloaded) {
@@ -210,17 +211,15 @@ async function doExportImage() {
   } catch (e) {
     if (e?.name === 'AbortError') return
     const message = e?.response?.data?.error || e?.message || e
-    alert(downloaded ? `图片已下载，但完成状态保存失败：${message}` : `导出失败：${message}`)
+    alert(downloaded ? `部分图片已下载，后续操作失败：${message}` : `导出失败：${message}`)
   } finally {
     exportingImage.value = false
   }
 }
 
-function _dl(dataUrl, filename) {
-  const a = document.createElement('a')
-  a.href = dataUrl
-  a.download = filename
-  a.click()
+async function downloadHistory(item) {
+  try { await downloadPrivateFile(item.url, item.name) }
+  catch (error) { alert(`下载失败：${error.message || '请刷新后重试'}`) }
 }
 
 async function doExportExcel() {

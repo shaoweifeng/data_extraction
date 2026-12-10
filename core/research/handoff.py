@@ -53,7 +53,9 @@ def handoff_to_screening(run, user, *, acknowledge_partial=False):
                     raise ScreeningImportError(exc.code, f"检索记录 {record['source_identifier']}：{exc.message}",
                                                http_status=422) from exc
 
-            with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode='w+b') as stream:
+            from core.storage_layout import scratch_directory
+            folder = scratch_directory(run.project_id, 'search')
+            with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode='w+b', dir=folder) as stream:
                 write_transfer(stream, records_for_run(run), validate=validate,
                                max_bytes=min(limits.max_file_bytes, limits.max_total_bytes))
                 size = stream.tell()

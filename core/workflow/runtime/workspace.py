@@ -5,7 +5,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from django.conf import settings
+from core.storage_layout import task_directory, ensure_private_directory
 
 
 class WorkspaceManager:
@@ -15,37 +15,18 @@ class WorkspaceManager:
         self.task_id = task_id
 
     def prepare(self) -> Path:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        from core.step_config import STEP_CONFIGURATIONS
-        if STEP_CONFIGURATIONS.get(self.step_key, {}).get('reuse_task_workspace'):
-            from core.models import Task
-            timestamp = Task.objects.only('created_at').get(pk=self.task_id).created_at.strftime('%Y%m%d_%H%M%S')
-        workspace = (
-            Path(settings.BASE_DIR)
-            / 'workspaces'
-            / f'project_{self.project_id}'
-            / f'{self.step_key}_task_{self.task_id}_{timestamp}'
-        )
-        workspace.mkdir(parents=True, exist_ok=True)
-        return workspace
+        workspace = task_directory(self.project_id, self.task_id) / 'temporary'
+        return ensure_private_directory(workspace)
 
     @property
     def stop_file(self) -> Path:
-        from core.step_config import is_task_scoped_step
-
-        name = f'{self.step_key}_task_{self.task_id}' if is_task_scoped_step(self.step_key) else self.step_key
-        return (
-            Path(settings.BASE_DIR)
-            / 'workspaces'
-            / f'project_{self.project_id}'
-            / f'{name}.STOP'
-        )
+        return task_directory(self.project_id, self.task_id) / 'control' / 'STOP'
 
     def has_stop_signal(self) -> bool:
         return self.stop_file.exists()
 
     def create_stop_signal(self, reason: str = '用户请求') -> Path:
-        self.stop_file.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(self.stop_file.parent)
         with self.stop_file.open('w', encoding='utf-8') as file_obj:
             json.dump(
                 {

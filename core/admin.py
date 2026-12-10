@@ -1,6 +1,9 @@
 from django import forms
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.admin.widgets import AdminFileWidget
+from django.urls import reverse
+from django.utils.html import format_html
 from .models import (
     UserProfile, Permission, UserPermission, RoleTemplate,
     RoleTemplatePermission, Project, ProjectStage, StageStep,
@@ -366,6 +369,28 @@ class DataFileVersionInline(admin.TabularInline):
     readonly_fields = ['version', 'created_at', 'created_by']
 
 
+class AuthorizedFileValue:
+    def __init__(self, name, url):
+        self.name, self.url = name, url
+
+    def __str__(self):
+        return self.name
+
+
+class AuthorizedFileWidget(AdminFileWidget):
+    """Keep upload/clear behavior, but render resource links instead of Storage.url."""
+    def is_initial(self, value):
+        return bool(value and getattr(value, 'name', ''))
+
+    def format_value(self, value):
+        instance = getattr(value, 'instance', None)
+        if instance and instance.pk and getattr(value, 'name', ''):
+            url = (reverse('billing_service_contact_qr') if isinstance(instance, ServiceContactSetting)
+                else reverse('file-download', args=[instance.pk]))
+            return AuthorizedFileValue(value.name, url)
+        return value
+
+
 @admin.register(DataFile)
 class DataFileAdmin(admin.ModelAdmin):
     list_display = ['filename', 'project', 'data_category', 'source', 
@@ -376,6 +401,11 @@ class DataFileAdmin(admin.ModelAdmin):
     raw_id_fields = ['project', 'stage', 'step', 'created_by']
     inlines = [DataFileVersionInline]
     
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'file':
+            kwargs['widget'] = AuthorizedFileWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
     fieldsets = (
         ('文件信息', {
             'fields': ('project', 'filename', 'file', 'file_size', 'file_type')
@@ -491,6 +521,11 @@ class ServiceContactSettingAdmin(admin.ModelAdmin):
         ('安全提示', {'fields': ('security_notice',)}),
         ('审计信息', {'fields': ('updated_by', 'updated_at'), 'classes': ('collapse',)}),
     )
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'wechat_qr':
+            kwargs['widget'] = AuthorizedFileWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def has_add_permission(self, request):
         return not ServiceContactSetting.objects.exists()
@@ -796,8 +831,9 @@ class QAFulltextAssetAdmin(admin.ModelAdmin):
         'status', 'scan_status', 'extraction_status', 'extraction_truncated', 'created_at',
     ]
     search_fields = ['original_filename', 'sha256', 'qa_reference__title', 'project__name']
+    exclude = ['raw_file', 'extracted_text_file', 'chunk_index_file']
     readonly_fields = [
-        'project', 'qa_reference', 'raw_file', 'extracted_text_file', 'chunk_index_file',
+        'project', 'qa_reference', 'fulltext_link',
         'original_filename', 'sha256', 'size_bytes', 'mime_type', 'page_count',
         'scan_status', 'extraction_status', 'extracted_text_sha256',
         'extracted_text_chars', 'extraction_version', 'extracted_page_count',
@@ -806,6 +842,13 @@ class QAFulltextAssetAdmin(admin.ModelAdmin):
         'scanned_at', 'extracted_at', 'created_at', 'updated_at',
     ]
     raw_id_fields = ['project', 'qa_reference']
+
+    @admin.display(description='全文查看')
+    def fulltext_link(self, obj):
+        if not obj.pk or not obj.raw_file:
+            return '-'
+        return format_html('<a href="{}" target="_blank" rel="noopener">{}</a>',
+            reverse('qa_fulltext_download', args=[obj.pk]), obj.original_filename)
 
     def has_add_permission(self, request):
         return False

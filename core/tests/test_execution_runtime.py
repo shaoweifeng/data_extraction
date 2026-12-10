@@ -33,8 +33,8 @@ class WorkspaceManagerTests(TestCase):
             second = WorkspaceManager(7, 'qa_chart', 102).prepare()
 
         self.assertNotEqual(first, second)
-        self.assertIn('task_101', first.name)
-        self.assertIn('task_102', second.name)
+        self.assertEqual(first.parent.name, '101')
+        self.assertEqual(second.parent.name, '102')
 
     def test_stop_signal_lifecycle(self):
         with tempfile.TemporaryDirectory() as temp_dir, override_settings(BASE_DIR=Path(temp_dir)):

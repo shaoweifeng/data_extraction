@@ -395,11 +395,13 @@ def cleanup_old_workspaces():
 
     logger.info("[Celery] 清理旧工作区...")
 
-    workspaces_root = Path(settings.BASE_DIR) / "workspaces"
+    from core.storage_layout import storage_root
+    workspaces_root = storage_root('workspaces') / 'projects'
 
     retention_days = max(1, int(settings.TASK_WORKSPACE_RETENTION_DAYS))
     cutoff = timezone.now() - timedelta(days=retention_days)
-    cleaned_count = cleanup_expired_workspaces(workspaces_root, cutoff.timestamp())
+    protected = set(Task.objects.exclude(status__in=('completed', 'failed', 'stopped', 'superseded')).values_list('project_id', flat=True))
+    cleaned_count = cleanup_expired_workspaces(workspaces_root, cutoff.timestamp(), protected_project_ids=protected)
 
     if cleaned_count > 0:
         logger.info(f"[Celery] 清理了 {cleaned_count} 个旧工作区")

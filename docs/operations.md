@@ -42,20 +42,18 @@
 | `ACCOUNT_SECURITY_EVENT_RETENTION_DAYS` | 可选 | 脱敏账户安全事件保留天数，默认 180 |
 | `SECURE_SSL_REDIRECT/SECURE_HSTS_*` | 生产必需 | HTTPS 强制跳转和 HSTS；确认全站 HTTPS 后开启 |
 | `DEEPSEEK_* / DOUBAO_* / QWEN_*` | 按需 | AI Provider 地址、模型与密钥 |
+| `PLATFORM_STORAGE_ROOT` | 可选 | 唯一私有数据根目录，留空为 BASE_DIR/data；项目文件与平台附件在其子目录中，不能映射为公开静态目录 |
 | `MPLCONFIGDIR` | 可选 | Matplotlib 缓存目录；启动脚本默认使用项目 `.cache` |
-| `FEEDBACK_UPLOAD_ROOT` | 可选 | 用户反馈私有图片目录；默认 `private_media/feedback`，不能映射到公开静态 URL |
 | `FEEDBACK_DAILY_LIMIT` | 可选 | 普通用户每日反馈上限，默认 5 |
 | `FEEDBACK_MAX_IMAGES` | 可选 | 单条反馈图片数上限，默认 3 |
 | `FEEDBACK_MAX_IMAGE_BYTES` | 可选 | 单张反馈图片字节上限，默认 5 MiB |
 | `FEEDBACK_MAX_TOTAL_IMAGE_BYTES` | 可选 | 单条反馈图片总字节上限，默认 10 MiB |
 | `EXTERNAL_IMAGE_UPLOAD_ENABLED` | 可选 | 外部图片接收接口总开关，默认关闭 |
-| `EXTERNAL_IMAGE_UPLOAD_ROOT` | 启用接口时必需 | 私有图片目录；默认 `private_media/external_images`，禁止映射为静态目录 |
 | `EXTERNAL_IMAGE_UPLOAD_API_KEY` | 启用接口时必需 | Bearer API Key，至少 32 个随机字符，禁止提交到 Git |
 | `EXTERNAL_IMAGE_UPLOAD_MAX_IMAGE_BYTES` | 可选 | 单张外部图片上限，默认 10 MiB |
 | `EXTERNAL_IMAGE_UPLOAD_MAX_REQUEST_BYTES` | 可选 | 单次请求体上限，默认 12 MiB |
 | `EXTERNAL_IMAGE_UPLOAD_MAX_PIXELS` | 可选 | 解码后最大像素数，默认 2500 万 |
 | `SERVICE_CONTACT_ENABLED` | 可选 | 购买与售后联系方式开关，默认开启；关闭后接口不返回任何联系方式 |
-| `SERVICE_CONTACT_UPLOAD_ROOT` | 可选 | 联系二维码私有目录；默认 `private_media/service_contact`，禁止映射为公开静态目录 |
 | `SERVICE_CONTACT_QR_MAX_BYTES` | 可选 | 联系二维码最大文件大小，默认 2 MiB |
 | `SERVICE_CONTACT_QR_MAX_PIXELS` | 可选 | 联系二维码最大像素数，默认 400 万 |
 
@@ -273,7 +271,7 @@ python manage.py migrate
 python manage.py check
 ```
 
-项目文件位于 `media/` 与任务工作目录中，反馈图片位于 `FEEDBACK_UPLOAD_ROOT`，外部 API 图片位于 `EXTERNAL_IMAGE_UPLOAD_ROOT`。数据库备份必须与这些目录的对应文件快照一起保存。删除项目按产品规则直接清空，不保留应用内回收站；用户反馈不会因关联项目或提交用户删除而自动丢失。
+项目文件、全文、任务日志与临时数据、反馈、外部图片及服务二维码统一放在 `PLATFORM_STORAGE_ROOT`（默认 `BASE_DIR/data`）中，项目子树为 `projects/{项目ID}`，平台附件为 `platform/{业务名}`。数据库备份必须与对应文件快照一起保存。新布局不兼容旧版文件路径，也不自动删除旧目录。删除项目按产品规则清空该项目子树，不保留应用内回收站；平台反馈不会因关联项目删除而丢失。详细目录与边界见 [统一文件存储布局](storage-layout-and-backup.md)。
 
 异常退出可能留下未完成数据库提交的孤立反馈图片。命令默认只预览，确认后再执行删除：
 
@@ -343,3 +341,9 @@ python manage.py backfill_rescreen_pdf_bibliography --project-id 71 --apply
 ## 步骤导航预览
 
 复筛和质量评价当前允许直接点击任意步骤预览，底部“下一步”同样放开。统一配置位于 `web/src/features/projects/workspaceNavigation.js` 的 `STEP_NAVIGATION_RESTRICTIONS`：`SCREEN_2`、`QUALITY` 当前均为 `false`，分别改成 `true` 并重新构建前端，即可恢复对应流程原有的前置步骤限制。导航放开不改变任务提交条件、权限、配额或后端数据校验，也不会替用户完成步骤；没有输入时页面展示空状态。
+
+## 文件访问权限统一
+
+存储配置、目录盘点、备份及可回退复制流程见 [阶段 5 存储说明](storage-layout-and-backup.md)。默认目录保持不变，新增配置可留空；不要仅改根目录环境变量就启动服务。`storage_inventory` 默认只读文件系统，`--references` 才只读数据库核对引用；`relocate_storage` 默认仅生成校验清单，只有维护停写后显式 `--apply --writers-stopped` 才复制，绝不自动删除源文件。
+
+文件类型、存储目录、权限规则及分阶段改造边界见 [文件访问权限统一盘点](file-access-unification-plan.md)。阶段 1～4 的应用侧改造已完成：受控预览、历史图表链接替换和 Django 媒体目录直出关闭。线上 Nginx 仍需按 [部署与验收](file-access-deployment.md) 替换旧静态映射，并验证匿名和跨项目请求。`python manage.py check_file_access_runtime --json` 只检查应用侧，不证明代理无旁路。无需新增环境变量或数据库迁移。

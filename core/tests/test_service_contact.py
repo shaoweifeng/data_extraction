@@ -88,8 +88,10 @@ class ServiceContactApiTests(TestCase):
 
     def test_qr_is_served_only_to_authenticated_users(self):
         with tempfile.TemporaryDirectory() as directory:
-            old_location = service_contact_storage.location
+            old_location = service_contact_storage._location
             service_contact_storage._location = directory
+            service_contact_storage.__dict__.pop('location', None)
+            service_contact_storage.__dict__.pop('base_location', None)
             try:
                 setting = ServiceContactSetting.objects.create(enabled=True, wechat_id='metaflow')
                 setting.wechat_qr.save('contact.png', ContentFile(_image_bytes(), name='contact.png'))
@@ -104,6 +106,8 @@ class ServiceContactApiTests(TestCase):
                 self.assertTrue(response['Cache-Control'].startswith('private'))
             finally:
                 service_contact_storage._location = old_location
+                service_contact_storage.__dict__.pop('location', None)
+                service_contact_storage.__dict__.pop('base_location', None)
 
 
 class ServiceContactAdminFormTests(TestCase):

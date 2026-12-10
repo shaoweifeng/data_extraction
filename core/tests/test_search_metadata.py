@@ -127,7 +127,7 @@ class SearchMetadataIntegrationTests(TestCase):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
         self.settings_override = override_settings(BASE_DIR=Path(self.root.name),
-            SCREENING_IMPORT_UPLOAD_ROOT=Path(self.root.name)/'imports', MEDIA_ROOT=Path(self.root.name)/'media')
+            MEDIA_ROOT=Path(self.root.name)/'media')
         self.settings_override.enable()
         self.addCleanup(self.settings_override.disable)
         self.user = get_user_model().objects.create_user('search-metadata-owner')

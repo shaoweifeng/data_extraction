@@ -37,7 +37,7 @@ class QAFulltextTests(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.settings = override_settings(
-            QA_FULLTEXT_UPLOAD_ROOT=self.temp_dir.name,
+            MEDIA_ROOT=self.temp_dir.name,
             QA_FULLTEXT_MAX_FILES_PER_REQUEST=2,
             QA_FULLTEXT_MAX_FILE_BYTES=2 * 1024 * 1024,
             QA_FULLTEXT_MAX_TOTAL_BYTES=3 * 1024 * 1024,
@@ -353,7 +353,8 @@ class QAStorageMaterializationTests(TestCase):
         storage = InMemoryStorage()
         name = storage.save('remote/document.pdf', ContentFile(b'%PDF-test'))
         field = type('StorageField', (), {'storage': storage})()
-        field_file = FieldFile(None, field, name)
+        from types import SimpleNamespace
+        field_file = FieldFile(SimpleNamespace(project_id=7), field, name)
         with materialized_storage_path(field_file, suffix='.pdf') as local_path:
             self.assertEqual(Path(local_path).read_bytes(), b'%PDF-test')
             materialized = local_path

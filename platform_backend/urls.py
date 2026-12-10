@@ -4,6 +4,7 @@ from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.generic import TemplateView
+from core.api.legacy_media_views import legacy_media, blocked_private_path
 
 
 # SPA fallback：所有非 /api/ 、非 /admin/ 、非 /media/ 、非 /static/ 、非 /assets/ 的路由
@@ -16,18 +17,14 @@ class SPAView(TemplateView):
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('core.urls')),
+    # Historical URLs resolve only authorized DataFile records, never arbitrary disk paths.
+    re_path(r'^media/(?P<path>.*)$', legacy_media, name='legacy-media'),
+    re_path(r'^(?:data|media|private_media|workspaces)(?:/(?P<path>.*))?$', blocked_private_path),
     # SPA fallback — 必须放在最后
-    re_path(r'^(?!api/|admin/|media/|static/|assets/).*$', SPAView.as_view()),
+    re_path(r'^(?!api/|admin/|data/|media/|private_media/|workspaces/|static/|assets/).*$', SPAView.as_view()),
 ]
 
 from django.views.static import serve as _serve
-
-# media（任务日志、用户上传等动态文件）：无论 DEBUG 与否都需可访问。
-# 前端会通过 /media/ 读取任务日志等，生产环境(DEBUG=False)下同样要托管。
-# 注：media 是运行时动态生成的文件，不适合走 whitenoise 静态清单，用 Django serve 即可（个人项目足够）。
-urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', _serve, {'document_root': settings.MEDIA_ROOT}),
-]
 
 if settings.DEBUG:
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

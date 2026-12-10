@@ -1,8 +1,9 @@
 import json
+import mimetypes
 from pathlib import Path
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.http import FileResponse
+from django.http import Http404
 from django.db.models import F, Q
 from rest_framework import serializers as drf_serializers, status, viewsets
 from rest_framework.decorators import action
@@ -14,6 +15,8 @@ from ..models import ActivityLog, DataFile, ProjectStage, StageStep
 from ..artifacts.types import ArtifactType
 from ..serializers import DataFileSerializer
 from ..services.access_policy import ProjectAccessPolicy
+from ..services.file_access import FileAccessPolicy
+from ..services.file_response import private_file_response, INLINE_CONTENT_TYPES
 from core.screening.services.import_validation import FORMAT_BY_EXTENSION
 from core.services.storage_quota_service import (
     StorageQuotaExceeded,
@@ -27,9 +30,7 @@ class DataFileViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
-        qs = DataFile.objects.filter(
-            project__in=ProjectAccessPolicy.visible_projects(self.request.user)
-        )
+        qs = FileAccessPolicy.project_resources(DataFile.objects.all(), self.request.user)
 
         qp = self.request.query_params
         project_id = qp.get('project')
@@ -73,7 +74,7 @@ class DataFileViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(qs, many=True)
         return Response({'total': total, 'results': serializer.data})
 
-    @action(detail=True, methods=['get'])
+    @action(detail=True, methods=['get', 'head'])
     def download(self, request, pk=None):
         """通过受权限保护的附件响应下载原始文件。
 
@@ -94,13 +95,27 @@ class DataFileViewSet(viewsets.ModelViewSet):
         if not downloadable:
             return Response({'error': '文件不存在'}, status=status.HTTP_404_NOT_FOUND)
 
-        downloadable.open('rb')
-        return FileResponse(
-            downloadable,
-            as_attachment=True,
-            filename=data_file.filename,
-            content_type='application/octet-stream',
-        )
+        try:
+            return private_file_response(request, downloadable, filename=data_file.filename)
+        except Http404:
+            return Response({'error': '文件不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['get', 'head'])
+    def preview(self, request, pk=None):
+        """Authenticated inline preview for a bounded set of passive file types."""
+        from .common import check_permission
+        if not check_permission(request.user, 'file.download'):
+            raise PermissionDenied('缺少权限：file.download')
+        data_file = self.get_object()
+        content_type = mimetypes.guess_type(data_file.filename)[0]
+        if content_type not in INLINE_CONTENT_TYPES:
+            return Response({'error': '此文件类型不支持在线预览，请下载查看。'}, status=415)
+        try:
+            return private_file_response(request, data_file.file, filename=data_file.filename,
+                content_type=content_type, as_attachment=False,
+                allow_ranges=content_type == 'application/pdf')
+        except Http404:
+            return Response({'error': '文件不存在'}, status=404)
 
     @action(detail=True, methods=['get'], url_path='parse-report')
     def parse_report(self, request, pk=None):

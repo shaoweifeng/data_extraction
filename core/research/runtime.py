@@ -49,11 +49,12 @@ def finish_task(task, status, message=''):
 
 def report_recovery(task, message):
     """Append recovery outcomes to the same public task log without a new execution."""
-    from pathlib import Path
+    from core.storage_layout import project_path_candidates
     from core.workflow.runtime import TaskReporter
-    if task and task.log_file and Path(task.log_file).is_file():
+    paths = project_path_candidates(task.log_file, task.project_id) if task and task.log_file else []
+    if paths:
         try:
-            reporter = TaskReporter(task.pk, str(Path(task.log_file).parent.parent))
+            reporter = TaskReporter(task.pk, str(paths[0].parent.parent))
             try:
                 reporter.info(f'[恢复] {message}')
             finally:

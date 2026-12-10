@@ -135,8 +135,8 @@ print(response.json())
 ```json
 {
   "id": "b6a1e06c-0434-4735-9877-3ba72f5543b6",
-  "path": "/root/data_extraction/private_media/external_images/2026/10/10/b6a1e06c0434473598773ba72f5543b6.png",
-  "relative_path": "2026/10/10/b6a1e06c0434473598773ba72f5543b6.png",
+  "path": "/root/data_extraction/data/platform/external_images/2026/10/10/b6a1e06c0434473598773ba72f5543b6.png",
+  "relative_path": "platform/external_images/2026/10/10/b6a1e06c0434473598773ba72f5543b6.png",
   "mime_type": "image/png",
   "file_size": 18342,
   "width": 1280,
@@ -153,7 +153,7 @@ print(response.json())
 |---|---|
 | `id` | 图片记录 UUID |
 | `path` | 图片在服务器上的完整绝对路径 |
-| `relative_path` | 相对于 `EXTERNAL_IMAGE_UPLOAD_ROOT` 的存储路径 |
+| `relative_path` | 相对于 `PLATFORM_STORAGE_ROOT` 的存储路径（包含 platform/external_images 前缀） |
 | `mime_type` | 服务端识别并重新编码后的 MIME 类型 |
 | `file_size` | 重新编码后的字节数 |
 | `width` / `height` | 处理后的图片尺寸 |
@@ -200,7 +200,7 @@ Authorization: Bearer <API_KEY>
 
 ```dotenv
 EXTERNAL_IMAGE_UPLOAD_ENABLED=true
-EXTERNAL_IMAGE_UPLOAD_ROOT=/root/data_extraction/private_media/external_images
+PLATFORM_STORAGE_ROOT=/root/data_extraction/data
 EXTERNAL_IMAGE_UPLOAD_API_KEY=至少32个字符的随机密钥
 EXTERNAL_IMAGE_UPLOAD_MAX_IMAGE_BYTES=10485760
 EXTERNAL_IMAGE_UPLOAD_MAX_REQUEST_BYTES=12582912

@@ -42,16 +42,30 @@ def cleanup_failed_imports(*, now=None):
                 size += job.output_size
                 from core.rescreening.services.exports import purge_files
                 purge_files(job)
-    from core.rescreening.storage import PrivateRescreenExportStorage
-    root = Path(PrivateRescreenExportStorage().location) / '.tmp'
-    if root.is_dir():
-        cutoff = now.timestamp() - max(86400, settings.RESCREEN_EXPORT_HARD_TIME_LIMIT * 2)
+    from core.models import Task
+    from core.storage_layout import task_directory, data_root, iter_local_files
+    spool_cutoff = now.timestamp() - max(86400, settings.RESCREEN_EXPORT_HARD_TIME_LIMIT * 2)
+    terminal = ('completed', 'failed', 'stopped', 'superseded')
+    for task in Task.objects.filter(task_type='rescreen_export', status__in=terminal).only('pk', 'project_id').iterator(chunk_size=500):
+        root = task_directory(task.project_id, task.pk) / 'temporary'
+        current = data_root()
+        unsafe = False
+        for part in root.relative_to(current).parts:
+            current /= part
+            if current.is_symlink():
+                unsafe = True
+                break
+        if unsafe or not root.is_dir():
+            continue
         for folder in root.iterdir():
             match = re.fullmatch(r'job_(\d+)_[A-Za-z0-9_-]+', folder.name)
-            if not match or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mtime >= cutoff:
+            if not match or folder.is_symlink() or not folder.is_dir():
                 continue
-            # Never remove a live worker's spool, even when clocks/retention are unusual.
-            if RescreenExport.objects.filter(pk=int(match[1]), status__in=('pending','running','cancelling')).exists():
+            newest = max([folder.stat().st_mtime, *(p.stat().st_mtime for p in iter_local_files(folder))])
+            if newest >= spool_cutoff:
+                continue
+            if RescreenExport.objects.filter(pk=int(match[1]), project_id=task.project_id,
+                    status__in=('pending', 'running', 'cancelling')).exists():
                 continue
             shutil.rmtree(folder)
     return {'purged_files': files, 'purged_bytes': size}

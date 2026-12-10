@@ -55,7 +55,9 @@ class SearchPlatformTaskTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.stage.stage_key, 'SEARCH')
         self.assertEqual(task.step.step_key, 'search_ai')
-        self.assertTrue(Path(task.log_file).is_file())
+        from core.storage_layout import existing_project_file
+        self.assertFalse(Path(task.log_file).is_absolute())
+        self.assertTrue(existing_project_file(task.log_file, task.project_id).is_file())
         logs = self.client.get(f'/api/tasks/{task.pk}/logs/')
         self.assertEqual(logs.status_code, 200)
         self.assertIn('[AI辅助完成]', logs.data['log_content'])

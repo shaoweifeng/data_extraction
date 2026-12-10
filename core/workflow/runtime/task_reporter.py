@@ -20,11 +20,12 @@ class TaskReporter:
     def __init__(self, task_id: int, workspace: str):
         self.task_id = task_id
         self.workspace = Path(workspace)
-        self.log_dir = self.workspace / 'logs'
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.task_dir = self.workspace.parent if self.workspace.name == 'temporary' else self.workspace
+        self.log_dir = self.task_dir / 'logs'
+        self.log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.log_file = self.log_dir / f'task_{task_id}.log'
         self.progress_file = self.log_dir / f'progress_{task_id}.json'
-        self.checkpoint_store = CheckpointStore(self.log_dir / 'checkpoint.json')
+        self.checkpoint_store = CheckpointStore(self.task_dir / 'checkpoints' / 'checkpoint.json')
         self.checkpoint_file = self.checkpoint_store.path
         self.file_handler = None
         self.line_count = 0
@@ -167,8 +168,9 @@ class TaskReporter:
         self._update_stats()
         self.line_count = self.count_lines()
         try:
-            log_path = str(self.log_file.relative_to(settings.MEDIA_ROOT))
-            progress_path = str(self.progress_file.relative_to(settings.MEDIA_ROOT))
+            from core.storage_layout import relative_storage_key
+            log_path = relative_storage_key(self.log_file)
+            progress_path = relative_storage_key(self.progress_file)
         except ValueError:
             log_path = str(self.log_file)
             progress_path = str(self.progress_file)

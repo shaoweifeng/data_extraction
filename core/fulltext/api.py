@@ -4,6 +4,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from core.fulltext.downloads import pdf_response
+from core.services.file_access import FileAccessPolicy
 from core.fulltext.errors import FulltextError
 from core.fulltext.models import FulltextAsset
 from core.fulltext.services import create_assets, retry_asset, delete_asset, rebuild_asset
@@ -76,7 +77,7 @@ def detail(request, asset_id):
 @permission_classes([IsAuthenticated])
 @boundary
 def download(request, asset_id):
-    asset = visible(FulltextAsset.objects.all(), request.user).get(pk=asset_id)
+    asset = FileAccessPolicy.project_resources(FulltextAsset.objects.all(), request.user).get(pk=asset_id)
     if asset.status != 'ready' or not asset.raw_file:
         raise FulltextError('asset_not_ready', '全文尚不可下载。', status=409)
     return pdf_response(request, asset)

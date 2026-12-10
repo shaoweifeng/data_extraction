@@ -262,7 +262,7 @@ class TaskScheduler:
 
         查找 checkpoint 的优先级：
         1. task.config["checkpoint_path"]（worker finalize 时写入，最可靠）
-        2. task.log_file 同级目录的 checkpoint.json（兜底）
+        2. task.log_file 对应任务目录下 checkpoints/checkpoint.json
         3. 等待最多 10 秒（处理竞争条件：stop 后立即 resume）
         """
         import time as _time
@@ -283,25 +283,23 @@ class TaskScheduler:
         config = dict(old_task.config or {})
 
         # 优先级1：从 task.config 中读取 worker 写入的 checkpoint_path
-        checkpoint_path_from_config = config.pop("checkpoint_path", None)
+        from core.storage_layout import existing_project_file, project_path_candidates, relative_storage_key
+        def remap_checkpoint(value):
+            mapped = existing_project_file(value, old_task.project_id)
+            return relative_storage_key(mapped) if mapped else None
+        checkpoint_path_from_config = remap_checkpoint(config.pop("checkpoint_path", None))
 
-        # 优先级2：从 log_file 同级目录推断
+        # 优先级2：从任务日志所在的任务目录推断
         checkpoint_from_log = None
-        if old_task.log_file:
-            from pathlib import Path
-            old_log = Path(old_task.log_file)
-            candidate = old_log.parent / "checkpoint.json"
-            if candidate.exists():
-                checkpoint_from_log = str(candidate)
-
+        wait_targets = [path.parent.parent / 'checkpoints' / 'checkpoint.json' for path in project_path_candidates(old_task.log_file, old_task.project_id)]
+        checkpoint_from_log = next((relative_storage_key(path) for path in wait_targets if path.is_file()), None)
         # 决定最终的 checkpoint 路径
-        resume_cp = checkpoint_path_from_config or checkpoint_from_log
+        resume_cp = str(checkpoint_path_from_config) if checkpoint_path_from_config else checkpoint_from_log
 
         if not resume_cp and old_task.task_type == 'ai_screen':
             # 可能 worker 还没来得及写（竞争条件），最多等 10 秒
-            if old_task.log_file:
-                from pathlib import Path
-                wait_target = Path(old_task.log_file).parent / "checkpoint.json"
+            if wait_targets:
+                wait_target = wait_targets[0]
                 logger.info(f"[续传] checkpoint.json 尚不存在，等待 worker 写入（最多10s）: {wait_target}")
                 for _ in range(10):
                     _time.sleep(1)
@@ -309,10 +307,13 @@ class TaskScheduler:
                     # worker finalize 可能已更新 config
                     fresh_cp = (old_task.config or {}).get("checkpoint_path")
                     if fresh_cp:
-                        resume_cp = fresh_cp
-                        break
-                    if wait_target.exists():
-                        resume_cp = str(wait_target)
+                        found = existing_project_file(fresh_cp, old_task.project_id)
+                        if found:
+                            resume_cp = relative_storage_key(found)
+                            break
+                    found = next((path for path in wait_targets if path.is_file()), None)
+                    if found:
+                        resume_cp = relative_storage_key(found)
                         break
                 if resume_cp:
                     logger.info(f"[续传] 找到断点文件: {resume_cp}")
@@ -342,7 +343,7 @@ class TaskScheduler:
             locked_config = dict(old_task.config or {})
             latest_checkpoint = locked_config.pop("checkpoint_path", None)
             if latest_checkpoint:
-                locked_config["resume_checkpoint_path"] = latest_checkpoint
+                locked_config["resume_checkpoint_path"] = remap_checkpoint(latest_checkpoint)
             elif resume_cp:
                 locked_config["resume_checkpoint_path"] = resume_cp
             locked_config["resume_progress"] = old_task.progress

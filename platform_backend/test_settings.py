@@ -21,5 +21,6 @@ ACCOUNT_REGISTRATION_V2_ENABLED = False
 ACCOUNT_RATE_LIMIT_ENABLED = False
 REQUIRE_EMAIL_VERIFICATION = False
 LOGGING = {}
-FEEDBACK_UPLOAD_ROOT = tempfile.mkdtemp(prefix='data-extraction-feedback-tests-')
-EXTERNAL_IMAGE_UPLOAD_ROOT = tempfile.mkdtemp(prefix='data-extraction-external-images-tests-')
+# One isolated root for any test that does not provide its own override.
+MEDIA_ROOT = tempfile.mkdtemp(prefix='metaflow-data-tests-')
+PLATFORM_STORAGE_ROOT = ''

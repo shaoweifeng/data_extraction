@@ -35,7 +35,7 @@ class QAEvidenceContextApiTests(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.settings = override_settings(
-            QA_FULLTEXT_UPLOAD_ROOT=self.temp_dir.name,
+            MEDIA_ROOT=self.temp_dir.name,
             QA_FULLTEXT_MAX_FILE_BYTES=5 * 1024 * 1024,
             QA_FULLTEXT_MAX_TOTAL_BYTES=5 * 1024 * 1024,
             QA_FULLTEXT_MAX_PAGES=10,

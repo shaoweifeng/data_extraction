@@ -82,10 +82,10 @@ class RescreenResetTests(RescreenDeliveryFixture):
         workspace_tests.RescreenWorkspaceTests.suggestion(self)
         self.review()
         job = self.generate()
-        old_workspace = self.root / 'workspaces' / f'project_{self.project.pk}' / f'rescreen_export_task_{job.task_id}_20260101_000000'
-        old_workspace.mkdir(parents=True)
+        old_workspace = self.root / 'media' / 'projects' / str(self.project.pk) / 'tasks' / str(job.task_id)
+        old_workspace.mkdir(parents=True, exist_ok=True)
         (old_workspace / 'log.txt').write_text('旧复筛任务日志')
-        qa_workspace = old_workspace.parent / 'qa_eval_task_999_20260101_000000'
+        qa_workspace = old_workspace.parent / '999'
         qa_workspace.mkdir()
         storage, name = self.asset.raw_file.storage, self.asset.raw_file.name
         initial = StageStep.objects.get(stage__project=self.project, stage__stage_key='SCREEN_1', step_key='criteria')

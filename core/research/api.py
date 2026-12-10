@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.services.access_policy import ProjectAccessPolicy
+from core.services.file_response import private_response_headers
 from core.screening.services.import_errors import ScreeningImportError
 from .errors import ResearchError
 from .models import LiteratureSearch
@@ -175,8 +176,8 @@ def search_export(request, run_id):
     records = records_for_run(row)
     response = StreamingHttpResponse(nbib_chunks(records) if export_format == 'nbib' else ris_chunks(records),
         content_type='text/plain; charset=utf-8' if export_format == 'nbib' else 'application/x-research-info-systems; charset=utf-8')
-    response['Content-Disposition'] = f'attachment; filename="search-{row.pk}.{export_format}"'
-    return response
+    return private_response_headers(response, filename=f'search-{row.pk}.{export_format}',
+        content_type=response['Content-Type'])
 
 
 @api_view(['POST'])

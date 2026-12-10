@@ -9,7 +9,7 @@ from .storage import external_image_storage
 def external_image_upload_path(instance, filename):
     suffix = Path(filename).suffix.lower()
     day = instance.created_at.date()
-    return f'{day:%Y/%m/%d}/{instance.id.hex}{suffix}'
+    return f'platform/external_images/{day:%Y/%m/%d}/{instance.id.hex}{suffix}'
 
 
 class ExternalImageUpload(models.Model):

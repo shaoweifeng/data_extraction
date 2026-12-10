@@ -1,13 +1,14 @@
 import mimetypes
 
 from django.conf import settings
-from django.http import FileResponse, Http404
+from django.http import Http404
 from django.urls import reverse
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.models import ServiceContactSetting
+from core.services.file_response import private_file_response
 
 
 DEFAULT_CONTACT = {
@@ -54,7 +55,7 @@ def service_contact(request):
     })
 
 
-@api_view(['GET'])
+@api_view(['GET', 'HEAD'])
 @permission_classes([IsAuthenticated])
 def service_contact_qr(request):
     """Stream the private QR image after session authentication."""
@@ -63,14 +64,6 @@ def service_contact_qr(request):
     contact = _active_setting()
     if contact is None or not contact.wechat_qr or not contact.wechat_qr.name:
         raise Http404
-    try:
-        stream = contact.wechat_qr.open('rb')
-    except (FileNotFoundError, OSError):
-        raise Http404
-
     content_type = mimetypes.guess_type(contact.wechat_qr.name)[0] or 'application/octet-stream'
-    response = FileResponse(stream, content_type=content_type)
-    response['Cache-Control'] = 'private, max-age=300'
-    response['X-Content-Type-Options'] = 'nosniff'
-    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
-    return response
+    return private_file_response(request, contact.wechat_qr,
+        content_type=content_type, filename=contact.wechat_qr.name, as_attachment=False)

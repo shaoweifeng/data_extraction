@@ -177,7 +177,7 @@ if os.path.isdir(_WHITENOISE_DIST):
 # 用带压缩+缓存清单的存储后端（collectstatic 时生成 .gz/.br 与带哈希文件名）
 STORAGES = {
     'default': {
-        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        'BACKEND': 'core.storage_backend.PrivateDataStorage',
     },
     'staticfiles': {
         'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
@@ -193,19 +193,18 @@ WHITENOISE_INDEX_FILE = False
 WHITENOISE_MAX_AGE = 3600
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+from platform_backend.storage_paths import storage_defaults
+PLATFORM_STORAGE_ROOT = os.getenv('PLATFORM_STORAGE_ROOT', '')
+_STORAGE_PATHS = storage_defaults(BASE_DIR, os.environ)
+MEDIA_ROOT = _STORAGE_PATHS['MEDIA_ROOT']
+FILE_UPLOAD_HANDLERS = [
+    'django.core.files.uploadhandler.MemoryFileUploadHandler',
+    'core.upload_handlers.DataTemporaryFileUploadHandler',
+]
 USER_STORAGE_QUOTA_ENABLED = os.getenv('USER_STORAGE_QUOTA_ENABLED', 'true').lower() == 'true'
 
 # 文献索引原始文件属于私有输入，不通过 MEDIA_URL 暴露。
-RESCREEN_IMPORT_UPLOAD_ROOT = os.getenv('RESCREEN_IMPORT_UPLOAD_ROOT') or os.path.join(
-    BASE_DIR, 'private_media', 'rescreening', 'imports',
-)
-# Shared assets are schema-only until rescreening phase 3; keep them outside MEDIA_ROOT.
-FULLTEXT_UPLOAD_ROOT = os.getenv('FULLTEXT_UPLOAD_ROOT') or os.path.join(BASE_DIR, 'private_media', 'fulltext')
-SCREENING_IMPORT_UPLOAD_ROOT = os.getenv(
-    'SCREENING_IMPORT_UPLOAD_ROOT',
-    os.path.join(BASE_DIR, 'private_media', 'screening_imports'),
-)
+# All file backends share the private data root; access is via authorized APIs.
 SCREENING_IMPORT_MAX_FILES = int(os.getenv('SCREENING_IMPORT_MAX_FILES', '100'))
 SCREENING_IMPORT_MAX_FILE_BYTES = int(os.getenv('SCREENING_IMPORT_MAX_FILE_BYTES', '52428800'))
 SCREENING_IMPORT_MAX_TOTAL_BYTES = int(os.getenv('SCREENING_IMPORT_MAX_TOTAL_BYTES', '209715200'))
@@ -245,9 +244,6 @@ SCREENING_IMPORT_FAILED_RETENTION_DAYS = int(
 TASK_WORKSPACE_RETENTION_DAYS = int(os.getenv('TASK_WORKSPACE_RETENTION_DAYS', '30'))
 
 # 质量评价全文：PDF 和提取文本均为私有资产，不经 MEDIA_URL 公开。
-QA_FULLTEXT_UPLOAD_ROOT = os.getenv('QA_FULLTEXT_UPLOAD_ROOT') or os.path.join(
-    BASE_DIR, 'private_media', 'qa_fulltext'
-)
 QA_FULLTEXT_MAX_FILES_PER_REQUEST = int(os.getenv('QA_FULLTEXT_MAX_FILES_PER_REQUEST', '20'))
 QA_FULLTEXT_MAX_FILE_BYTES = int(os.getenv('QA_FULLTEXT_MAX_FILE_BYTES', '52428800'))
 QA_FULLTEXT_MAX_TOTAL_BYTES = int(os.getenv('QA_FULLTEXT_MAX_TOTAL_BYTES', '209715200'))
@@ -316,8 +312,7 @@ RESCREEN_CONTEXT_TOKENS = int(os.getenv('RESCREEN_CONTEXT_TOKENS', '32768'))
 RESCREEN_MODEL_CONTEXT_LIMITS = json.loads(os.getenv('RESCREEN_MODEL_CONTEXT_LIMITS', '{}'))
 RESCREEN_AI_SOFT_TIME_LIMIT = int(os.getenv('RESCREEN_AI_SOFT_TIME_LIMIT', '21600'))
 RESCREEN_AI_HARD_TIME_LIMIT = int(os.getenv('RESCREEN_AI_HARD_TIME_LIMIT', '21720'))
-# 复筛导出均为鉴权私有文件；空路径使用项目 private_media/rescreening/exports。
-RESCREEN_EXPORT_UPLOAD_ROOT = os.getenv('RESCREEN_EXPORT_UPLOAD_ROOT', '')
+# 复筛导出均为鉴权私有文件，位于数据根目录下对应项目的 rescreening/exports。
 # 单个导出文件/PDF 包最大 512 MiB，保留 7 天，过期只清理文件/明细不抹掉完成凭据。
 RESCREEN_EXPORT_MAX_BYTES = int(os.getenv('RESCREEN_EXPORT_MAX_BYTES', str(512 * 1024 * 1024)))
 RESCREEN_EXPORT_RETENTION_DAYS = int(os.getenv('RESCREEN_EXPORT_RETENTION_DAYS', '7'))
@@ -334,7 +329,6 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv('FILE_UPLOAD_MAX_MEMORY_SIZE', '2621
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.getenv('DATA_UPLOAD_MAX_MEMORY_SIZE', '220200960'))
 
 # 用户反馈附件是私有数据，不通过 MEDIA_URL 暴露。
-FEEDBACK_UPLOAD_ROOT = os.getenv('FEEDBACK_UPLOAD_ROOT') or os.path.join(BASE_DIR, 'private_media', 'feedback')
 FEEDBACK_DAILY_LIMIT = int(os.getenv('FEEDBACK_DAILY_LIMIT', '5'))
 FEEDBACK_BURST_LIMIT = int(os.getenv('FEEDBACK_BURST_LIMIT', '3'))
 FEEDBACK_BURST_WINDOW_SECONDS = int(os.getenv('FEEDBACK_BURST_WINDOW_SECONDS', '60'))
@@ -350,9 +344,6 @@ FEEDBACK_MAX_IMAGE_PIXELS = int(os.getenv('FEEDBACK_MAX_IMAGE_PIXELS', str(25_00
 EXTERNAL_IMAGE_UPLOAD_ENABLED = os.getenv(
     'EXTERNAL_IMAGE_UPLOAD_ENABLED', 'false'
 ).lower() == 'true'
-EXTERNAL_IMAGE_UPLOAD_ROOT = os.getenv('EXTERNAL_IMAGE_UPLOAD_ROOT') or os.path.join(
-    BASE_DIR, 'private_media', 'external_images'
-)
 EXTERNAL_IMAGE_UPLOAD_API_KEY = os.getenv('EXTERNAL_IMAGE_UPLOAD_API_KEY', '')
 EXTERNAL_IMAGE_UPLOAD_MAX_IMAGE_BYTES = int(os.getenv(
     'EXTERNAL_IMAGE_UPLOAD_MAX_IMAGE_BYTES', str(10 * 1024 * 1024)
@@ -390,9 +381,6 @@ PLAN_BILLING_ENABLED = os.getenv('PLAN_BILLING_ENABLED', 'false').lower() == 'tr
 
 # 内测套餐咨询入口。二维码存放在私有目录，只能通过登录后的鉴权接口读取。
 SERVICE_CONTACT_ENABLED = os.getenv('SERVICE_CONTACT_ENABLED', 'true').lower() == 'true'
-SERVICE_CONTACT_UPLOAD_ROOT = os.getenv('SERVICE_CONTACT_UPLOAD_ROOT') or os.path.join(
-    BASE_DIR, 'private_media', 'service_contact'
-)
 SERVICE_CONTACT_QR_MAX_BYTES = int(os.getenv(
     'SERVICE_CONTACT_QR_MAX_BYTES', str(2 * 1024 * 1024)
 ))

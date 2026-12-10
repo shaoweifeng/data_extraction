@@ -90,9 +90,14 @@ class RescreenExportTests(RescreenDeliveryFixture):
         import os
         self.review()
         live = self.start()
-        root = self.root / 'exports' / '.tmp'
-        root.mkdir(parents=True)
-        abandoned, active, unrelated = root/'job_999999_abandoned', root/f'job_{live.pk}_active', root/'unrelated'
+        from core.models import Task
+        from core.storage_layout import task_directory
+        abandoned_task = Task.objects.create(project=self.project, task_type='rescreen_export', status='failed')
+        root = task_directory(self.project.pk, abandoned_task.pk) / 'temporary'
+        live_root = task_directory(self.project.pk, live.task_id) / 'temporary'
+        root.mkdir(parents=True, exist_ok=True)
+        live_root.mkdir(parents=True, exist_ok=True)
+        abandoned, active, unrelated = root/'job_999999_abandoned', live_root/f'job_{live.pk}_active', root/'unrelated'
         for folder in (abandoned, active, unrelated):
             folder.mkdir()
             os.utime(folder, (1,1))

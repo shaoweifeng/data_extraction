@@ -1,10 +1,12 @@
 """Authenticated exports: asynchronous creation, project-isolated receipts and downloads."""
 from django.db import transaction
-from django.http import FileResponse
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from core.services.file_access import FileAccessPolicy
+from core.services.file_response import private_file_response
 from core.models import Project
 from core.rescreening.api.common import boundary, integer, paginated, project_for, visible
 from core.rescreening.api.import_views import _accepting_work, _key
@@ -58,22 +60,18 @@ def cancel(request, export_id):
     return Response({'ok': True, 'data': payload(job, service.fingerprint(job.project))})
 
 
-@api_view(['GET'])
+@api_view(['GET', 'HEAD'])
 @permission_classes([IsAuthenticated])
 @boundary
 def download(request, export_id):
     from core.rescreening.errors import RescreenError
-    job = visible(RescreenExport.objects.all(), request.user).get(pk=export_id)
+    job = FileAccessPolicy.project_resources(RescreenExport.objects.all(), request.user).get(pk=export_id)
     if job.status != 'completed' or not job.output:
         raise RescreenError('export_unavailable', '导出尚未完成或文件已过保留期，请重新生成。', status=410)
     try:
-        output = job.output.storage.open(job.output.name, 'rb')
-    except FileNotFoundError:
+        return private_file_response(request, job.output, filename=job.download_name)
+    except Http404:
         raise RescreenError('export_unavailable', '文件已不存在，请重新生成。', status=410)
-    response = FileResponse(output, as_attachment=True, filename=job.download_name)
-    response['Cache-Control'] = 'private, no-store'
-    response['X-Content-Type-Options'] = 'nosniff'
-    return response
 
 
 @api_view(['POST'])

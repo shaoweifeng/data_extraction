@@ -233,9 +233,8 @@ def process_export(job_id, *, expected_task_id=None, check_stop=lambda: False, p
         job.save(update_fields=['status'])
     stored = None
     try:
-        from core.rescreening.storage import PrivateRescreenExportStorage
-        temporary_root = Path(PrivateRescreenExportStorage().location) / '.tmp'
-        temporary_root.mkdir(parents=True, exist_ok=True)
+        from core.storage_layout import scratch_directory
+        temporary_root = scratch_directory(job.project_id, 'rescreening', task_id=job.task_id)
         with TemporaryDirectory(prefix=f'job_{job.pk}_', dir=temporary_root) as folder:
             path = Path(folder) / job.download_name
             last_reported = -1

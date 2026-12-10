@@ -141,6 +141,20 @@ class TaskSerializer(serializers.ModelSerializer):
         read_only_fields = ['status', 'celery_task_id', 'started_at', 'completed_at',
                             'created_at', 'updated_at']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.task_type == 'qa_chart' and data.get('result'):
+            from core.services.file_links import adapt_legacy_file_links
+            data['result'] = adapt_legacy_file_links(data['result'], instance.project_id)
+        metadata = data.get('log_metadata')
+        if isinstance(metadata, dict):
+            from core.services.file_links import public_log_metadata
+            metadata = public_log_metadata(metadata)
+            data['log_metadata'] = metadata
+            # Old reporters put metadata JSON in logs; do not leak the same paths there.
+            data['logs'] = json.dumps(metadata, ensure_ascii=False)
+        return data
+
     def get_progress_percentage(self, obj):
         """转换为百分比"""
         return round(obj.progress * 100, 2)

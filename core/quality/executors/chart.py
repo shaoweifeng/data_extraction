@@ -4,6 +4,7 @@ import base64
 from datetime import datetime
 
 from core.artifacts.types import ArtifactType
+from core.services.file_links import data_file_url
 from core.executors.step_handler import BaseStepHandler
 from core.executors.registry import register
 from core.models import ActivityLog
@@ -62,11 +63,11 @@ class QualityChartHandler(BaseStepHandler):
             payload['chart'].save(update_fields=['image_file'])
 
         payload['traffic_light_image'] = (
-            files[ArtifactType.QA_TRAFFIC_LIGHT_PNG].file.url
+            data_file_url(files[ArtifactType.QA_TRAFFIC_LIGHT_PNG], inline=True)
             if ArtifactType.QA_TRAFFIC_LIGHT_PNG in files else None
         )
         payload['proportion_image'] = (
-            files[ArtifactType.QA_PROPORTION_PNG].file.url
+            data_file_url(files[ArtifactType.QA_PROPORTION_PNG], inline=True)
             if ArtifactType.QA_PROPORTION_PNG in files else None
         )
         payload['image_url'] = payload['traffic_light_image']

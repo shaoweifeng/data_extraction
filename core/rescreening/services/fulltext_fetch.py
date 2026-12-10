@@ -20,7 +20,9 @@ def _download(candidate, item, job, budget, checkpoint):
         candidate.error_code = 'license_not_allowed'
         candidate.save(update_fields=['error_code'])
         return
-    with TemporaryFile() as temporary:
+    from core.storage_layout import scratch_directory
+    folder = scratch_directory(job.project_id, 'fulltext', task_id=job.task_id)
+    with TemporaryFile(dir=folder) as temporary:
         response = fetch_to(candidate.url, temporary, budget=budget,
             max_bytes=settings.QA_FULLTEXT_MAX_FILE_BYTES, pdf=True)
         temporary.seek(0)

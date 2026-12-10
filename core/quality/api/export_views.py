@@ -5,6 +5,8 @@ from django.http import HttpResponse
 from django.views.decorators.http import require_http_methods
 
 from core.models import QAChart
+from core.services.file_response import private_response_headers
+from core.services.file_links import data_file_url
 from core.quality.api.common import _get_project, _json_err, _json_ok, _validated_json
 from core.quality.api.serializers import QAExportInputSerializer
 
@@ -32,7 +34,8 @@ def export_excel(request):
         content,
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    private_response_headers(response, filename=filename,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     ActivityLog.objects.create(
         project=project,
         operation_type='qa_export_excel',
@@ -64,7 +67,7 @@ def export_status(request):
     return _json_ok({
         'has_chart':    True,
         'chart_id':     chart.id,
-        'image_url':    chart.image_file.file.url if chart.image_file else None,
-        'excel_url':    chart.excel_file.file.url if chart.excel_file else None,
+        'image_url':    data_file_url(chart.image_file, inline=True, project_id=project.pk),
+        'excel_url':    data_file_url(chart.excel_file, project_id=project.pk),
         'generated_at': chart.generated_at.isoformat() if chart.generated_at else None,
     })

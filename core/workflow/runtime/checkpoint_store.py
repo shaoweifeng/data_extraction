@@ -9,7 +9,7 @@ class CheckpointStore:
         self.path = Path(path)
 
     def save(self, checkpoint: Dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self.path.open('w', encoding='utf-8') as file_obj:
             json.dump(checkpoint, file_obj, indent=2, ensure_ascii=False)
 

@@ -30,8 +30,7 @@ class RescreeningTests(TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.override = override_settings(BASE_DIR=self.root, MEDIA_ROOT=self.root / 'media',
-            RESCREEN_IMPORT_UPLOAD_ROOT=self.root / 'imports', FULLTEXT_UPLOAD_ROOT=self.root / 'assets')
+        self.override = override_settings(BASE_DIR=self.root, MEDIA_ROOT=self.root / 'media')
         self.override.enable()
         self.addCleanup(self.override.disable)
         self.user = get_user_model().objects.create_user('rescreen-user', password='pw')

@@ -103,7 +103,7 @@ https://example.com/admin/   Django Admin，仅授权人员访问
 - [ ] 开启新版注册、强制邮箱验证和账户限流。
 - [ ] 检查 Session/CSRF Secure Cookie、CSRF 来源和 HSTS。
 - [ ] 限制 Admin 的网络入口和管理员账号，生产管理员使用独立强密码。
-- [ ] 对数据库、用户文件和 `FEEDBACK_UPLOAD_ROOT` 建立一致性备份。
+- [ ] 对数据库和 `PLATFORM_STORAGE_ROOT` 数据目录建立一致性备份。
 - [ ] 验证备份恢复、migration 前滚和应用回退流程。
 
 ### 3.5 第三方处理者与数据边界

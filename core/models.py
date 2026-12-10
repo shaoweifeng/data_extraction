@@ -297,16 +297,13 @@ class StageStep(models.Model):
 
 def data_file_upload_path(instance, filename):
     """文件上传路径"""
-    # 处理 project 可能为 None 的情况（在保存之前）
-    try:
-        project_id = instance.project.id if instance.project else 'unknown'
-    except:
-        project_id = 'unknown'
-
+    from core.storage_layout import STAGE_NAMES, component, generated_project_key
     stage_key = instance.stage.stage_key if instance.stage else 'general'
-    category = instance.data_category if hasattr(instance, 'data_category') else 'unknown'
-
-    return f"projects/project_{project_id}/stages/{stage_key}/{category}/{filename}"
+    feature = STAGE_NAMES.get(stage_key, component(stage_key.lower()))
+    category = {'input': 'imports', 'output': 'exports', 'intermediate': 'intermediate'}.get(instance.data_category, 'intermediate')
+    if feature == 'quality' and category == 'exports' and str(filename).lower().endswith(('.png', '.jpg', '.jpeg', '.svg')):
+        category = 'charts'
+    return generated_project_key(instance.project_id, feature, category, filename)
 
 
 class DataFile(models.Model):
@@ -474,7 +471,7 @@ def service_contact_qr_upload_path(instance, filename):
     """Use an opaque name so uploaded QR filenames never become public identifiers."""
     extension = os.path.splitext(filename or '')[1].lower()
     extension = extension if extension in {'.png', '.jpg', '.jpeg'} else '.png'
-    return f'qr/{uuid.uuid4().hex}{extension}'
+    return f'platform/service_contact/qr/{uuid.uuid4().hex}{extension}'
 
 
 class ServiceContactSetting(models.Model):
@@ -617,16 +614,24 @@ def ensure_user_profile(sender, instance, created, **kwargs):
 def delete_file_on_model_delete(sender, instance, **kwargs):
     """删除数据文件模型时同时删除物理文件"""
     if instance.file:
-        if os.path.isfile(instance.file.path):
-            os.remove(instance.file.path)
+        from django.db import transaction
+        from core.services.file_response import storage_file_name
+        from django.http import Http404
+        storage, name = instance.file.storage, instance.file.name
+        try:
+            storage_file_name(instance.file)
+        except Http404:
+            return
+        transaction.on_commit(lambda: storage.delete(name), using=kwargs.get('using'))
+
 
 
 @receiver(post_delete, sender=Project)
 def delete_project_directory(sender, instance, **kwargs):
     """删除项目时清理目录"""
-    project_dir = os.path.join(settings.MEDIA_ROOT, f"projects/project_{instance.id}")
-    if os.path.isdir(project_dir):
-        shutil.rmtree(project_dir, ignore_errors=True)
+    from core.services.project_service import cleanup_project_files
+    cleanup_project_files(instance)
+
 
 
 # ============================================================================

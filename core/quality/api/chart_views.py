@@ -6,6 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 
 from core.artifacts.types import ArtifactType
+from core.services.file_links import data_file_url
 from core.models import DataFile, QAChart, QAChartSettings, QAReference, Task
 from core.quality.api.common import _get_project, _json_err, _json_ok, _validated_json
 from core.quality.api.serializers import (
@@ -170,10 +171,10 @@ def chart_info(request):
         'quality_method': chart.quality_method,
         'chart_types':    chart.chart_types,
         'ref_ids':        chart.ref_ids,
-        'image_url':      traffic_file.file.url if traffic_file else None,
-        'traffic_light_image': traffic_file.file.url if traffic_file else None,
-        'proportion_image': proportion_file.file.url if proportion_file else None,
-        'excel_url':      chart.excel_file.file.url if chart.excel_file else None,
+        'image_url':      data_file_url(traffic_file or chart.image_file, inline=True, project_id=project.pk),
+        'traffic_light_image': data_file_url(traffic_file or chart.image_file, inline=True, project_id=project.pk),
+        'proportion_image': data_file_url(proportion_file, inline=True, project_id=project.pk),
+        'excel_url':      data_file_url(chart.excel_file, project_id=project.pk),
         'generated_at':   chart.generated_at.isoformat() if chart.generated_at else None,
         'task_id':        latest_task.id if latest_task else None,
         'task_status':    latest_task.status if latest_task else None,
