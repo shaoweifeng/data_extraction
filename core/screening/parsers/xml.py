@@ -6,6 +6,8 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Dict, Iterator
 
+from .common import custom_pmcid
+
 
 _MAX_XML_DEPTH = 128
 
@@ -79,7 +81,7 @@ def _normalize_endnote_record(rec, source_file: str, position: int) -> Dict:
         "issue": _first_text(rec, ["./number"]),
         "page": _first_text(rec, ["./pages"]),
         "date": date,
-        "pmcid": _first_text(rec, ["./custom2"]),
+        "pmcid": custom_pmcid(_first_text(rec, ["./custom2"])),
         "isbn": _first_text(rec, ["./isbn"]),
         "issn": _first_text(rec, ["./issn"]),
         "address": _first_text(rec, ["./auth-address"]),

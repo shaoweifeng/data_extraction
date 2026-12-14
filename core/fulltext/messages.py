@@ -1,5 +1,13 @@
 """Public lookup outcomes, independent from internal exception details."""
 MESSAGES = {
+    'title_match': '按题名匹配，请核对文献信息后再绑定。',
+    'title_ambiguous': '有多条同名记录，未采用推测的标识符。',
+    'source_rate_limited': '来源限流，已暂缓请求，请稍后重试。',
+    'source_forbidden': '来源拒绝访问，请检查授权。',
+    'source_not_found': '此来源未收录该条目。',
+    'network_timeout': '来源响应超时，可稍后重试。',
+    'network_failed': '无法连接来源或读取响应，可稍后重试。',
+    'dns_failed': '来源域名解析失败或超时。',
     'identifier_missing': '缺少 DOI / PMID，无法精确查找，请手动上传全文。',
     'doi_missing': '缺少 DOI，此来源无法查找。',
     'identifier_mismatch': '来源返回的文献标识符不一致，已忽略。',
@@ -8,7 +16,8 @@ MESSAGES = {
     'not_found': '未找到全文，可更换来源或手动上传。',
     'candidates_found': '已找到候选全文。',
     'email_not_configured': 'Unpaywall 联系邮箱未配置，已跳过。',
-    'license_not_allowed': '未确认可下载许可，仅提供来源链接，请自行查看或上传合法获取的 PDF。',
+    'already_downloaded': '该 PDF 已下载，请直接确认绑定。',
+    'license_not_allowed': '该来源的许可不在平台下载范围内，请查看来源页面或手动上传 PDF。',
     'input_changed': '文献已发生变更，请重新查找。',
     'http_error': '来源暂不可用或访问受限，请稍后重试。',
     'lookup_cancelled': '查找已停止。',

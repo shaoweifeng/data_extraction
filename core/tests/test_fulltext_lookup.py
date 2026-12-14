@@ -218,7 +218,25 @@ class FulltextLookupTests(SharedFulltextFixture):
         from core.fulltext.models import FulltextAsset
         self.assertEqual(FulltextAsset.objects.count(), 0)
 
-    def test_explicit_candidate_download_is_visible_in_its_new_job(self):
+    def test_rejected_download_never_creates_a_job_or_task(self):
+        original = self.start(mode='online')
+        original.status = 'completed'
+        original.save()
+        Task.objects.filter(pk=original.task_id).update(status='completed')
+        item = original.items.get()
+        tasks = Task.objects.count()
+        for license_code in ('cc by-nc-nd', ''):
+            candidate = FulltextCandidate.objects.create(item=item, **self.candidate(license=license_code))
+            result = self.client.post('/api/rescreening/lookups/start/', {'project_id': self.project.pk,
+                'mode': 'download', 'ids': [self.ref.pk], 'candidate_id': candidate.pk}, format='json')
+            self.assertEqual(result.status_code, 409, result.content)
+            self.assertEqual(result.data['code'], 'license_not_allowed')
+        self.assertEqual(FulltextLookupJob.objects.count(), 1)
+        self.assertEqual(Task.objects.count(), tasks)
+        rows = self.client.get(f'/api/rescreening/lookups/{original.pk}/items/').data['data']['items'][0]['candidates']
+        self.assertTrue(all(not row['can_download'] for row in rows))
+
+    def test_explicit_candidate_download_updates_original_without_another_visible_batch(self):
         original = self.start(mode='online')
         with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', return_value=([self.candidate()], '')),
               patch('core.rescreening.services.fulltext_fetch.unpaywall', return_value=([], ''))):
@@ -226,12 +244,80 @@ class FulltextLookupTests(SharedFulltextFixture):
         Task.objects.filter(pk=original.task_id).update(status='completed')
         candidate = original.items.get().candidates.get()
         download = self.start(mode='download', candidate_id=candidate.pk, idempotency_key='download')
+        batches = self.client.get('/api/rescreening/lookups/', {'project_id': self.project.pk, 'batches_only': 1})
+        self.assertEqual([job['id'] for job in batches.data['data']['items']], [original.pk])
+        rows = self.client.get(f'/api/rescreening/lookups/{original.pk}/items/').data['data']['items'][0]['candidates']
+        self.assertTrue(rows[0]['downloading'])
         body = make_pdf(text='DOI: 10.1234/study Confirmed full text')
         with patch('core.fulltext.network._open_pinned', return_value=(Mock(), FakeResponse(body))):
             process_lookup(download.pk)
         new_candidate = download.items.get().candidates.get()
         self.assertIsNotNone(new_candidate.asset_id)
         self.assertEqual(new_candidate.provenance['origin_candidate_id'], candidate.pk)
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.asset_id, new_candidate.asset_id)
+        self.assertEqual(candidate.status, 'downloaded')
+        Task.objects.filter(pk=download.task_id).update(status='completed')
+        with self.assertRaisesMessage(FulltextError, '已下载'):
+            self.start(mode='download', candidate_id=candidate.pk, idempotency_key='again')
+
+
+    @override_settings(FULLTEXT_UNPAYWALL_EMAIL='test@example.org')
+    def test_title_resolution_supplies_doi_to_unpaywall_without_changing_reference(self):
+        self.ref.doi = self.ref.pmid = self.ref.pmcid = ''
+        self.ref.title = 'A sufficiently specific research article title'
+        self.ref.save()
+        job = self.start(mode='online', download=True, auto_bind=True)
+        from core.fulltext.resolvers import crossref
+        responses = [{'message': {'items': [{'title': [self.ref.title], 'DOI': '10.1234/new'}]}},
+                     {'is_oa': True, 'doi': '10.1234/new', 'best_oa_location': {
+                         'url_for_landing_page': 'https://example.org/article?secret=123',
+                         'url_for_pdf': 'https://example.org/article.pdf', 'license': 'CC BY 4.0'}}]
+        with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', side_effect=FulltextError('network_timeout', 'x')),
+              patch('core.rescreening.services.fulltext_fetch.crossref', crossref),
+              patch('core.fulltext.resolvers.fetch_json', side_effect=responses) as fetch,
+              patch('core.fulltext.network._open_pinned', return_value=(Mock(), FakeResponse(
+                  make_pdf(text='DOI: 10.1234/new Study'))))):
+            process_lookup(job.pk)
+        self.assertIn('10.1234%2Fnew', fetch.call_args.args[0])
+        item = job.items.get()
+        self.assertEqual(item.status, 'found')
+        self.assertEqual(item.candidates.get().status, 'downloaded')
+        self.assertTrue(item.candidates.get().provenance['title_match'])
+        self.assertEqual(item.bibliography_snapshot['doi'], '')
+        self.ref.refresh_from_db()
+        self.assertFalse(self.ref.current_binding_id)
+        data = self.client.get(f'/api/rescreening/lookups/{job.pk}/items/').data['data']['items'][0]
+        self.assertEqual(data['article_links']['DOI 原文'], 'https://doi.org/10.1234/new')
+        self.assertEqual(data['article_links']['开放获取页面'], 'https://example.org/article')
+        self.assertNotIn('_links', data['resolver_messages'])
+
+    @override_settings(FULLTEXT_LOOKUP_MAX_REQUESTS=2, FULLTEXT_UNPAYWALL_EMAIL='test@example.org')
+    def test_small_batch_budget_preserves_a_request_for_next_document(self):
+        from core.rescreening.models import FulltextLookupItem
+        job = self.start(mode='online')
+        self.ref.pk = None
+        self.ref.source_key = 'budget-second'
+        self.ref.doi = '10.1234/second'
+        self.ref.save()
+        FulltextLookupItem.objects.create(job=job, reference=self.ref, input_version=self.ref.input_version,
+                                          bibliography_snapshot={'doi': self.ref.doi})
+        with patch('core.fulltext.network._open_pinned', side_effect=lambda *a, **kw: (
+                Mock(), FakeResponse(b'{"is_oa": false}'))) as opened:
+            process_lookup(job.pk)
+        self.assertEqual(opened.call_count, 2)
+        self.assertIn('second', opened.call_args.args[0])
+        self.assertEqual(job.items.filter(status='processing').count(), 0)
+
+    def test_source_failure_keeps_article_link_without_fake_pdf_candidate(self):
+        job = self.start(mode='online')
+        with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', side_effect=FulltextError('network_failed', 'x')),
+              patch('core.rescreening.services.fulltext_fetch.unpaywall', return_value=([], 'not_open_access'))):
+            process_lookup(job.pk)
+        data = self.client.get(f'/api/rescreening/lookups/{job.pk}/items/').data['data']['items'][0]
+        self.assertEqual(data['article_links']['DOI 原文'], 'https://doi.org/10.1234/study')
+        self.assertEqual(data['status'], 'failed')
+        self.assertEqual(data['candidates'], [])
 
 
 class AdditionalResolverTests(SharedFulltextFixture):
@@ -267,3 +353,25 @@ class AdditionalResolverTests(SharedFulltextFixture):
         for resolver in (semantic_scholar, crossref):
             self.assertEqual(resolver({}, budget=self.budget(), max_json_bytes=10000, limit=5)[0], [])
         fetch.assert_not_called()
+
+    @patch('core.fulltext.resolvers.fetch_json')
+    def test_ambiguous_titles_and_wrong_year_do_not_resolve(self, fetch):
+        from core.fulltext.resolvers import crossref
+        ref = {'title': 'A study of multiple title matches', 'publication_year': '2021'}
+        for years in ([2020], [2021, 2021]):
+            fetch.return_value = {'message': {'items': [
+                {'title': [ref['title']], 'DOI': f'10.1234/{i}', 'published': {'date-parts': [[year]]}}
+                for i, year in enumerate(years)]}}
+            self.assertFalse(crossref(ref, budget=self.budget(), max_json_bytes=5000, limit=5)[0])
+            self.assertNotIn('doi', ref)
+
+    def test_links_and_licenses(self):
+        from core.fulltext.discovery import article_links
+        from core.fulltext.resolvers import normalized_license
+        from core.screening.parsers.common import custom_pmcid
+        self.assertEqual(custom_pmcid('Selleck'), '')
+        self.assertEqual(custom_pmcid('pmc123'), 'PMC123')
+        self.assertEqual(article_links({'pmcid': 'Selleck', 'url': 'javascript:bad'}), {})
+        self.assertEqual(normalized_license('CC BY-NC-ND 4.0'), 'cc-by-nc-nd')
+        self.assertEqual(normalized_license('CC BY 4.0'), 'cc-by')
+        self.assertNotEqual(normalized_license('https://badcreativecommons.org/licenses/by/4.0/'), 'cc-by')

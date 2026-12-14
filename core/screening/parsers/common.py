@@ -1,5 +1,6 @@
 """Shared parser contracts."""
 
+import re
 from typing import Any, Dict, Iterable, List, TypedDict
 
 
@@ -50,3 +51,9 @@ class ReferenceRecord(TypedDict, total=False):
 
 ParserResult = List[Dict[str, Any]]
 ReferenceRecordStream = Iterable[ReferenceRecord]
+
+
+def custom_pmcid(value):
+    """EndNote custom2 may also contain manufacturer or affiliation text."""
+    value = str(value or '').strip().upper()
+    return value if re.fullmatch(r'PMC[0-9]{1,12}', value) else ''

@@ -4,6 +4,8 @@ import os
 import re
 from typing import Dict, Iterator
 
+from .common import custom_pmcid
+
 from .enw import _detect_text_encoding
 
 try:
@@ -98,7 +100,7 @@ def _normalize_ris_entry(entry: Dict, file_path: str, position: int) -> Dict:
         'date': first_value(entry, ['date', 'publication_date', 'DA', 'Y1']),
         'doi': doi,
         'pmid': pmid,
-        'pmcid': first_value(entry, ['pmcid', 'PMCID', 'custom2', 'C2']),
+        'pmcid': first_value(entry, ['pmcid', 'PMCID']) or custom_pmcid(first_value(entry, ['custom2', 'C2'])),
         'isbn': first_value(entry, ['isbn', 'ISBN']) or isbn,
         'issn': issn,
         'abstract': entry.get('abstract'),

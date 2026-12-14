@@ -434,12 +434,11 @@ function search() {
 .ref-table {
   table-layout: fixed;
 }
-.reference-list--fulltext .ref-table th:first-child { width: auto; }
-.reference-list--fulltext .ref-table th:nth-child(2) { width: 105px; }
-.reference-list--fulltext .ref-table th:last-child { width: 310px; text-align: right !important; }
-.reference-list--fulltext .op-cell { text-align: right !important; }
-.reference-list--fulltext .fulltext-row-actions { justify-content: flex-end; flex-wrap: wrap; }
-.reference-list--fulltext .ref-table { min-width: 800px; }
+.reference-list--fulltext .ref-table th:first-child { width: 70%; }
+.reference-list--fulltext .ref-table th:nth-child(2) { width: 10%; }
+.reference-list--fulltext .ref-table th:last-child { width: 20%; }
+.reference-list--fulltext .fulltext-row-actions { justify-content: center; flex-wrap: wrap; }
+.reference-list--fulltext .ref-table { min-width: 1000px; }
 .ref-table th:first-child {
   width: 65%;
 }

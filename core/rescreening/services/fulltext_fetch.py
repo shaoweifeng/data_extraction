@@ -1,9 +1,11 @@
 """Sequential lookup/download runner with bounded budgets and stop checkpoints."""
+from time import monotonic
 from tempfile import TemporaryFile
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
+from core.fulltext.discovery import article_links, identifiers
 from core.fulltext.errors import FulltextError
 from core.fulltext.matching import local_candidates, match_asset
 from core.fulltext.network import NetworkBudget, fetch_to
@@ -13,11 +15,15 @@ from core.fulltext.processing import process_asset
 from core.models import Project
 from core.rescreening.models import FulltextLookupJob, FulltextCandidate, RescreenReference
 from core.rescreening.services.fulltext_binding import bind_fulltext
+from core.rescreening.services.fulltext_lookup import download_blocker
 
 
 def _download(candidate, item, job, budget, checkpoint):
-    if candidate.license not in job.settings_snapshot['allowed_licenses']:
-        candidate.error_code = 'license_not_allowed'
+    blocker = download_blocker(candidate, job.settings_snapshot['allowed_licenses'])
+    if blocker:
+        if job.mode == 'download':
+            raise FulltextError(blocker, '无法下载该候选。')
+        candidate.error_code = blocker
         candidate.save(update_fields=['error_code'])
         return
     from core.storage_layout import scratch_directory
@@ -48,6 +54,74 @@ def _stopped(job):
     return not FulltextLookupJob.objects.filter(pk=job.pk, task_id=job.task_id, status='running').exists()
 
 
+SOURCE_ERRORS = {'source_rate_limited', 'network_timeout', 'network_failed', 'dns_failed',
+                 'http_error', 'source_forbidden', 'invalid_metadata', 'request_budget_exceeded',
+                 'download_budget_exceeded', 'response_too_large', 'encoded_response', 'unsafe_address'}
+
+
+def _online(item, snapshot, budget, cooldown):
+    reference = dict(item.bibliography_snapshot)
+    reference.update(identifiers(reference))
+    original = identifiers(reference)
+    links, rows = {}, {}
+    sources = {
+        'unpaywall': (unpaywall, {'email': settings.FULLTEXT_UNPAYWALL_EMAIL, 'links': links}),
+        'europe_pmc': (europe_pmc, {'links': links}),
+        'crossref': (crossref, {'links': links}),
+        'semantic_scholar': (semantic_scholar, {}),
+    }
+    # Resolve missing identifiers before asking DOI-only providers.
+    if original['doi']:
+        order = list(sources)
+    elif original['pmid'] or original['pmcid']:
+        order = ['europe_pmc', 'crossref', 'unpaywall', 'semantic_scholar']
+    else:
+        order = ['crossref', 'europe_pmc', 'unpaywall', 'semantic_scholar']
+    title_match = False
+    limit = snapshot['max_candidates']
+    for name in order:
+        if name not in snapshot.get('sources', ['europe_pmc', 'unpaywall']):
+            continue
+        if cooldown.get(name, 0) > monotonic():
+            item.resolver_notes[name] = 'source_rate_limited'
+            continue
+        resolver, extra = sources[name]
+        by_title = (name == 'crossref' and not reference['doi']) or (
+            name == 'europe_pmc' and not any(identifiers(reference).values()))
+        try:
+            found, note = resolver(reference, budget=budget, max_json_bytes=snapshot['max_json_bytes'],
+                                   limit=limit, **extra)
+        except FulltextError as exc:
+            if exc.code == 'lookup_cancelled':
+                raise
+            item.resolver_notes[name] = exc.code
+            if exc.code == 'source_rate_limited':
+                cooldown[name] = monotonic() + 60
+            if exc.code in ('request_budget_exceeded', 'download_budget_exceeded'):
+                break
+            continue
+        if by_title and (found or identifiers(reference) != original or links):
+            title_match = True
+        item.resolver_notes[name] = note or ('candidates_found' if found else 'no_pdf_link')
+        for row in found[:limit]:
+            if title_match:
+                row['confidence'] = 'title'
+                row['provenance']['title_match'] = True
+            previous = rows.get(row['url'])
+            if not previous or (not previous['license'] and row['license']):
+                rows[row['url']] = row
+        # Keep a request for downloading a licensed result in a tight batch.
+        if (snapshot['download'] and budget.max_requests - budget.requests <= 1
+                and any(r['license'] in snapshot['allowed_licenses'] for r in rows.values())):
+            break
+    if title_match:
+        item.resolver_notes['title'] = 'title_match'
+    if links or identifiers(reference) != original:
+        item.resolver_notes['_links'] = article_links(reference, links)
+    ranked = sorted(rows.values(), key=lambda r: r['license'] not in snapshot['allowed_licenses'])
+    return [FulltextCandidate.objects.create(item=item, **row) for row in ranked[:limit]]
+
+
 def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=None):
     with transaction.atomic():
         job = FulltextLookupJob.objects.select_for_update().select_related('project', 'created_by').get(pk=job_id)
@@ -74,6 +148,7 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
             progress(job.processed_count, total)
     try:
         total = job.items.count()
+        cooldown = {}
         for item in job.items.select_related('reference__project', 'selected_candidate').order_by('pk').iterator(chunk_size=50):
             checkpoint(budget)
             ref = item.reference
@@ -84,6 +159,11 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
                 continue
             item.status = 'processing'
             item.save(update_fields=['status'])
+            # Reserve at least one metadata attempt per remaining document.
+            remaining_items = total - job.processed_count - 1
+            available = snapshot['max_requests'] - budget.requests
+            budget.max_requests = min(snapshot['max_requests'],
+                                      budget.requests + max(1, available - remaining_items))
             candidates = []
             try:
                 if job.mode == 'download':
@@ -93,39 +173,21 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
                         candidates.append(FulltextCandidate.objects.create(item=item, asset=asset,
                             source='local', confidence=match_asset(item.bibliography_snapshot, asset), title=asset.original_filename))
                     if job.mode == 'online' and not candidates:
-                        for name, resolver, extra in (('europe_pmc', europe_pmc, {}),
-                                ('unpaywall', unpaywall, {'email': settings.FULLTEXT_UNPAYWALL_EMAIL}),
-                                ('semantic_scholar', semantic_scholar, {}), ('crossref', crossref, {})):
-                            if name not in snapshot.get('sources', ['europe_pmc', 'unpaywall']):
-                                continue
-                            checkpoint(budget)
-                            remaining = snapshot['max_candidates']-len(candidates)
-                            if remaining <= 0:
-                                break
-                            try:
-                                found, note = resolver(item.bibliography_snapshot, budget=budget,
-                                    max_json_bytes=snapshot['max_json_bytes'], limit=remaining, **extra)
-                                item.resolver_notes[name] = note or ('candidates_found' if found else 'not_found')
-                                seen = {candidate.url for candidate in candidates}
-                                for candidate_data in found[:remaining]:
-                                    if candidate_data['url'] not in seen:
-                                        candidates.append(FulltextCandidate.objects.create(item=item, **candidate_data))
-                                        seen.add(candidate_data['url'])
-                            except FulltextError as exc:
-                                if exc.code in ('lookup_cancelled', 'request_budget_exceeded', 'download_budget_exceeded'):
-                                    raise
-                                item.resolver_notes[name] = exc.code
+                        candidates = _online(item, snapshot, budget, cooldown)
                 for candidate in candidates:
                     if snapshot['download'] and candidate.url and not candidate.asset_id:
                         try:
                             _download(candidate, item, job, budget, checkpoint)
                         except FulltextError as exc:
-                            if exc.code in ('lookup_cancelled', 'request_budget_exceeded', 'download_budget_exceeded'):
+                            if exc.code == 'lookup_cancelled':
                                 raise
                             candidate.status, candidate.error_code = 'failed', exc.code
                             candidate.save(update_fields=['status', 'error_code'])
                 strong = [candidate for candidate in candidates if candidate.asset_id and candidate.confidence == 'identifier']
-                if snapshot['auto_bind'] and len(strong) == 1 and len(candidates) == 1 and not ref.current_binding_id:
+                # A link alone is not a competing PDF. Multiple actual files still require review.
+                files = {c.asset_id for c in candidates if c.asset_id}
+                if (snapshot['auto_bind'] and len(strong) == 1 and len(files) == 1
+                        and not ref.current_binding_id and not strong[0].provenance.get('title_match')):
                     checkpoint(budget)
                     bind_fulltext(reference=ref, asset=strong[0].asset, user=job.created_by,
                         expected_version=item.input_version, source=strong[0].source,
@@ -137,10 +199,31 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
                     item.status = ('failed' if all(candidate.status == 'failed' for candidate in candidates) else 'found') if candidates else 'not_found'
                     if item.status == 'failed':
                         item.error_code = candidates[0].error_code
+                    elif not candidates:
+                        errors = [code for name, code in item.resolver_notes.items()
+                                  if name != '_links' and code in SOURCE_ERRORS]
+                        if errors:
+                            item.status, item.error_code = 'failed', errors[0]
             except FulltextError as exc:
-                if exc.code in ('lookup_cancelled', 'request_budget_exceeded', 'download_budget_exceeded'):
+                if exc.code == 'lookup_cancelled':
                     raise
                 item.status, item.error_code = 'failed', exc.code
+            # Keep the scheduled download auditable, but surface its outcome on the original row.
+            if job.mode == 'download' and snapshot.get('origin_candidate_id') and candidates:
+                result = candidates[0]
+                with transaction.atomic():
+                    origin = FulltextCandidate.objects.select_for_update().filter(
+                        pk=snapshot['origin_candidate_id'], item__reference_id=item.reference_id,
+                        item__input_version=item.input_version, asset__isnull=True).first()
+                    if origin:
+                        origin.asset_id = result.asset_id
+                        origin.status = result.status
+                        origin.confidence = result.confidence
+                        origin.error_code = result.error_code or item.error_code
+                        origin.save(update_fields=['asset', 'status', 'confidence', 'error_code'])
+                        if origin.asset_id:
+                            origin.item.status, origin.item.error_code = item.status, ''
+                            origin.item.save(update_fields=['status', 'error_code'])
             item.save(update_fields=['status', 'error_code', 'resolver_notes'])
             advance(total)
         checkpoint(budget)

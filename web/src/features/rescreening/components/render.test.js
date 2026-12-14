@@ -66,6 +66,48 @@ function workspace() {
 const render = (component, ws, props = {}) =>
   renderToString(createSSRApp(component, props).provide('rescreen', ws))
 describe('rescreen component visibility and layout contracts', () => {
+  it('shows batch progress while keeping per-reference lookup details collapsed', async () => {
+    const ws = workspace()
+    ws.state.lookupId = 6
+    ws.state.lookups.items = [{ id: 6, status: 'running', processed: 4, total: 10,
+      counts: { bound: 2, found: 1, not_found: 1 }, mode: 'online' }]
+    ws.state.lookupItems.items = [{ id: 9, reference_id: 1, title: '文献查找示例',
+      status: 'not_found', candidates: [], article_links: { 'DOI 原文': 'https://doi.org/10.1234/test' }, resolver_messages: { crossref: '未找到' } }]
+    const html = await render(RescreenFulltext, ws)
+    expect(html).toContain('批次 6 查找进度')
+    expect(html).toContain('value="4" max="10"')
+    expect(html).toContain('40%')
+    expect(html).toContain('lookup-item-summary')
+    const details = html.match(/<details[^>]*class="lookup-item"[^>]*>/)?.[0]
+    expect(details).toBeTruthy()
+    expect(details).not.toContain(' open')
+    expect(html).toContain('文献查找示例')
+    const results = html.slice(html.indexOf('class="lookup-results"'))
+    expect(results.match(/class="rs-pagination"/g)).toHaveLength(1)
+    expect(results).toContain('选择查找批次')
+    expect(results).toContain('DOI 原文')
+    expect(results).toContain('href="https://doi.org/10.1234/test"')
+    expect(results).toContain('有 PDF 候选')
+    expect(results).toMatch(/lookup-status--not_found[^>]*>无 PDF 候选</)
+    expect(results).not.toContain('仅有链接')
+    expect(results).not.toContain('当前批次')
+  })
+  it('keeps restricted PDF links visible without offering an ineffective download', async () => {
+    const ws = workspace()
+    ws.state.lookupId = 7
+    ws.state.lookupItems.items = [{ id: 1, title: 'Study', status: 'found', candidates: [
+      { id: 1, license: 'cc by-nc-nd', can_download: false, error_code: 'license_not_allowed',
+        url: 'https://example.org/paper', source: 'europe_pmc', status: 'offered' },
+    ] }]
+    const html = await render(RescreenFulltext, ws)
+    expect(html).toMatch(/lookup-status--found[^>]*>有 PDF 候选</)
+    expect(html).not.toContain('仅有链接')
+    expect(html).toContain('仅供查看')
+    expect(html).toContain('查看来源页面')
+    expect(html).not.toContain('下载 PDF 到项目')
+    ws.state.lookupItems.items[0].candidates = [{ id: 2, license: 'cc-by', can_download: true }]
+    expect(await render(RescreenFulltext, ws)).toContain('下载 PDF 到项目')
+  })
   it('restores the source branch upload tabs and keeps paginated import history', async () => {
     const ws = workspace()
     ws.state.info.import_mode = 'screening'

@@ -182,7 +182,7 @@ export function createRescreenWorkspace(api = defaultApi) {
     size = state.lookups.page_size,
   ) =>
     resource('lookups', () =>
-      api.lookups(state.projectId, { page, page_size: size, reference_id: state.lookupReferenceId || undefined }),
+      api.lookups(state.projectId, { batches_only: 1, page, page_size: size, reference_id: state.lookupReferenceId || undefined }),
     )
   const loadRuns = (page = state.runs.page, size = state.runs.page_size) =>
     resource('runs', () => api.runs(state.projectId, { page, page_size: size }))

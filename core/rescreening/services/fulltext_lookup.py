@@ -7,13 +7,25 @@ from django.db.models import Sum
 from django.utils import timezone
 from core.bibliography import bibliography_snapshot
 from core.fulltext.errors import FulltextError
-from core.fulltext.resolvers import LOOKUP_SOURCES
+from core.fulltext.resolvers import LOOKUP_SOURCES, normalized_license
+from core.fulltext.messages import lookup_message
 from core.models import Project, ProjectStage
 from core.rescreening.models import (FulltextLookupJob, FulltextLookupItem, FulltextCandidate,
     RescreenReference, RescreenCorpus)
 from core.rescreening.services.imports import _require_idle, _require_project
 from core.rescreening.services.source import digest
 from core.workflow.services.task_launcher import create_step_task, dispatch_step_task
+
+
+def download_blocker(candidate, allowed_licenses):
+    if candidate.asset_id:
+        return 'already_downloaded'
+    if not candidate.url:
+        return 'candidate_not_found'
+    license_code = normalized_license(candidate.license)
+    if not license_code or license_code not in allowed_licenses:
+        return 'license_not_allowed'
+    return ''
 
 
 def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, auto_bind=False, candidate_id=None, manual_url=''):
@@ -58,6 +70,9 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
                 raise FulltextError('candidate_not_found', '可下载候选不存在。', status=404)
             if candidate.item.input_version != refs[0].input_version:
                 raise FulltextError('input_changed', '候选对应的文献已变化，请重新查找。', status=409)
+            blocker = download_blocker(candidate, settings.FULLTEXT_ALLOWED_LICENSES)
+            if blocker:
+                raise FulltextError(blocker, lookup_message(blocker), status=409)
         midnight = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
         today_bytes = FulltextLookupJob.objects.filter(project__owner=project.owner,
             created_at__gte=midnight).aggregate(total=Sum('received_bytes'))['total'] or 0
@@ -68,6 +83,7 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
         job = FulltextLookupJob.objects.create(project=project, created_by=user, mode=mode,
             idempotency_key=idempotency_key, request_hash=request_hash, input_revision=corpus.revision,
             settings_snapshot={'sources': list(LOOKUP_SOURCES),
+                **({'origin_candidate_id': candidate.pk} if candidate else {}),
                 'max_requests': settings.FULLTEXT_LOOKUP_MAX_REQUESTS,
                 'max_bytes': max(0, budget), 'timeout': settings.FULLTEXT_LOOKUP_TIMEOUT,
                 'total_seconds': settings.FULLTEXT_LOOKUP_DOWNLOAD_SECONDS,
@@ -82,7 +98,7 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
         if mode == 'download':
             item = job.items.get()
             clone = FulltextCandidate.objects.create(item=item, asset=candidate.asset,
-                source=candidate.source, url=candidate.url, license=candidate.license,
+                source=candidate.source, url=candidate.url, license=normalized_license(candidate.license),
                 title=candidate.title, doi=candidate.doi, pmid=candidate.pmid, confidence=candidate.confidence,
                 provenance={**candidate.provenance, 'origin_candidate_id': candidate.pk})
             item.selected_candidate = clone
@@ -126,4 +142,6 @@ def confirm_candidate(*, candidate, user, expected_version):
         provenance={'candidate_id': candidate.pk, 'license': candidate.license, 'url': candidate.url})
     candidate.status = 'bound'
     candidate.save(update_fields=['status'])
+    candidate.item.status = 'bound'
+    candidate.item.save(update_fields=['status'])
     return ref

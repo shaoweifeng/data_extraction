@@ -77,6 +77,7 @@ def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=Non
     port = 443 if parsed.scheme == 'https' else 80
     addresses = public_addresses(parsed.hostname, port, timeout)
     connection = None
+    timed_out = False
     for index, address in enumerate(addresses):
         if index and budget:
             budget.check()
@@ -94,8 +95,11 @@ def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=Non
                          'Accept': 'application/json, application/pdf, application/octet-stream;q=0.8',
                          **(request_headers or {})})
             return connection, connection.getresponse()
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as exc:
+            timed_out |= isinstance(exc, TimeoutError)
             connection.close()
+    if timed_out:
+        raise FulltextError('network_timeout', '全文来源未及时响应。')
     raise FulltextError('network_failed', '全文来源连接失败。')
 
 
@@ -119,7 +123,7 @@ class NetworkBudget:
             raise FulltextError('download_budget_exceeded', '全文查找下载预算已用完。')
 
 
-def fetch_to(url, target, *, budget, max_bytes, pdf=False):
+def fetch_to(url, target, *, budget, max_bytes, pdf=False, semantic_key=""):
     """Write at most max_bytes (and remaining task bytes) to a caller-owned temporary file."""
     url = checked_url(url)
     deadline = time.monotonic() + budget.total_seconds
@@ -131,7 +135,11 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False):
             if remaining <= 0:
                 raise FulltextError('network_timeout', '全文获取超过总超时。')
             budget.requests += 1
-            connection, response = _open_pinned(url, timeout=min(budget.timeout, remaining), deadline=deadline, budget=budget)
+            headers = {}
+            if semantic_key and hop == 0 and url.startswith('https://api.semanticscholar.org/graph/v1/'):
+                headers['x-api-key'] = semantic_key
+            connection, response = _open_pinned(url, timeout=min(budget.timeout, remaining),
+                deadline=deadline, budget=budget, request_headers=headers)
             try:
                 if response.status in (301, 302, 303, 307, 308):
                     if hop == budget.max_redirects or not response.getheader('Location'):
@@ -139,7 +147,9 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False):
                     url = checked_url(urljoin(url, response.getheader('Location')))
                     continue
                 if response.status != 200:
-                    raise FulltextError('http_error', f'全文来源返回 HTTP {response.status}。')
+                    code = {429: 'source_rate_limited', 404: 'source_not_found',
+                            403: 'source_forbidden', 401: 'source_forbidden'}.get(response.status, 'http_error')
+                    raise FulltextError(code, f'全文来源返回 HTTP {response.status}。')
                 if response.getheader('Content-Encoding', 'identity').lower() not in ('identity', ''):
                     raise FulltextError('encoded_response', '拒绝压缩的全文网络响应。')
                 declared = response.getheader('Content-Length')
@@ -192,6 +202,8 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False):
                 response.close()
                 connection.close()
         raise FulltextError('too_many_redirects', '全文来源重定向次数过多。')
+    except TimeoutError as exc:
+        raise FulltextError('network_timeout', '全文读取超时。') from exc
     except (OSError, http.client.HTTPException) as exc:
         raise FulltextError('network_failed', '全文来源连接或读取失败。') from exc
     finally:
@@ -199,10 +211,10 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False):
             budget.checkpoint(budget)
 
 
-def fetch_json(url, *, budget, max_bytes):
+def fetch_json(url, *, budget, max_bytes, semantic_key=""):
     from io import BytesIO
     output = BytesIO()
-    fetch_to(url, output, budget=budget, max_bytes=max_bytes)
+    fetch_to(url, output, budget=budget, max_bytes=max_bytes, semantic_key=semantic_key)
     try:
         payload = json.loads(output.getvalue())
     except (ValueError, UnicodeError):

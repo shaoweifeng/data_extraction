@@ -5,6 +5,7 @@ from django.db.models import Count
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from core.fulltext.discovery import article_links
 from core.fulltext.api import asset_payload, boolean
 from core.fulltext.models import FulltextAsset
 from core.fulltext.messages import lookup_message
@@ -12,7 +13,7 @@ from core.rescreening.api.common import boundary, integer, paginated, project_fo
 from core.rescreening.api.import_views import _key, _accepting_work
 from core.rescreening.models import RescreenReference, FulltextLookupJob, FulltextLookupItem, FulltextCandidate
 from core.rescreening.services.fulltext_binding import bind_fulltext
-from core.rescreening.services.fulltext_lookup import start_lookup, confirm_candidate
+from core.rescreening.services.fulltext_lookup import start_lookup, confirm_candidate, download_blocker
 
 
 def job_payload(job):
@@ -23,13 +24,20 @@ def job_payload(job):
         created_at=job.created_at, finished_at=job.finished_at)
 
 
-def candidate_payload(candidate):
+def candidate_payload(candidate, downloading_id=None):
     parsed = urlsplit(candidate.url)
     # Signed URLs and third-party request credentials remain server-side.
     public_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', '')) if candidate.url else ''
+    blocker = download_blocker(candidate, settings.FULLTEXT_ALLOWED_LICENSES)
+    error = candidate.error_code
+    if error == 'license_not_allowed' and not blocker:
+        error = ''
+    if blocker == 'license_not_allowed' and candidate.source != 'manual_link':
+        error = blocker
     return dict(id=candidate.pk, asset_id=candidate.asset_id, source=candidate.source, url=public_url,
+        can_download=not blocker and candidate.pk != downloading_id, downloading=candidate.pk == downloading_id,
         license=candidate.license, title=candidate.title, confidence=candidate.confidence,
-        status=candidate.status, error_code=candidate.error_code, error_message=lookup_message(candidate.error_code))
+        status=candidate.status, error_code=error, error_message=lookup_message(error))
 
 
 @api_view(['GET', 'POST'])
@@ -71,6 +79,9 @@ def start(request):
 @boundary
 def jobs(request):
     queryset = FulltextLookupJob.objects.filter(project=project_for(request)).order_by('-pk')
+    if request.query_params.get('batches_only') == '1':
+        queryset = queryset.exclude(mode='download', settings_snapshot__has_key='origin_candidate_id')
+        queryset = queryset.exclude(mode='download', status='completed', request_count=0)
     if request.query_params.get('reference_id'):
         queryset = queryset.filter(items__reference_id=integer(request.query_params['reference_id'], 'reference_id')).distinct()
     return Response({'ok': True, 'data': paginated(queryset, request, job_payload)})
@@ -92,13 +103,18 @@ def items(request, job_id):
     queryset = job.items.prefetch_related('candidates').order_by('pk')
     if request.query_params.get('reference_id'):
         queryset = queryset.filter(reference_id=integer(request.query_params['reference_id'], 'reference_id'))
+    downloading_id = FulltextLookupJob.objects.filter(project_id=job.project_id, mode='download',
+        status__in=FulltextLookupJob.ACTIVE_STATUSES).values_list('settings_snapshot__origin_candidate_id', flat=True).first()
     def serialize(item):
+        notes = dict(item.resolver_notes)
+        extra = notes.pop('_links', {})
+        links = article_links(item.bibliography_snapshot, extra) if job.mode == 'online' else {}
         return dict(id=item.pk, reference_id=item.reference_id, input_version=item.input_version,
             title=item.bibliography_snapshot.get('title') or f'文献 #{item.reference_id}',
             status=item.status, error_code=item.error_code, error_message=lookup_message(item.error_code),
-            resolver_notes=item.resolver_notes,
-            resolver_messages={name: lookup_message(code) for name, code in item.resolver_notes.items()},
-            candidates=[candidate_payload(row) for row in item.candidates.all()])
+            article_links=links, resolver_notes=notes,
+            resolver_messages={name: lookup_message(code) for name, code in notes.items()},
+            candidates=[candidate_payload(row, downloading_id) for row in item.candidates.all()])
     return Response({'ok': True, 'data': paginated(queryset, request, serialize)})
 
 

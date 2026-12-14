@@ -89,3 +89,19 @@ class FulltextNetworkTests(SimpleTestCase):
             raise FulltextError('lookup_cancelled', 'stopped')
         with self.assertRaisesMessage(FulltextError, 'stopped'):
             fetch_to('https://source.example/pdf', BytesIO(), budget=budget(checkpoint=cancelled), max_bytes=1000)
+
+    def test_api_key_is_not_forwarded_to_redirect_target(self):
+        responses = [(Mock(), FakeResponse(status=302, headers={'Location': 'https://other.example/result'})),
+                     (Mock(), FakeResponse(b'{}'))]
+        with patch('core.fulltext.network._open_pinned', side_effect=responses) as opened:
+            fetch_json('https://api.semanticscholar.org/graph/v1/paper/123', budget=budget(),
+                       max_bytes=500, semantic_key='test-secret')
+        self.assertEqual(opened.call_args_list[0].kwargs['request_headers'], {'x-api-key': 'test-secret'})
+        self.assertEqual(opened.call_args_list[1].kwargs['request_headers'], {})
+
+    def test_rate_limit_is_distinct_from_not_found(self):
+        for status, code in [(429, 'source_rate_limited'), (404, 'source_not_found')]:
+            with patch('core.fulltext.network._open_pinned', return_value=(Mock(), FakeResponse(status=status))):
+                with self.assertRaises(FulltextError) as caught:
+                    fetch_json('https://example.org', budget=budget(), max_bytes=500)
+                self.assertEqual(caught.exception.code, code)
