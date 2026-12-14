@@ -123,6 +123,24 @@ class RescreenWorkspaceTests(SharedFulltextFixture):
         self.assertEqual(self.client.get(url, {'project_id': self.project.pk}).status_code, 403)
         self.assertEqual(self.client.get(f'/api/rescreening/references/{self.ref.pk}/review/').status_code, 404)
 
+    def test_selection_identifiers_cover_all_pages_and_keep_filters_and_permissions(self):
+        from core.rescreening.models import RescreenReference
+        refs = [RescreenReference.objects.create(
+            project=self.project, corpus=self.ref.corpus, import_batch=self.ref.import_batch,
+            introduced_revision=self.ref.introduced_revision,
+            source_key=f'selection:{index}', title=f'Selection article {index}',
+        ) for index in range(3)]
+        url = '/api/rescreening/workspace/references/'
+        params = {'project_id': self.project.pk, 'q': 'Selection', 'ids_only': '1', 'page_size': 1}
+        response = self.client.get(url, params)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['data'], [row.pk for row in refs])
+        refs[0].removed_revision = self.ref.introduced_revision + 1
+        refs[0].save(update_fields=['removed_revision'])
+        self.assertEqual(self.client.get(url, params).data['data'], [row.pk for row in refs[1:]])
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(url, params).status_code, 403)
+
     def test_review_tabs_use_global_counts_and_sql_filters(self):
         self.config()
         suggestion = self.suggestion()

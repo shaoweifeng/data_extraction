@@ -98,6 +98,9 @@ def references(request):
         if status not in filters:
             raise RescreenError('invalid_status', '无效的列表筛选条件。')
         queryset = queryset.filter(filters[status])
+    if request.query_params.get('ids_only') == '1':
+        # Cross-page selection needs identifiers, not full bibliography/PDF data.
+        return Response({'ok': True, 'data': list(queryset.order_by('pk').values_list('pk', flat=True))})
     return Response({'ok': True, 'data': paginated(queryset.order_by('pk'), request, service.reference_payload)})
 
 

@@ -472,7 +472,7 @@ def transactions(request):
             "total_pages": 0, "results": [],
         })
 
-    qs = CreditTransaction.objects.filter(account=acct).order_by('-created_at')
+    qs = CreditTransaction.objects.filter(account=acct).order_by('-created_at', '-pk')
     total = qs.count()
     total_pages = math.ceil(total / page_size) if total > 0 else 0
 
@@ -480,35 +480,43 @@ def transactions(request):
     items = list(qs[offset: offset + page_size])
 
     from collections import defaultdict
-    from core.models_billing import TokenUsageLog
+    from decimal import Decimal
+    from core.models_billing import TokenUsageLog, ModelUsageDetail
     from core.services.ai_models_config import get_model_config
 
     usage_by_transaction = defaultdict(list)
-    usage_logs = TokenUsageLog.objects.filter(
+    # This is a grouping lookup, not a chronological feed. Do not sort or load
+    # usage_breakdown/project metadata, which can be megabytes per row.
+    usage_logs = list(TokenUsageLog.objects.filter(
         transaction_id__in=[item.pk for item in items],
-    ).select_related('project').prefetch_related('call_details')
+    ).order_by().values(
+        'id', 'transaction_id', 'project_id', 'project__name', 'task_id',
+        'pricing_version', 'credits_consumed',
+    ))
+    models_by_log = defaultdict(list)
+    details = ModelUsageDetail.objects.filter(
+        usage_log_id__in=[log['id'] for log in usage_logs],
+    ).order_by().values('usage_log_id', 'model_id').annotate(
+        calls=models.Count('pk'), raw_credits=models.Sum('raw_credits'),
+    )
+    for detail in details:
+        model_id = detail['model_id']
+        credits = detail['raw_credits']
+        models_by_log[detail['usage_log_id']].append({
+            'model_id': model_id,
+            'model_name': (get_model_config(model_id) or {}).get('name', model_id),
+            'calls': detail['calls'],
+            'raw_credits': str(credits.quantize(Decimal('0.000001'))) if credits is not None else '0',
+        })
     for log in usage_logs:
-        models_map = {}
-        for detail in log.call_details.all():
-            model = models_map.setdefault(detail.model_id, {
-                'model_id': detail.model_id,
-                'model_name': (get_model_config(detail.model_id) or {}).get(
-                    'name', detail.model_id,
-                ),
-                'calls': 0,
-                'raw_credits': 0,
-            })
-            model['calls'] += 1
-            model['raw_credits'] += detail.raw_credits or 0
-        usage_by_transaction[log.transaction_id].append({
-            'usage_log_id': log.pk,
-            'project_id': log.project_id,
-            'project_name': log.project.name if log.project_id else '',
-            'task_id': log.task_id,
-            'pricing_version': log.pricing_version,
-            'credits_consumed': log.credits_consumed,
-            'models': [{**value, 'raw_credits': str(value['raw_credits'])}
-                       for value in models_map.values()],
+        usage_by_transaction[log['transaction_id']].append({
+            'usage_log_id': log['id'],
+            'project_id': log['project_id'],
+            'project_name': log['project__name'] if log['project_id'] else '',
+            'task_id': log['task_id'],
+            'pricing_version': log['pricing_version'],
+            'credits_consumed': log['credits_consumed'],
+            'models': models_by_log[log['id']],
         })
 
     results = [

@@ -2,6 +2,8 @@ import { reactive } from 'vue'
 import * as defaultApi from './api'
 import { emptyPage, errorMessage, toggleSelection, stepNumber } from './state'
 
+const ACTIVE_IMPORTS = ['uploaded', 'importing', 'cancelling', 'ready']
+
 /** Project generation + per-resource epochs discard out-of-order responses. */
 export function createRescreenWorkspace(api = defaultApi) {
   const state = reactive({
@@ -21,6 +23,7 @@ export function createRescreenWorkspace(api = defaultApi) {
     history: emptyPage(),
     exports: emptyPage(),
     selected: [],
+    selectingAll: false,
     detail: null,
     aiDetail: null,
     run: null,
@@ -28,6 +31,7 @@ export function createRescreenWorkspace(api = defaultApi) {
     lookupId: null,
     lookupReferenceId: null,
     source: null,
+    screeningImport: null,
     models: [],
     estimate: null,
     uploadProgress: null,
@@ -86,6 +90,7 @@ export function createRescreenWorkspace(api = defaultApi) {
       error: '',
       notice: '',
       selected: [],
+      selectingAll: false,
       detail: null,
       aiDetail: null,
       run: null,
@@ -93,6 +98,7 @@ export function createRescreenWorkspace(api = defaultApi) {
       lookupId: null,
     lookupReferenceId: null,
       source: null,
+      screeningImport: null,
       estimate: null,
       working: false,
       uploadProgress: null,
@@ -146,13 +152,24 @@ export function createRescreenWorkspace(api = defaultApi) {
         page_size: size,
       }),
     )
-  const loadImports = (
+  const loadImports = async (
     page = state.imports.page,
     size = state.imports.page_size,
-  ) =>
-    resource('imports', () =>
+  ) => {
+    const result = await resource('imports', () =>
       api.imports(state.projectId, { page, page_size: size }),
     )
+    if (result && !state.screeningImport) {
+      const pending = result.items.find(
+        (batch) => batch.source_type === 'screening' && ACTIVE_IMPORTS.includes(batch.status),
+      )
+      if (pending) {
+        trackScreeningImport(pending, false)
+        schedule()
+      }
+    }
+    return result
+  }
   const loadAssets = (
     page = state.assets.page,
     size = state.assets.page_size,
@@ -217,9 +234,71 @@ export function createRescreenWorkspace(api = defaultApi) {
           api.history(state.detail.id, { page, page_size: size }),
         )
       : Promise.resolve()
+  function screeningImportPending() {
+    return ACTIVE_IMPORTS.includes(state.screeningImport?.status)
+  }
+  function trackScreeningImport(batch, notify = true) {
+    epochs.screeningImport = (epochs.screeningImport || 0) + 1
+    epochs.source = (epochs.source || 0) + 1
+    state.screeningImport = batch
+    state.source = null
+    if (!notify) return
+    if (batch.status === 'completed') {
+      state.error = ''
+      showNotice(`从初筛成功导入 ${batch.accepted_count} 篇文献。`)
+    } else if (batch.status === 'failed') {
+      clearNotice()
+      state.error = `从初筛导入失败：${batch.error || '请在导入记录中查看详情并重试。'}`
+    } else if (batch.status === 'cancelled') {
+      clearNotice()
+      state.error = '从初筛导入已取消，本批文献未导入。'
+    }
+  }
+  async function refreshScreeningImport() {
+    if (!screeningImportPending()) return
+    const batch = await resource('screeningImport', () =>
+      api.importDetail(state.screeningImport.id),
+    )
+    if (batch) trackScreeningImport(batch)
+  }
+  async function previewScreeningImport() {
+    if (state.working || screeningImportPending()) return null
+    state.error = ''
+    return read(() => resource('source', () => api.preview(state.projectId)))
+  }
+  async function importScreening() {
+    const source = state.source
+    if (!source?.new_count || source.changed_count || screeningImportPending()) return null
+    const projectId = state.projectId
+    const revision = state.info.revision
+    return action(async () => {
+      const stamp = generation
+      const batch = await keyed('import-screening', source.fingerprint, (key) =>
+        api.importScreening(projectId, source.fingerprint, key, revision),
+      )
+      if (stamp === generation && !disposed) {
+        trackScreeningImport(batch)
+        if (screeningImportPending()) showNotice('导入任务已提交，正在后台处理。')
+      }
+      return batch
+    })
+  }
+  async function importAction(id, operation) {
+    return action(async () => {
+      const stamp = generation
+      const batch = await api.importAction(id, operation)
+      if (stamp === generation && !disposed && batch.source_type === 'screening')
+        trackScreeningImport(batch)
+      return batch
+    })
+  }
   async function refresh() {
     const stamp = generation
     const projectId = state.projectId
+    // Read this batch before the workspace/list, so completion is followed by
+    // a fresh published count even if it finished between two polling reads.
+    await refreshScreeningImport()
+    if (stamp !== generation || disposed) return
     await resource('info', () => api.workspace(projectId))
     if (stamp !== generation || disposed) return
     await Promise.all([
@@ -246,7 +325,7 @@ export function createRescreenWorkspace(api = defaultApi) {
   function schedule() {
     stopPolling()
     const stamp = generation
-    if (!disposed && state.info?.poll_required)
+    if (!disposed && (state.info?.poll_required || screeningImportPending()))
       timer = setTimeout(async () => {
         try {
           await refresh()
@@ -350,7 +429,29 @@ export function createRescreenWorkspace(api = defaultApi) {
     )
     state.estimate = null
   }
-  function selectionLimit() { return state.step === 2 ? state.info?.capabilities.max_lookup || 50 : state.info?.capabilities.max_run || 1000 }
+  function selectionLimit() { return state.step === 4 ? state.info?.capabilities.max_run || 1000 : Infinity }
+  async function selectAll() {
+    if (state.selectingAll || state.working) return
+    const stamp = generation
+    const filters = JSON.stringify(state.filters)
+    state.selectingAll = true
+    try {
+      await read(async () => {
+        const ids = await api.referenceIds(state.projectId, { ...state.filters })
+        if (stamp !== generation || disposed || filters !== JSON.stringify(state.filters)) return
+        const selected = new Set(state.selected)
+        if (ids.length && ids.every(id => selected.has(id))) {
+          const matching = new Set(ids)
+          state.selected = state.selected.filter(id => !matching.has(id))
+        } else {
+          state.selected = [...new Set([...state.selected, ...ids])]
+        }
+        state.estimate = null
+      })
+    } finally {
+      if (stamp === generation && !disposed) state.selectingAll = false
+    }
+  }
   async function read(callback) {
     const stamp = generation
     try {
@@ -376,9 +477,14 @@ export function createRescreenWorkspace(api = defaultApi) {
     start,
     toggle,
     selectPage,
+    selectAll,
     loadReferences,
     loadExports,
     loadImports,
+    screeningImportPending,
+    previewScreeningImport,
+    importScreening,
+    importAction,
     loadAssets,
     loadLookups,
     loadRuns,

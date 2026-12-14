@@ -1,7 +1,7 @@
 <template>
   <div class="rs-pagination">
-    <span>共 {{ page.total.toLocaleString() }} 条</span>
-    <label>每页
+    <span class="page-total">共 {{ page.total.toLocaleString() }} 条</span>
+    <label class="page-size">每页
       <select
         :value="page.page_size"
         :disabled="disabled"
@@ -18,7 +18,7 @@
     >
       ‹
     </button>
-    <label>第
+    <label class="page-jump"><span>第</span>
       <input
         :value="page.page"
         type="number"
@@ -30,7 +30,7 @@
         @keyup.enter="jump"
         @blur="jump"
       />
-      / {{ page.pages || 1 }} 页</label>
+      <span>/ {{ page.pages || 1 }} 页</span></label>
     <button
       :disabled="disabled || page.page >= page.pages"
       aria-label="下一页"
@@ -53,3 +53,17 @@ function jump(event) {
   if (target !== props.page.page) emit('change', target, props.page.page_size)
 }
 </script>
+
+<style scoped>
+.rs-pagination { gap: 8px; font-size: 12px; padding: 14px 0 0; }
+.rs-pagination .page-total { color: #94a3b8; margin-right: auto; }
+.rs-pagination label { display: inline-flex; gap: 8px; align-items: center; }
+.rs-pagination select, .rs-pagination input, .rs-pagination button { box-sizing: border-box; height: 32px; min-height: 32px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #fff; font-size: 12px; color: #475569; box-shadow: none; }
+.rs-pagination select { width: 70px; min-width: 70px; padding: 0 24px 0 10px; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
+.rs-pagination input { width: 46px; padding: 0 4px; text-align: center; appearance: textfield; }
+.rs-pagination input::-webkit-inner-spin-button, .rs-pagination input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.rs-pagination button { width: 32px; padding: 0; font-size: 18px; display: grid; place-items: center; }
+.rs-pagination :is(select,input,button):focus-visible { outline: 2px solid #c7d2fe; outline-offset: 2px; border-color: #818cf8; }
+.rs-pagination button:disabled { opacity: .4; cursor: default; }
+@media (max-width: 480px) { .rs-pagination { gap: 6px; } .rs-pagination .page-total { width: 100%; } }
+</style>

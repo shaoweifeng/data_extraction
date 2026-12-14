@@ -17,6 +17,8 @@ export const workspace = (projectId) =>
   get('workspace/', { project_id: projectId })
 export const references = (projectId, params = {}) =>
   get('workspace/references/', { project_id: projectId, ...params })
+export const referenceIds = (projectId, filters = {}) =>
+  get('workspace/references/', { project_id: projectId, ...filters, ids_only: 1 })
 export const configuration = (projectId, payload) =>
   post('configuration/', { project_id: projectId, ...payload })
 export const initialCriteria = (projectId) => get('initial-criteria/', { project_id: projectId })

@@ -88,15 +88,48 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('移除所选')
     expect(html).toContain('导入与文件处理详情')
   })
+  it('shows pending screening import feedback and hides its obsolete preview', async () => {
+    const ws = workspace()
+    ws.state.source = { new_count: 960, existing_count: 0, changed_count: 0 }
+    ws.state.screeningImport = { id: 7, status: 'uploaded' }
+    const html = await render(RescreenUpload, ws)
+    expect(html).toContain('等待后台导入')
+    expect(html).toContain('正在导入…')
+    expect(html).not.toContain('确认导入')
+    expect(html).not.toContain('新增 960')
+  })
+  it('does not offer confirmation when all screening references are already imported', async () => {
+    const ws = workspace()
+    ws.state.source = { new_count: 0, existing_count: 960, changed_count: 0 }
+    const html = await render(RescreenUpload, ws)
+    expect(html).toContain('已导入 960')
+    expect(html).not.toContain('确认导入')
+  })
+  it('offers confirmation for a fresh preview with new screening references', async () => {
+    const ws = workspace()
+    ws.state.source = { new_count: 960, existing_count: 0, changed_count: 0 }
+    const html = await render(RescreenUpload, ws)
+    expect(html).toContain('确认导入')
+  })
   it('keeps batch fulltext selection alongside per-reference operations', async () => {
     const ws = workspace()
     ws.state.selected = [1, 2]
+    ws.state.refs.items = [{ id: 1, title: '待绑定全文', fulltext_status: 'missing' }]
     const html = await render(RescreenFulltext, ws)
     expect(html).toContain('selection-tools')
     expect(html).toContain('批量在线查找')
-    expect(html).toContain('批量本地匹配')
-    expect(html).toContain('全部查找记录')
+    expect(html).not.toContain('批量本地匹配')
+    expect(html).toContain('查看结果')
+    expect(html).toContain('选择已有 PDF')
+    expect(html).not.toContain('本地选择')
+    expect(html).not.toContain('本地匹配</button>')
+    expect(html).not.toContain('查找结果</button>')
+    expect(html).not.toContain('row-download')
+    expect(html).not.toContain('全文详情')
+    expect(html).not.toContain('查看全文')
     expect(html).toContain('已选 2 篇')
+    expect(html).toContain('选择本页')
+    expect(html).not.toContain('>清空<')
   })
   it('restores fulltext status cards and preview drawer without manual asset ID entry', async () => {
     const ws = workspace()
@@ -108,7 +141,7 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('preview-drawer')
     expect(html).toContain('980')
     expect(html).not.toContain('项目全文与查找记录 / 候选确认')
-    expect(html).toContain('选择项目已有全文')
+    expect(html).toContain('选择已有 PDF')
     expect(html).not.toContain('资产 ID')
   })
   it('restores criteria entry rows and writing guide while retaining explicit versioned save', async () => {

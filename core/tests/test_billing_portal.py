@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from django.utils import timezone
 
 from core.models_billing import (
@@ -87,6 +89,7 @@ class BillingPortalApiTests(TestCase):
             credits_consumed=4,
             pricing_version='credit-v2-2026-10-14',
             transaction=transaction,
+            usage_breakdown={'large': 'x' * 1200000},
         )
         rate = ModelBillingRate.objects.get(
             version='credit-v2-2026-10-14',
@@ -107,15 +110,38 @@ class BillingPortalApiTests(TestCase):
             rate=rate,
             estimated_cost_cny=Decimal('0.00560000'),
             raw_credits=Decimal('3.500000'),
+            raw_payload={'large': 'x' * 1200000},
+        )
+        ModelUsageDetail.objects.create(
+            usage_log=log, user=self.user, call_index=2,
+            provider='qwen', model_id='qwen3-7-plus', raw_credits=Decimal('0.500000'),
+        )
+        ModelUsageDetail.objects.create(
+            usage_log=log, user=self.user, call_index=3,
+            provider='unknown', model_id='unconfigured-model', raw_credits=None,
         )
 
-        response = self.client.get('/api/billing/transactions/')
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/api/billing/transactions/')
 
         self.assertEqual(response.status_code, 200)
         item = next(row for row in response.json()['results'] if row['id'] == transaction.pk)
-        model = item['usage'][0]['models'][0]
+        model = next(row for row in item['usage'][0]['models'] if row['model_id'] == 'qwen3-7-plus')
         self.assertEqual(model['model_id'], 'qwen3-7-plus')
-        self.assertEqual(model['raw_credits'], '3.500000')
+        self.assertEqual(model['raw_credits'], '4.000000')
+        self.assertEqual(model['calls'], 2)
+        unknown = next(row for row in item['usage'][0]['models'] if row['model_id'] == 'unconfigured-model')
+        self.assertEqual(unknown['raw_credits'], '0')
+        self.assertEqual(unknown['model_name'], 'unconfigured-model')
+        usage_queries = [row['sql'] for row in queries if 'FROM "plat_tokenusagelog"' in row['sql']]
+        self.assertEqual(len(usage_queries), 1)
+        self.assertNotIn('ORDER BY', usage_queries[0])
+        self.assertNotIn('usage_breakdown', usage_queries[0])
+        self.assertNotIn('metadata', usage_queries[0])
+        detail_queries = [row['sql'] for row in queries if 'FROM "plat_model_usage_detail"' in row['sql']]
+        self.assertEqual(len(detail_queries), 1)
+        self.assertIn('SUM(', detail_queries[0])
+        self.assertNotIn('raw_payload', detail_queries[0])
         self.assertNotIn('estimated_cost_cny', str(item))
         self.assertNotIn('input_tokens', str(item))
         self.assertNotIn('output_tokens', str(item))

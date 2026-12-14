@@ -62,6 +62,7 @@ def check_account_security_settings(app_configs, **kwargs):
             id='account.E008',
         ))
     positive_settings = (
+        'REGISTRATION_WINDOW_HOURS',
         'ACCOUNT_PENDING_RETENTION_DAYS',
         'EMAIL_VERIFICATION_TTL_HOURS',
         'EMAIL_RESEND_INTERVAL_SECONDS',

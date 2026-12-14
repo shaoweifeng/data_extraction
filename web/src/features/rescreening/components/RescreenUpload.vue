@@ -53,10 +53,15 @@
           </p>
           <div class="import-inline-actions">
             <button class="btn-primary" :disabled="blocked" @click="preview">
-              <i class="fas fa-download"></i>预览导入
+              <i :class="previewing || importPending ? 'fas fa-spinner fa-spin' : 'fas fa-download'"></i>
+              {{ previewing ? '正在预览…' : importPending ? '正在导入…' : '预览导入' }}
             </button>
           </div>
-          <div v-if="ws.state.source" class="import-result">
+          <p v-if="importPending" class="upload-hint" role="status">
+            {{ ws.state.screeningImport.status === 'uploaded' ? '已提交，等待后台导入。' : ws.state.screeningImport.status === 'cancelling' ? '正在停止导入…' : '正在从初筛导入文献…' }}
+            完成后会自动更新下方文献列表。
+          </p>
+          <div v-if="ws.state.source && !importPending" class="import-result">
             <p>
               新增 {{ ws.state.source.new_count }} 篇 · 已导入
               {{ ws.state.source.existing_count }} 篇 · 来源变化
@@ -66,6 +71,7 @@
               存在来源变化，当前不会自动覆盖，请核对来源后再导入。
             </p>
             <button
+              v-if="ws.state.source.new_count > 0"
               class="btn-primary"
               :disabled="
                 blocked ||
@@ -393,6 +399,10 @@ async function resetCorpus() {
 }
 const fileInput = ref(null)
 const dragging = ref(false)
+const previewing = ref(false)
+const importPending = computed(() =>
+  ['uploaded', 'importing', 'cancelling', 'ready'].includes(ws.state.screeningImport?.status),
+)
 const tabs = [
   { key: 'screening', label: '从初筛导入', icon: 'fas fa-database' },
   { key: 'pdf', label: '上传 PDF 全文', icon: 'fas fa-file-pdf' },
@@ -428,25 +438,19 @@ const sources = {
   bibliography: '题录上传',
   pdf: 'PDF 上传',
 }
-const blocked = computed(() => ws.state.working || ws.state.info.busy)
+const blocked = computed(() => ws.state.working || ws.state.info.busy || previewing.value || importPending.value)
 onMounted(() => ws.read(() => ws.loadImports()))
 async function preview() {
-  const result = await ws.read(() => ws.api.preview(ws.state.projectId))
-  if (result) ws.state.source = result
+  if (blocked.value) return
+  previewing.value = true
+  try {
+    await ws.previewScreeningImport()
+  } finally {
+    previewing.value = false
+  }
 }
 function importSource() {
-  ws.action(
-    () =>
-      ws.keyed('import-screening', ws.state.source.fingerprint, (key) =>
-        ws.api.importScreening(
-          ws.state.projectId,
-          ws.state.source.fingerprint,
-          key,
-          ws.state.info.revision,
-        ),
-      ),
-    '导入任务已创建。',
-  )
+  if (!blocked.value) ws.importScreening()
 }
 function upload(event) {
   const files = Array.from(event.target.files || [])
@@ -454,7 +458,7 @@ function upload(event) {
   sendFiles(files)
 }
 function batchAction(id, action) {
-  ws.action(() => ws.api.importAction(id, action))
+  ws.importAction(id, action)
 }
 async function details(id) {
   const epoch = ++detailEpoch

@@ -4,7 +4,7 @@ import { emptyPage } from './state'
 
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function info(id, polling = false) {
-  return { project_id: id, latest_run_id: null, active_run_id: null, poll_required: polling,
+  return { project_id: id, revision: 3, counts: { total: 0 }, latest_run_id: null, active_run_id: null, poll_required: polling,
     configuration: { version: 1, criteria: [{ id: 'C1', text: 'exclude' }], model_ids: [] },
     capabilities: { max_run: 3 }, steps: Array.from({ length: 6 }, (_, index) => ({ index: index+1, enabled: true, completed: false })) }
 }
@@ -14,11 +14,42 @@ function fakeApi() {
     runItems: vi.fn(async () => emptyPage()), imports: vi.fn(async () => emptyPage()),
     assets: vi.fn(async () => emptyPage()), lookups: vi.fn(async () => emptyPage()),
     runs: vi.fn(async () => emptyPage()), exports: vi.fn(async () => emptyPage()), lookupItems: vi.fn(async () => emptyPage()),
-    review: vi.fn(async id => ({ id, suggestion_id: null })), item: vi.fn(), history: vi.fn(async () => emptyPage()) }
+    review: vi.fn(async id => ({ id, suggestion_id: null })), item: vi.fn(), history: vi.fn(async () => emptyPage()),
+    preview: vi.fn(async () => ({ fingerprint: 'initial-source', new_count: 960, existing_count: 0, changed_count: 0 })),
+    importScreening: vi.fn(async () => ({ id: 7, source_type: 'screening', status: 'uploaded', accepted_count: 0 })),
+    importDetail: vi.fn(async id => ({ id, source_type: 'screening', status: 'importing', accepted_count: 0 })),
+    importAction: vi.fn() }
 }
 afterEach(() => vi.useRealTimers())
 
 describe('rescreen workspace controller', () => {
+  it('selects and deselects all matching identifiers beyond the lookup and page limits', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    api.referenceIds = vi.fn(async () => Array.from({ length: 553 }, (_, i) => i + 1))
+    await ws.initialize(1, 2)
+    ws.state.info.capabilities.max_lookup = 50
+    await ws.selectAll()
+    expect(ws.state.selected).toHaveLength(553)
+    expect(api.referenceIds).toHaveBeenCalledWith(1, { q: '', status: '' })
+    await ws.selectAll()
+    expect(ws.state.selected).toEqual([])
+    ws.state.refs.items = Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }))
+    ws.selectPage()
+    expect(ws.state.selected).toHaveLength(100)
+    ws.dispose()
+  })
+  it('discards a slow select-all result after switching projects', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api), slow = deferred()
+    api.referenceIds = vi.fn(() => slow.promise)
+    await ws.initialize(1)
+    const selection = ws.selectAll()
+    await ws.initialize(2)
+    slow.resolve([1, 2, 3])
+    await selection
+    expect(ws.state.selected).toEqual([])
+    expect(ws.state.selectingAll).toBe(false)
+    ws.dispose()
+  })
   it('dismisses success notices after four seconds and renews the timer for a new notice', async () => {
     vi.useFakeTimers()
     const ws = createRescreenWorkspace(fakeApi())
@@ -191,6 +222,140 @@ describe('rescreen workspace controller', () => {
     await ws.read(() => ws.loadRuns())
     expect(api.runs).toHaveBeenCalledOnce()
     pending.resolve('ok'); await mutation
+    ws.dispose()
+  })
+})
+
+describe('screening import lifecycle', () => {
+  it('clears the preview on acceptance and reports the actual published count after polling', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    expect(ws.state.source.new_count).toBe(960)
+    await ws.importScreening()
+    expect(api.importScreening).toHaveBeenCalledWith(1, 'initial-source', expect.any(String), 3)
+    expect(ws.state.source).toBeNull()
+    expect(ws.screeningImportPending()).toBe(true)
+    expect(ws.state.notice).not.toContain('成功导入')
+    const published = { ...info(1), revision: 4, counts: { total: 960 } }
+    api.workspace.mockResolvedValue(published)
+    api.references.mockResolvedValue({ ...emptyPage(), total: 960, items: [{ id: 100, title: '已导入文献' }] })
+    api.importDetail.mockResolvedValue({ id: 7, source_type: 'screening', status: 'completed', accepted_count: 960 })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.screeningImport.status).toBe('completed')
+    expect(ws.state.notice).toBe('从初筛成功导入 960 篇文献。')
+    expect(ws.state.source).toBeNull()
+    expect(ws.state.info.counts.total).toBe(960)
+    expect(ws.state.refs.items[0].title).toBe('已导入文献')
+    const calls = api.importDetail.mock.calls.length
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(ws.state.notice).toBe('')
+    expect(api.importDetail).toHaveBeenCalledTimes(calls)
+    ws.dispose()
+  })
+
+  it('recognizes an import that completes before the submission response returns', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    api.importScreening.mockResolvedValue({ id: 7, source_type: 'screening', status: 'completed', accepted_count: 956 })
+    await ws.importScreening()
+    expect(ws.state.source).toBeNull()
+    expect(ws.state.notice).toContain('成功导入 956 篇')
+    expect(ws.screeningImportPending()).toBe(false)
+    expect(api.importDetail).not.toHaveBeenCalled()
+    ws.dispose()
+  })
+
+  it('keeps the preview and the idempotency key when submission fails or its response is lost', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    api.importScreening.mockRejectedValueOnce(new Error('网络中断'))
+    await ws.importScreening()
+    expect(ws.state.source.new_count).toBe(960)
+    expect(ws.state.screeningImport).toBeNull()
+    expect(ws.state.notice).toBe('')
+    expect(ws.state.error).toBe('网络中断')
+    await ws.importScreening()
+    expect(api.importScreening.mock.calls[0][2]).toBe(api.importScreening.mock.calls[1][2])
+    expect(ws.state.source).toBeNull()
+    ws.dispose()
+  })
+
+  it.each(['failed', 'cancelled'])('reports a %s batch without inventing successful literature', async (status) => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    await ws.importScreening()
+    api.importDetail.mockResolvedValue({ id: 7, source_type: 'screening', status, accepted_count: 0, error: '来源初筛结果已变化' })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.notice).toBe('')
+    expect(ws.state.error).toContain(status === 'failed' ? '来源初筛结果已变化' : '已取消')
+    expect(ws.state.refs.items).toEqual([])
+    expect(ws.state.source).toBeNull()
+    expect(ws.screeningImportPending()).toBe(false)
+    ws.dispose()
+  })
+
+  it('continues tracking an accepted batch even when refreshing workspace status fails', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    api.workspace.mockRejectedValueOnce(new Error('状态读取失败'))
+    await ws.importScreening()
+    expect(ws.state.source).toBeNull()
+    expect(ws.screeningImportPending()).toBe(true)
+    api.importDetail.mockResolvedValue({ id: 7, source_type: 'screening', status: 'completed', accepted_count: 960 })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.notice).toContain('成功导入 960 篇')
+    expect(ws.state.error).toBe('')
+    ws.dispose()
+  })
+
+  it('discards late previews after submission and late import responses after switching project', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    await ws.previewScreeningImport()
+    const slowPreview = deferred()
+    api.preview.mockReturnValue(slowPreview.promise)
+    const preview = ws.previewScreeningImport()
+    await ws.importScreening()
+    slowPreview.resolve({ fingerprint: 'obsolete', new_count: 960 })
+    await preview
+    expect(ws.state.source).toBeNull()
+    await ws.initialize(2)
+    api.preview.mockResolvedValue({ fingerprint: 'second', new_count: 4 })
+    await ws.previewScreeningImport()
+    const slowImport = deferred()
+    api.importScreening.mockReturnValue(slowImport.promise)
+    const importing = ws.importScreening()
+    await ws.initialize(3)
+    slowImport.resolve({ id: 8, source_type: 'screening', status: 'completed', accepted_count: 4 })
+    await importing
+    expect(ws.state.projectId).toBe(3)
+    expect(ws.state.screeningImport).toBeNull()
+    expect(ws.state.notice).toBe('')
+    ws.dispose()
+  })
+
+  it('restores tracking after reloading an in-progress batch and tracks retries', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    api.imports.mockResolvedValue({ ...emptyPage(), items: [{ id: 7, source_type: 'screening', status: 'uploaded' }] })
+    await ws.loadImports()
+    expect(ws.screeningImportPending()).toBe(true)
+    api.importDetail.mockResolvedValue({ id: 7, source_type: 'screening', status: 'failed', error: '任务失败' })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.error).toContain('任务失败')
+    api.importAction.mockResolvedValue({ id: 7, source_type: 'screening', status: 'uploaded' })
+    api.importDetail.mockResolvedValue({ id: 7, source_type: 'screening', status: 'completed', accepted_count: 960 })
+    await ws.importAction(7, 'retry')
+    expect(ws.state.notice).toContain('成功导入 960 篇')
     ws.dispose()
   })
 })

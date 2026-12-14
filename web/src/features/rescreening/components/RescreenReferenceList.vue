@@ -58,21 +58,23 @@
       <div v-if="selectable && variant !== 'ai'" class="selection-tools">
         <button
           type="button"
-          title="全选当前页，其他页的选择会保留"
-          :disabled="ws.state.working"
-          @click="ws.selectPage(readyOnly)"
+          title="再次点击取消本页选择，保留其他页"
+          :aria-pressed="pageSelected"
+          :disabled="ws.state.working || ws.state.selectingAll"
+          @click="toggleCurrentPage"
         >
-          全选
+          选择本页
         </button>
         <button
           type="button"
-          :disabled="ws.state.working || !ws.state.selected.length"
-          @click="clearSelection"
+          title="选择所有分页中符合当前筛选条件的文献，再次点击取消"
+          :disabled="ws.state.working || ws.state.selectingAll"
+          @click="ws.selectAll()"
         >
-          清空
+          {{ ws.state.selectingAll ? '选择中…' : '全选' }}
         </button>
-        <slot name="selection-actions" />
         <span title="选择会跨页保留">已选 {{ ws.state.selected.length }} 篇</span>
+        <slot name="selection-actions" />
       </div>
     </form>
     <ul v-if="variant === 'ai'" class="ai-reference-items">
@@ -84,10 +86,10 @@
         <input
           v-if="selectable"
           type="checkbox"
-          :checked="ws.state.selected.includes(row.id)"
+          :checked="selectedIds.has(row.id)"
           :disabled="
-            ws.state.working ||
-              (readyOnly && !row.ai_ready && !ws.state.selected.includes(row.id))
+            ws.state.working || ws.state.selectingAll ||
+              (readyOnly && !row.ai_ready && !selectedIds.has(row.id))
           "
           :aria-label="`选择 ${row.title}`"
           @change="ws.toggle(row.id)"
@@ -125,12 +127,12 @@
                 <input
                   v-if="selectable"
                   type="checkbox"
-                  :checked="ws.state.selected.includes(row.id)"
+                  :checked="selectedIds.has(row.id)"
                   :disabled="
-                    ws.state.working ||
+                    ws.state.working || ws.state.selectingAll ||
                       (readyOnly &&
                         !row.ai_ready &&
-                        !ws.state.selected.includes(row.id))
+                        !selectedIds.has(row.id))
                   "
                   :aria-label="`选择 ${row.title}`"
                   @change="ws.toggle(row.id)"
@@ -170,20 +172,20 @@
                   class="btn-link"
                   @click="$emit('open', row)"
                 >
-                  查看
+                  查看全文
                 </button><button
                   class="btn-link"
                   :disabled="ws.state.working || ws.state.info.busy"
                   @click="$emit('replace', row)"
                 >
                   {{ row.asset_id ? '更改' : '上传' }}
-                </button><button class="btn-link" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('lookup', row, downloadChoices[row.id] !== false)">查找全文</button><button
+                </button><button class="btn-link" title="先匹配项目已有 PDF，无候选时再在线查找" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('lookup', row)">在线查找</button><button
                   v-if="!row.asset_id"
                   class="btn-link"
                   @click="$emit('choose', row)"
                 >
-                  本地选择
-                </button><button class="btn-link" :disabled="ws.state.working || ws.state.info.busy" @click="$emit('local', row)">本地匹配</button><button class="btn-link" @click="$emit('results', row)">查找结果</button><label class="row-download"><input type="checkbox" :checked="downloadChoices[row.id] !== false" :disabled="ws.state.working || ws.state.info.busy" @change="downloadChoices[row.id] = $event.target.checked" /><span>自动下载</span></label>
+                  选择已有 PDF
+                </button>
               </div>
               <button
                 v-else
@@ -215,7 +217,6 @@
 import { computed, inject, ref } from 'vue'
 import { fulltextLabel } from '../state'
 import RescreenPagination from './RescreenPagination.vue'
-const downloadChoices = ref({})
 const props = defineProps({
   variant: { type: String, default: 'default' },
   selectable: Boolean,
@@ -223,7 +224,7 @@ const props = defineProps({
   aiStatus: { type: String, default: 'ai_pending' },
   actionLabel: { type: String, default: '查看' },
 })
-defineEmits(['open', 'replace', 'lookup', 'choose', 'local', 'results'])
+defineEmits(['open', 'replace', 'lookup', 'choose'])
 const ws = inject('rescreen')
 const sourceLabels = {
   screening: '初筛导入',
@@ -257,8 +258,15 @@ function togglePageSelection() {
     ws.selectPage(true)
   }
 }
-function clearSelection() {
-  ws.state.selected = []
+const selectablePageIds = computed(() => ws.state.refs.items
+  .filter(row => !props.readyOnly || row.ai_ready).map(row => row.id))
+const pageSelected = computed(() => selectablePageIds.value.length > 0 &&
+  selectablePageIds.value.every(id => selectedIds.value.has(id)))
+function toggleCurrentPage() {
+  if (pageSelected.value) {
+    const ids = new Set(selectablePageIds.value)
+    ws.state.selected = ws.state.selected.filter(id => !ids.has(id))
+  } else ws.selectPage(props.readyOnly)
   ws.state.estimate = null
 }
 function search() {
@@ -426,10 +434,12 @@ function search() {
 .ref-table {
   table-layout: fixed;
 }
-.row-download { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 0.75rem; color: #64748b; }
-.row-download input { margin: 0; }
-.reference-list--fulltext .ref-table th:first-child { width: 52%; }
-.reference-list--fulltext .ref-table th:last-child { width: 34%; }
+.reference-list--fulltext .ref-table th:first-child { width: auto; }
+.reference-list--fulltext .ref-table th:nth-child(2) { width: 105px; }
+.reference-list--fulltext .ref-table th:last-child { width: 310px; text-align: right !important; }
+.reference-list--fulltext .op-cell { text-align: right !important; }
+.reference-list--fulltext .fulltext-row-actions { justify-content: flex-end; flex-wrap: wrap; }
+.reference-list--fulltext .ref-table { min-width: 800px; }
 .ref-table th:first-child {
   width: 65%;
 }

@@ -24,18 +24,28 @@
       <span>下一步</span>
       <i v-if="!nextLoading" class="fas fa-arrow-right"></i>
     </button>
-    <div v-else></div>
+    <button v-else class="nav-btn nav-next" @click="goRescreen">
+      <span>前往文献复筛</span>
+      <i class="fas fa-arrow-right"></i>
+    </button>
   </div>
 </template>
 
 <script setup>
 import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useScreeningStore } from '@/features/screening/store'
 import { useProjectStore } from '@/features/projects/store'
 import * as screeningApi from '@/features/screening/api'
 
 const screening = useScreeningStore()
 const project   = useProjectStore()
+const route = useRoute()
+const router = useRouter()
+
+function goRescreen() {
+  return router.push({ query: { ...route.query, stage: 'SCREEN_2', rescreen_step: 1 } })
+}
 
 const nextLoading = ref(false)
 

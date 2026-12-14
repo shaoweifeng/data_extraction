@@ -409,7 +409,7 @@ class ScreeningImportApiTests(TransactionTestCase):
             metadata__source_file_id=import_file.source_file_id,
         ).exists())
 
-    @override_settings(SCREENING_IMPORT_MAX_TITLE_CHARS=10)
+    @override_settings(SCREENING_IMPORT_MAX_TITLE_CHARS=10, SCREENING_IMPORT_ALLOW_PARTIAL=False)
     def test_blocking_partial_failure_keeps_diagnostic_report(self):
         uploaded = SimpleUploadedFile(
             'mixed.ris',

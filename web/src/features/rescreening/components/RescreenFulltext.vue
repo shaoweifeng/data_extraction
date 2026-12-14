@@ -38,29 +38,27 @@
     <div class="ref-list-section">
       <div class="ref-list-header">
         <h4>全文绑定列表</h4>
-        <div class="rs-actions"><span class="ref-stats">共 {{ ws.state.info.counts.total }} 篇</span><button class="btn-link" @click="showResults()">全部查找记录</button></div>
+        <div class="rs-actions"><span class="ref-stats">共 {{ ws.state.info.counts.total }} 篇</span><button class="btn-link" @click="showResults()">查看结果</button></div>
       </div>
       <RescreenReferenceList
         variant="fulltext"
         selectable
         @open="open"
         @replace="replace"
-        @lookup="(row, download) => lookup('online', row, download)"
-        @local="row => lookup('local', row, false)"
-        @results="showResults"
+        @lookup="row => lookup('online', row)"
         @choose="chooseExisting"
       >
         <template #selection-actions>
-          <button type="button" :disabled="blocked || !canBatchLookup" :title="batchLimitHint" @click="batchLookup('local')">批量本地匹配</button>
-          <button type="button" class="primary" :disabled="blocked || !canBatchLookup" :title="batchLimitHint" @click="batchLookup('online')">批量在线查找</button>
-          <label class="batch-download" title="只影响批量在线查找；各篇文献的下载选项独立设置"><input v-model="batchDownload" type="checkbox" :disabled="blocked" /><span>自动下载</span></label>
+          <button type="button" class="primary" :disabled="blocked || !canBatchLookup" :title="batchLimitHint" @click="batchLookup()">批量在线查找</button>
+          <label class="batch-download" title="单篇和批量在线查找共用此设置；勾选后尝试下载许可允许的开放全文"><input v-model="autoDownload" type="checkbox" :disabled="blocked" /><span>自动下载</span></label>
+          <span v-if="ws.state.selected.length > ws.state.info.capabilities.max_lookup" class="rs-warning">单次查找最多 {{ ws.state.info.capabilities.max_lookup }} 篇，请调整选择后提交</span>
         </template>
       </RescreenReferenceList>
     </div>
     <div v-if="ws.state.detail" class="preview-drawer">
       <div class="drawer-head">
         <div>
-          <h4>全文查看 / 更改</h4>
+          <h4>全文详情</h4>
           <p>{{ ws.state.detail.title }}</p>
         </div>
         <div class="rs-actions">
@@ -85,7 +83,7 @@
         </template>
         <div v-else class="manual-upload-box">
           <i class="fas fa-cloud-upload-alt"></i><strong>当前文献尚无可读全文</strong>
-          <p>上传正确 PDF，校验与提取完成后确认绑定。</p>
+          <p>仅为当前文献上传一个 PDF，校验与提取完成后确认绑定。</p>
           <button
             class="btn-primary"
             :disabled="blocked"
@@ -110,7 +108,7 @@
             @click="unbind"
           >
             解除当前绑定
-          </button><button @click="advancedOpen = true">选择项目已有全文</button>
+          </button><button @click="chooseExisting(ws.state.detail)">选择已有 PDF</button>
         </div>
         <form class="rs-toolbar rs-inset" @submit.prevent="manual">
           <input
@@ -125,79 +123,30 @@
     </div>
     <RescreenDialog
       :open="advancedOpen"
-      title="选择全文与查看查找结果"
+      :title="dialogMode === 'assets' ? '选择已有 PDF' : '全文查找结果'"
+      :subtitle="dialogMode === 'assets' ? '' : '查看查找进度、候选全文与绑定结果'"
+      :icon="dialogMode === 'assets' ? 'fas fa-file-pdf' : 'fas fa-search'"
       wide
       @close="advancedOpen = false"
     >
       <div class="fulltext-dialog-content">
-        <section v-if="!ws.state.lookupReferenceId" class="rs-card">
-          <div class="rs-toolbar">
-            <h3>项目全文资产</h3>
-            <button @click="ws.read(() => ws.loadAssets())">刷新</button>
+        <section v-if="dialogMode === 'assets'" class="pdf-picker">
+          <p v-if="ws.state.error" class="rs-warning" role="alert">{{ ws.state.error }}</p>
+          <div class="rs-section-title"><span class="rs-muted">选择当前项目已上传的 PDF，绑定到上方文献</span><button :disabled="blocked" @click="ws.read(() => ws.loadAssets())">刷新</button></div>
+          <div v-if="!ws.state.assets.items.length" class="picker-empty">
+            <i class="far fa-file-pdf"></i><strong>暂无已上传的 PDF</strong>
+            <p>可关闭弹窗，使用该文献右侧的“上传”添加 PDF。</p>
           </div>
-          <div class="rs-table-scroll">
-            <table class="rs-table">
-              <thead>
-                <tr>
-                  <th>ID / 文件</th>
-                  <th>处理状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="asset in ws.state.assets.items" :key="asset.id">
-                  <td class="rs-title-cell">
-                    <strong :title="asset.original_filename">#{{ asset.id }} · {{ asset.original_filename }}</strong><small>{{ asset.page_count || '—' }} 页 ·
-                      {{ (asset.size_bytes / 1048576).toFixed(1) }} MB</small>
-                  </td>
-                  <td>
-                    <span
-                      class="rs-badge"
-                      :class="asset.ai_ready ? 'success' : 'warning'"
-                    >{{
-                      asset.ai_ready ? 'AI 就绪' : label(asset.status)
-                    }}</span><small v-if="asset.extraction_truncated">提取覆盖不完整，不能用于完整全文 AI 复筛</small><small v-if="asset.error_message">{{
-                      asset.error_message
-                    }}</small>
-                  </td>
-                  <td class="rs-actions">
-                    <a
-                      v-if="asset.download_url"
-                      :href="asset.download_url"
-                      target="_blank"
-                      rel="noopener"
-                    >查看 PDF</a><button
-                      v-if="asset.status === 'ready'"
-                      :disabled="blocked || !ws.state.detail"
-                      @click="assetId = asset.id; advancedOpen = false"
-                    >
-                      选择绑定
-                    </button><button
-                      v-if="asset.status === 'failed'"
-                      :disabled="blocked"
-                      @click="
-                        ws.action(() => ws.api.assetAction(asset.id, 'retry'))
-                      "
-                    >
-                      重新处理
-                    </button>
-                  </td>
-                </tr>
-                <tr v-if="!ws.state.assets.items.length">
-                  <td colspan="3" class="rs-empty">
-                    暂无全文资产，上传 PDF 后会在这里显示
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <RescreenPagination
-            :page="ws.state.assets"
-            @change="(p, s) => ws.read(() => ws.loadAssets(p, s))"
-          />
+          <article v-for="asset in ws.state.assets.items" :key="asset.id" class="pdf-choice">
+            <i class="fas fa-file-pdf"></i>
+            <div class="pdf-choice-info"><strong>{{ asset.original_filename }}</strong><small>{{ asset.page_count || '—' }} 页 · {{ (asset.size_bytes / 1048576).toFixed(1) }} MB · {{ label(asset.status) }}</small><small v-if="asset.error_message" class="rs-warning">{{ asset.error_message }}</small></div>
+            <a v-if="asset.download_url" :href="asset.download_url" target="_blank" rel="noopener">预览</a>
+            <button class="primary" :disabled="blocked || asset.status !== 'ready'" @click="chooseAsset(asset)">绑定此 PDF</button>
+          </article>
+          <RescreenPagination :page="ws.state.assets" :disabled="blocked" @change="(p, s) => ws.read(() => ws.loadAssets(p, s))" />
         </section>
-        <section class="rs-card">
-          <h3>查找任务</h3>
+        <section v-if="dialogMode === 'results'" class="rs-card">
+          <h3>查找记录</h3>
           <div
             v-for="job in ws.state.lookups.items"
             :key="job.id"
@@ -226,7 +175,7 @@
             </div>
           </div>
           <p v-if="!ws.state.lookups.items.length" class="rs-empty">
-            暂无查找记录，可点击该文献的“查找全文”或“本地匹配”
+            暂无查找记录，可点击文献的“在线查找”或使用“批量在线查找”。查找时会先匹配项目已有 PDF。
           </p>
           <RescreenPagination
             :page="ws.state.lookups"
@@ -302,6 +251,7 @@ const assetId = ref('')
 const uploadInput = ref(null)
 const pendingReference = ref(null)
 const advancedOpen = ref(false)
+const dialogMode = ref('results')
 const selectedAsset = computed(() =>
   ws.state.assets.items.find((asset) => asset.id === Number(assetId.value)),
 )
@@ -333,15 +283,16 @@ async function uploadForReference(event) {
 function sourceName(source) { return ({local: '项目已有全文', europe_pmc: 'Europe PMC', unpaywall: 'Unpaywall', semantic_scholar: 'Semantic Scholar', crossref: 'Crossref', manual_link: '手工链接'})[source] || source }
 const manualUrl = ref('')
 const blocked = computed(() => ws.state.working || ws.state.info.busy)
-const batchDownload = ref(true)
+const autoDownload = ref(true)
 const batchLimitHint = computed(() => `选择会跨页保留，每批最多 ${ws.state.info.capabilities.max_lookup} 篇`)
 const canBatchLookup = computed(() => ws.state.selected.length > 0 && ws.state.selected.length <= ws.state.info.capabilities.max_lookup)
-function batchLookup(mode) {
+function batchLookup() {
   if (blocked.value || !canBatchLookup.value) return
-  return submitLookup(mode, [...ws.state.selected], mode === 'online' && batchDownload.value, null)
+  return submitLookup('online', [...ws.state.selected], autoDownload.value, null)
 }
 onMounted(() => ws.read(() => Promise.all([ws.loadAssets(), ws.loadLookups()])))
 async function showResults(row) {
+  dialogMode.value = 'results'
   ws.state.lookupReferenceId = row?.id || null
   ws.state.lookupId = null
   await ws.read(async () => {
@@ -353,7 +304,7 @@ async function showResults(row) {
 async function chooseExisting(row) {
   assetId.value = ''
   ws.state.lookupReferenceId = null
-  await ws.read(() => ws.loadLookups(1))
+  dialogMode.value = 'assets'
   const detail = await ws.read(() => ws.selectReference(row.id))
   if (!detail) return
   await ws.read(() => ws.loadAssets(1))
@@ -363,8 +314,8 @@ function open(row) {
   assetId.value = ''
   ws.read(() => ws.selectReference(row.id))
 }
-async function lookup(mode, row, download) {
-  return submitLookup(mode, [row.id], download, row.id)
+async function lookup(mode, row) {
+  return submitLookup(mode, [row.id], mode === 'online' && autoDownload.value, row.id)
 }
 async function submitLookup(mode, ids, download, referenceId) {
   const payload = {
@@ -378,6 +329,7 @@ async function submitLookup(mode, ids, download, referenceId) {
       const job = await ws.keyed('lookup', payload, (key) =>
         ws.api.lookupStart(ws.state.projectId, payload, key),
       )
+      dialogMode.value = 'results'
       ws.state.lookupReferenceId = referenceId
       await ws.loadLookups(1)
       await ws.loadLookup(job.id)
@@ -386,9 +338,14 @@ async function submitLookup(mode, ids, download, referenceId) {
     '查找任务已提交，可在结果中查看每篇文献的进度。',
   )
 }
+async function chooseAsset(asset) {
+  assetId.value = asset.id
+  await bind()
+  if (!ws.state.error) advancedOpen.value = false
+}
 function bind() {
   const detail = ws.state.detail
-  ws.action(async () => {
+  return ws.action(async () => {
     await ws.api.binding(detail.id, {
       asset_id: Number(assetId.value),
       expected_version: detail.input_version,
@@ -784,4 +741,19 @@ function safeLink(url) {
 .fulltext-dialog-content > .rs-card {
   box-shadow: none;
 }
+</style>
+
+<style scoped>
+.pdf-picker { display: flex; flex-direction: column; gap: 12px; }
+.pdf-choice { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 12px; }
+.pdf-choice > i { color: #818cf8; font-size: 24px; }
+.pdf-choice-info { flex: 1; min-width: 0; }
+.pdf-choice-info strong { display: block; overflow-wrap: anywhere; font-size: 13px; }
+.pdf-choice-info small { display: block; color: #94a3b8; font-size: 12px; margin-top: 4px; }
+.picker-empty { text-align: center; padding: 32px 16px; background: #f8fafc; border-radius: 12px; color: #64748b; }
+.picker-empty i { display: block; font-size: 32px; color: #a5b4fc; margin-bottom: 10px; }
+.picker-empty p { margin: 6px 0 0; font-size: 12px; }
+.manual-upload-box { height: auto; min-height: 0; padding: 24px; }
+.manual-upload-box > i { font-size: 28px; }
+@media (max-width: 600px) { .pdf-choice { flex-wrap: wrap; } .pdf-choice-info { flex-basis: 70%; } }
 </style>
