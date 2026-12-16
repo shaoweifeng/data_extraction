@@ -7,8 +7,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from core.models_billing import AddonProductVersion, RechargeCode, UserConcurrencyGrant
-from core.services.entitlement_service import _active_entitlement, _sync_locked
+from core.models_billing import AddonProductVersion, RechargeCode, UserConcurrencyGrant, UserStorageGrant
+from core.services.entitlement_service import _active_entitlement, _is_admin, _sync_locked
 
 
 class AddonError(ValueError):
@@ -24,15 +24,20 @@ def active_concurrency_grant(user, now):
 def eligibility(user, version, *, now=None):
     """Evaluate actual plan rights, ignoring an existing add-on's slot increase."""
     now = now or timezone.now()
-    plan = _active_entitlement(user, now) if settings.PLAN_BILLING_ENABLED else None
+    needs_plan = version.requires_subscription or version.kind == 'CONCURRENCY'
+    plan = _active_entitlement(user, now) if needs_plan and settings.PLAN_BILLING_ENABLED else None
     if version.requires_subscription and not plan:
         return '请先开通有效的个人套餐'
+    if version.kind == 'STORAGE':
+        override = getattr(getattr(user, 'profile', None), 'quota_storage_mb_override', None)
+        if not settings.USER_STORAGE_QUOTA_ENABLED or override == -1 or _is_admin(user):
+            return '当前账户无需扩容'
     if version.kind == 'CONCURRENCY':
         base = plan.price_version.ai_call_slots if plan else settings.PLAN_FREE_AI_CALL_SLOTS
         override = getattr(getattr(user, 'profile', None), 'ai_call_slots_override', None)
         if override is not None:
             base = override
-        if user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') == 'admin':
+        if _is_admin(user):
             return '管理员无需购买并发升级'
         if version.target_slots <= base:
             return '当前基础并发已达到或超过此档位'
@@ -61,7 +66,7 @@ def catalog(user):
             'id': version.pk, 'code': version.product.code, 'name': version.product.name,
             'version': version.version, 'kind': version.kind,
             'reference_price_cny': str(version.reference_price_cny),
-            'credits': version.credits, 'target_slots': version.target_slots,
+            'credits': version.credits, 'target_slots': version.target_slots, 'storage_gb': version.storage_gb,
             'valid_months': version.valid_months,
             'requires_subscription': version.requires_subscription,
             'eligible': not reason, 'ineligible_reason': reason,
@@ -98,7 +103,14 @@ def redeem_addon_code(user, code_str):
         raise AddonError(reason)
 
     result = {'message': '兑换成功', 'credits_added': 0}
-    if version.kind == 'CONCURRENCY':
+    if version.kind == 'STORAGE':
+        end = timezone.localtime(now) + relativedelta(months=version.valid_months)
+        grant = UserStorageGrant.objects.create(
+            user=user, version=version, source_code=code, starts_at=now, expires_at=end,
+        )
+        result.update(message=f'存储空间已增加 {version.storage_gb} GB', grant_id=grant.pk,
+                      storage_gb=version.storage_gb, expires_at=end.isoformat())
+    elif version.kind == 'CONCURRENCY':
         tail = UserConcurrencyGrant.objects.filter(
             user=user, cancelled=False, expires_at__gt=now,
         ).order_by('-expires_at', '-pk').first()

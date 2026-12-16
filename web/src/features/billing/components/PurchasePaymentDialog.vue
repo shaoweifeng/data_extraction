@@ -7,7 +7,8 @@
       <div class="summary">
         <span>支付金额</span><strong>¥{{ order?.amount || previewPrice }}</strong>
         <p v-if="!order">创建订单后以服务器确认的金额为准。</p>
-        <p v-if="!order">{{ item.kind === 'CONCURRENCY' ? `提升至 ${item.target_slots} 并发` : `${Number(item.kind ? item.credits : item.included_credits).toLocaleString('zh-CN')} 积分` }} · {{ item.valid_months || 1 }} 个月</p>
+        <p v-if="!order">{{ addonBenefit(item) }} · {{ item.valid_months || 1 }} 个月</p>
+        <p v-if="item.kind === 'STORAGE'">到账后立即扩容，与已有空间叠加，独立到期，不自动续费。</p>
         <p>购买账号：{{ account }}</p>
         <p v-if="order">订单号：{{ order.number }}</p>
         <p v-if="order">{{ order.product.months }} 个月 · {{ order.product.kind === 'plan' ? '个人套餐' : '加购商品' }}</p>
@@ -32,6 +33,7 @@
 </template>
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { addonBenefit } from '../products'
 import * as api from '../api'
 const props = defineProps({ item: { type: Object, required: true }, account: { type: String, required: true }, initialOrder: { type: Object, default: null } })
 const emit = defineEmits(['close', 'contact', 'paid'])

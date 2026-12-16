@@ -6,8 +6,8 @@ import SiteFiling from '@/shared/components/SiteFiling.vue'
 const render = item => renderToString(createSSRApp(PurchasePaymentDialog, { item, account: 'buyer@example.com' }))
 describe('manual Alipay payment instructions', () => {
   it('shows actual catalog price and manual redemption rather than automatic payment confirmation', async () => {
-    const html = await render({ name: 'Lite', version: 'lite-v1', monthly_price_cny: 399, included_credits: 15000, ai_call_slots: 4, project_limit: 5 })
-    expect(html).toContain('¥399')
+    const html = await render({ name: 'Lite', version: 'personal-v3-2026-12-16', monthly_price_cny: 299, included_credits: 20000, ai_call_slots: 4, project_limit: 3 })
+    expect(html).toContain('¥299')
     expect(html).toContain('确认订单')
     expect(html).toContain('buyer@example.com')
     expect(html).toContain('支付宝安全收银台')

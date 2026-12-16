@@ -1,14 +1,16 @@
 <template>
   <div>
-    <p class="addon-note">{{ kind === 'credits' ? '订阅用户可兑换优惠积分包；无需套餐也可追加体验积分。所有积分补充均在兑换后 12 个月内有效。' : '升级至目标并发，不叠加。需有有效套餐；同档可续期，有效期内暂不支持跨档更换。' }}</p>
+    <p v-if="kind === 'storage'" class="addon-note">每 GB 每月 10 元，所有项目共享。可叠加购买，每份自到账起独立计时，不自动续费。</p>
+    <p v-else class="addon-note">{{ kind === 'credits' ? '订阅用户可兑换优惠积分包；无需套餐也可追加体验积分。所有积分补充均在兑换后 12 个月内有效。' : '升级至目标并发，不叠加。需有有效套餐；同档可续期，有效期内暂不支持跨档更换。' }}</p>
     <div v-if="kind === 'concurrency' && Number(current.ai_call_slots) >= 16" class="addon-note status">当前已达到最高公开并发档位。已有同档升级包仍可按资格续期。</div>
     <div class="addon-grid">
       <article v-for="item in visibleProducts" :key="item.version" class="addon-card" :class="{ unavailable: !item.eligible }">
-        <span class="addon-badge">{{ item.kind === 'TRIAL' ? '无需订阅' : '订阅用户专享' }}</span>
+        <span class="addon-badge">{{ item.kind === 'TRIAL' || item.requires_subscription === false ? '无需订阅' : '订阅用户专享' }}</span>
         <h3>{{ item.name }}</h3>
-        <div class="addon-amount">{{ item.kind === 'CONCURRENCY' ? `提升至 ${item.target_slots} 并发` : `${number(item.credits)} 积分` }}</div>
-        <div class="addon-price">¥{{ Number(item.reference_price_cny) }}<small>{{ item.kind === 'CONCURRENCY' ? '/ 自然月' : '/ 份' }}</small></div>
-        <p>{{ item.kind === 'CONCURRENCY' ? `有效 ${item.valid_months} 个自然月；不附送积分，不增加项目或存储额度。` : `兑换后有效 ${item.valid_months} 个月；不改变套餐及并发权益。` }}</p>
+        <div class="addon-amount">{{ addonBenefit(item) }}</div>
+        <div class="addon-price">¥{{ Number(item.reference_price_cny) }}<small>{{ item.kind === 'STORAGE' ? '/ 月' : item.kind === 'CONCURRENCY' ? '/ 自然月' : '/ 份' }}</small></div>
+        <p v-if="item.kind === 'STORAGE'">有效期 1 个月，不增加项目名额。到期后保留文件，超额期间暂停新增上传。</p>
+        <p v-else>{{ item.kind === 'CONCURRENCY' ? `有效 ${item.valid_months} 个自然月；不附送积分，不增加项目或存储额度。` : `兑换后有效 ${item.valid_months} 个月；不改变套餐及并发权益。` }}</p>
         <p v-if="!item.eligible" class="eligibility">{{ item.ineligible_reason }}</p>
         <button v-if="!item.eligible && item.ineligible_reason?.includes('先开通')" class="secondary" type="button" @click="$emit('show-plans')">查看个人套餐</button>
         <button v-else-if="item.eligible" type="button" @click="$emit('consult', item)">立即购买</button>
@@ -20,11 +22,10 @@
 
 <script setup>
 import { computed } from 'vue'
-import { selectAddonProducts } from '../products'
+import { addonBenefit, selectAddonProducts } from '../products'
 const props = defineProps({ products: { type: Array, default: () => [] }, kind: { type: String, default: 'credits' }, current: { type: Object, default: () => ({}) }, contactEnabled: Boolean })
 defineEmits(['consult', 'show-plans'])
 const visibleProducts = computed(() => selectAddonProducts(props.products, props.kind, props.current))
-const number = value => Number(value || 0).toLocaleString('zh-CN')
 </script>
 
 <style scoped>

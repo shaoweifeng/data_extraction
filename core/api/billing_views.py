@@ -328,7 +328,7 @@ def plans(request):
     now = timezone.now()
     rows = (
         PlanPriceVersion.objects.filter(
-            status='published', plan__is_active=True,
+            status='published', is_listed=True, plan__is_active=True,
         ).filter(
             models.Q(effective_from__isnull=True) | models.Q(effective_from__lte=now),
         ).filter(
@@ -347,6 +347,8 @@ def plans(request):
             'plan_code': item.price_version.plan.code,
             'plan_name': item.price_version.plan.name,
             'version': item.price_version.version,
+            'project_limit': item.price_version.project_limit,
+            'storage_limit_mb': item.price_version.storage_limit_mb,
             'starts_at': item.starts_at.isoformat(),
             'expires_at': item.expires_at.isoformat(),
         } for item in scheduled],

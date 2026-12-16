@@ -23,4 +23,14 @@ describe('add-on storefront rendering', () => {
     expect(html).toContain('最高公开并发档位')
     expect(html).not.toContain('>立即购买</button>')
   })
+  it('shows only storage offers with monthly price and stacking terms', async () => {
+    const html = await render({ kind: 'storage', products: [
+      { version: '5g', kind: 'STORAGE', storage_gb: 5, requires_subscription: false, eligible: true, reference_price_cny: '50.00', credits: 0 },
+      { version: 'points', kind: 'CREDIT', credits: 100 },
+    ] })
+    for (const label of ['+5 GB 存储空间', '¥50', '无需订阅', '立即购买', '不自动续费', '可叠加']) {
+      expect(html).toContain(label)
+    }
+    expect(html).not.toContain('积分')
+  })
 })

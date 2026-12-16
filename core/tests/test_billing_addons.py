@@ -234,6 +234,56 @@ class BillingAddonTests(TestCase):
         tail = UserConcurrencyGrant.objects.order_by('-expires_at').first()
         self.assertEqual((tail.expires_at.month, tail.expires_at.day, tail.anchor_day), (4, 30, 31))
 
+    @override_settings(PLAN_FREE_STORAGE_MB=100, USER_STORAGE_QUOTA_ENABLED=True)
+    def test_storage_addons_stack_and_expire_independently(self):
+        from core.services.storage_quota_service import enforce_user_storage_quota, StorageQuotaExceeded
+        for gb in (1, 5, 10):
+            item = self.version(f'STORAGE_{gb}G')
+            self.assertEqual((item.reference_price_cny, item.storage_gb, item.valid_months), (10 * gb, gb, 1))
+        first = self.code('STORAGE_1G')
+        redeem_addon_code(self.user, first.code)
+        with self.assertRaises(AddonError):
+            redeem_addon_code(self.user, first.code)
+        redeem_addon_code(self.user, self.code('STORAGE_5G', 'second').code)
+        self.assertEqual(resolve_user_entitlements(self.user).storage_limit_mb, 100 + 6 * 1024)
+        self.user.storage_grants.filter(source_code=first).update(
+            starts_at=self.now - timedelta(days=31), expires_at=self.now)
+        current = self.client.get('/api/billing/plans/').data['current']
+        self.assertEqual(current['storage_limit_mb'], 100 + 5 * 1024)
+        self.assertEqual(len(current['storage_grants']), 1)
+        enforce_user_storage_quota(self.user, (100 + 5 * 1024) * 1024**2)
+        with self.assertRaises(StorageQuotaExceeded):
+            enforce_user_storage_quota(self.user, (100 + 5 * 1024) * 1024**2 + 1)
+        self.user.storage_grants.update(cancelled=True)
+        self.assertEqual(resolve_user_entitlements(self.user).storage_limit_mb, 100)
+
+    def test_storage_package_requires_limited_account_and_correct_price(self):
+        item = self.version('STORAGE_1G')
+        item.reference_price_cny = Decimal('9.99')
+        with self.assertRaises(ValidationError):
+            item.full_clean()
+        with override_settings(USER_STORAGE_QUOTA_ENABLED=False):
+            with self.assertRaisesRegex(AddonError, '无需扩容'):
+                redeem_addon_code(self.user, self.code('STORAGE_1G').code)
+        self.user.profile.quota_storage_mb_override = -1
+        self.user.profile.save(update_fields=['quota_storage_mb_override'])
+        with self.assertRaisesRegex(AddonError, '无需扩容'):
+            redeem_addon_code(self.user, self.code('STORAGE_5G', 'NO-LIMIT').code)
+
+    def test_existing_plan_preserved_until_new_version_starts(self):
+        from core.services.entitlement_service import redeem_plan_code
+        legacy = PlanPriceVersion.objects.get(plan__code='LITE', version='personal-v1-2026-10-13', is_listed=False)
+        current = PlanPriceVersion.objects.get(plan__code='LITE', is_listed=True, status='published')
+        for i, plan in enumerate((legacy, current)):
+            code = RechargeCode.objects.create(code=f'SUB-{i}', code_type='PLAN', credits=0,
+                                               plan_price_version=plan, valid_months=1)
+            redeem_plan_code(self.user, code.code)
+        old = resolve_user_entitlements(self.user)
+        self.assertEqual((old.project_limit, old.storage_limit_mb), (5, 20480))
+        next_plan = self.user.plan_entitlements.get(price_version=current)
+        with patch('django.utils.timezone.now', return_value=next_plan.starts_at):
+            new = resolve_user_entitlements(self.user)
+            self.assertEqual((new.project_limit, new.storage_limit_mb), (3, 3072))
 
 class RuntimeAddonSlotTests(TestCase):
     def task(self):

@@ -40,6 +40,12 @@
             <div v-if="currentPlan.expires_at" class="summary-foot">
               有效至 {{ formatDate(currentPlan.expires_at) }}
             </div>
+            <details v-if="currentPlan.addon_storage_mb" class="summary-foot addon-summary">
+              <summary style="cursor:pointer">已含扩容 {{ currentPlan.addon_storage_mb / 1024 }} GB · 查看到期时间</summary>
+              <div v-for="(grant, index) in currentPlan.storage_grants" :key="index">
+                {{ grant.storage_gb }} GB · {{ formatTime(grant.expires_at) }} 到期
+              </div>
+            </details>
             <div v-if="currentPlan.addon_ai_call_slots" class="summary-foot addon-summary">
               基础 {{ currentPlan.base_ai_call_slots }} 并发 · 升级包目标 {{ currentPlan.addon_ai_call_slots }} 并发<br>
               升级包有效至 {{ formatDate(currentPlan.addon_expires_at) }}（最终以当前有效并发为准）
@@ -64,7 +70,7 @@
           <div>
             <strong>已有待生效套餐</strong>
             <span v-for="item in plansData.scheduled" :key="`${item.version}-${item.starts_at}`">
-              {{ item.plan_name }} 将于 {{ formatDate(item.starts_at) }} 生效
+              {{ item.plan_name }} 将于 {{ formatDate(item.starts_at) }} 生效 · {{ limitText(item.project_limit, '个项目') }} · {{ storageText(item.storage_limit_mb) }}
             </span>
           </div>
         </div>
@@ -333,7 +339,7 @@ function contactForPurchase() {
   openConsult(product)
 }
 const productTab = ref('plans')
-const productTabs = [{ key: 'plans', label: '个人套餐' }, { key: 'credits', label: '积分补充' }, { key: 'concurrency', label: '并发升级' }]
+const productTabs = [{ key: 'plans', label: '个人套餐' }, { key: 'credits', label: '积分补充' }, { key: 'concurrency', label: '并发升级' }, { key: 'storage', label: '存储扩容' }]
 const copiedKey = ref('')
 const qrLoadFailed = ref(false)
 const qrPreviewOpen = ref(false)

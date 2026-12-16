@@ -37,7 +37,7 @@ class PaymentTests(TestCase):
         self.other = get_user_model().objects.create_user('other',password='pw')
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.plan = PlanPriceVersion.objects.filter(plan__code='LITE',status='published').first()
+        self.plan = PlanPriceVersion.objects.filter(plan__code='LITE',status='published',is_listed=True).first()
         self.addon = AddonProductVersion.objects.get(product__code='TRIAL_5K')
 
     def order(self,kind='addon',key='request-key-123456'):
@@ -71,6 +71,31 @@ class PaymentTests(TestCase):
         self.assertEqual(params['method'],'alipay.trade.page.pay')
         self.assertIn('99.00',params['biz_content'])
         self.assertEqual(params['sign_type'],'RSA2')
+
+    def test_unlisted_plan_cannot_be_purchased(self):
+        for legacy in PlanPriceVersion.objects.filter(plan__code='LITE', is_listed=False):
+            with self.assertRaises(PaymentError):
+                create_order(self.user, 'plan', legacy.pk, 'legacy-order-123456')
+
+    def test_new_plan_orders_use_reduced_prices(self):
+        for code, price in [('LITE', 299), ('PLUS', 499), ('PRO', 799)]:
+            version = PlanPriceVersion.objects.get(plan__code=code, is_listed=True, status='published')
+            order = create_order(self.user, 'plan', version.pk, f'new-price-order-{code}')
+            self.assertEqual(order.amount, price)
+
+    def test_storage_payment_settles_once_without_credits(self):
+        from core.services.entitlement_service import resolve_user_entitlements
+        self.addon = AddonProductVersion.objects.get(product__code='STORAGE_5G')
+        before = resolve_user_entitlements(self.user)
+        order = self.order()
+        self.assertEqual(order.amount, 50)
+        self.assertEqual(order.product_snapshot['storage_gb'], 5)
+        receipt = self.sign(self.receipt(order))
+        for _ in range(2):
+            self.assertEqual(self.client.post('/api/payments/alipay/notify/', receipt).content, b'success')
+        self.assertEqual(self.user.storage_grants.count(), 1)
+        self.assertEqual(resolve_user_entitlements(self.user).storage_limit_mb, before.storage_limit_mb + 5120)
+        self.assertFalse(CreditGrantBatch.objects.filter(addon_version=self.addon).exists())
 
     def test_signed_notification_grants_credits_once(self):
         order = self.order()

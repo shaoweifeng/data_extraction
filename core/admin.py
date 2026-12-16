@@ -18,7 +18,7 @@ from .models_billing import (
     PlanCatalog, PlanPriceVersion, UserPlanEntitlement, PlanBillingPeriod,
     CreditGrantBatch, CreditAllocation, ModelBillingRate, ModelUsageDetail,
     CreditReservation, CreditReservationAllocation,
-    AddonProduct, AddonProductVersion, UserConcurrencyGrant,
+    AddonProduct, AddonProductVersion, UserConcurrencyGrant, UserStorageGrant,
 )
 from core.rescreening import admin as _rescreening_admin  # noqa: F401
 
@@ -603,6 +603,11 @@ class RechargeCodeAdmin(admin.ModelAdmin):
     search_fields = ['code', 'note', 'used_by__username']
     readonly_fields = ['created_by', 'is_used', 'used_by', 'used_at', 'created_at']
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'plan_price_version':
+            kwargs['queryset'] = PlanPriceVersion.objects.filter(is_listed=True, status='published', plan__is_active=True)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     @admin.display(description='使用者', ordering='used_by__username')
     def used_by_display(self, obj):
         if obj.used_by_id and obj.used_by:
@@ -693,7 +698,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
                 if code_type == 'PLAN':
                     from core.models_billing import PlanPriceVersion
                     plan_version = PlanPriceVersion.objects.get(
-                        pk=int(request.POST.get('plan_price_version')), plan__is_active=True,
+                        pk=int(request.POST.get('plan_price_version')), plan__is_active=True, is_listed=True,
                         status='published',
                     )
 
@@ -754,7 +759,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
             'opts': self.model._meta,
             'addon_versions': AddonProductVersion.objects.filter(status='published', product__is_active=True).select_related('product'),
             'plan_versions': PlanPriceVersion.objects.filter(
-                status='published', plan__is_active=True,
+                status='published', plan__is_active=True, is_listed=True,
             ).select_related('plan').order_by('monthly_price_cny'),
         })
 
@@ -916,7 +921,7 @@ class AddonProductAdmin(admin.ModelAdmin):
 @admin.register(AddonProductVersion)
 class AddonProductVersionAdmin(BillingVersionAdmin):
     list_display = ['product', 'version', 'status', 'reference_price_cny', 'reference_cost',
-                    'credits', 'target_slots', 'valid_months', 'requires_subscription']
+                    'credits', 'target_slots', 'storage_gb', 'valid_months', 'requires_subscription']
     list_filter = ['kind', 'status']
     actions = ['publish_selected_versions', 'revoke_selected_versions']
 
@@ -938,6 +943,12 @@ class AddonProductVersionAdmin(BillingVersionAdmin):
             self.log_change(request, obj, '撤销商品版本；已生效权益不受影响')
 
 
+@admin.register(UserStorageGrant)
+class UserStorageGrantAdmin(BillingAuditAdmin):
+    list_display = ['user', 'version', 'starts_at', 'expires_at', 'cancelled']
+    search_fields = ['user__username', 'version__version']
+
+
 @admin.register(UserConcurrencyGrant)
 class UserConcurrencyGrantAdmin(BillingAuditAdmin):
     list_display = ['user', 'version', 'starts_at', 'expires_at', 'cancelled']
@@ -947,7 +958,7 @@ class UserConcurrencyGrantAdmin(BillingAuditAdmin):
 @admin.register(PlanPriceVersion)
 class PlanPriceVersionAdmin(BillingVersionAdmin):
     list_display = [
-        'plan', 'version', 'status', 'monthly_price_cny', 'included_credits',
+        'plan', 'version', 'status', 'is_listed', 'monthly_price_cny', 'included_credits',
         'ai_call_slots', 'project_limit', 'storage_limit_mb',
     ]
     list_filter = ['status', 'plan']

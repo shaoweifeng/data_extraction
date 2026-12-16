@@ -29,6 +29,8 @@ class ResolvedEntitlements:
     base_ai_call_slots: int | None = None
     addon_ai_call_slots: int | None = None
     addon_expires_at: str | None = None
+    addon_storage_mb: int = 0
+    storage_grants: tuple = ()
 
     def as_dict(self):
         return asdict(self)
@@ -167,7 +169,7 @@ def resolve_user_entitlements(user, *, sync=True) -> ResolvedEntitlements:
     else:
         project_limit = int(getattr(settings, 'PLAN_FREE_PROJECT_LIMIT', 1))
         ai_call_slots = int(getattr(settings, 'PLAN_FREE_AI_CALL_SLOTS', 2))
-        storage_limit_mb = int(getattr(settings, 'PLAN_FREE_STORAGE_MB', 5120))
+        storage_limit_mb = int(getattr(settings, 'PLAN_FREE_STORAGE_MB', 100))
         source = 'free'
         code = 'FREE'
         name = '免费体验'
@@ -180,6 +182,16 @@ def resolve_user_entitlements(user, *, sync=True) -> ResolvedEntitlements:
         for value in (project_override, slots_override, storage_override)
     ):
         source = 'admin_override'
+    from core.models_billing import UserStorageGrant
+    if storage_override is not None:
+        storage_limit_mb = storage_override
+    storage_grants = tuple(
+        {'storage_gb': gb, 'expires_at': expiry.isoformat()}
+        for gb, expiry in UserStorageGrant.objects.filter(
+            user=user, cancelled=False, starts_at__lte=now, expires_at__gt=now,
+        ).order_by('expires_at', 'pk').values_list('version__storage_gb', 'expires_at')
+    )
+    extra_mb = sum(item['storage_gb'] for item in storage_grants) * 1024
     from core.services.billing_addon_service import active_concurrency_grant
     grant = active_concurrency_grant(user, now)
     addon_slots = grant.version.target_slots if grant else 0
@@ -196,9 +208,9 @@ def resolve_user_entitlements(user, *, sync=True) -> ResolvedEntitlements:
         source=source,
         project_limit=project_override if project_override is not None else project_limit,
         ai_call_slots=slots_override if slots_override is not None else max(ai_call_slots, addon_slots),
-        storage_limit_mb=(
-            storage_override if storage_override is not None else storage_limit_mb
-        ),
+        storage_limit_mb=storage_limit_mb + extra_mb if storage_limit_mb >= 0 else -1,
+        addon_storage_mb=extra_mb,
+        storage_grants=storage_grants,
         entitlement_id=entitlement_id,
         starts_at=starts_at,
         expires_at=expires_at,

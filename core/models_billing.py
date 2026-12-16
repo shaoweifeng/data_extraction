@@ -284,7 +284,7 @@ class RechargeCode(models.Model):
 
 
 class AddonProduct(models.Model):
-    KIND_CHOICES = [('CREDIT', '订阅积分包'), ('TRIAL', '追加体验积分'), ('CONCURRENCY', '并发升级')]
+    KIND_CHOICES = [('CREDIT', '订阅积分包'), ('TRIAL', '追加体验积分'), ('CONCURRENCY', '并发升级'), ('STORAGE', '存储扩容')]
     code = models.CharField(max_length=40, unique=True, verbose_name='商品编码')
     name = models.CharField(max_length=80, verbose_name='名称')
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, verbose_name='类型')
@@ -307,6 +307,7 @@ class AddonProductVersion(models.Model):
     kind = models.CharField(max_length=16, choices=AddonProduct.KIND_CHOICES)
     reference_price_cny = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='参考售价')
     credits = models.PositiveIntegerField(default=0, verbose_name='积分')
+    storage_gb = models.PositiveIntegerField(default=0, verbose_name='扩容空间(GB)')
     target_slots = models.PositiveSmallIntegerField(default=0, verbose_name='目标并发')
     valid_months = models.PositiveSmallIntegerField(default=12, verbose_name='权益有效月数')
     requires_subscription = models.BooleanField(default=True, verbose_name='要求有效套餐')
@@ -327,7 +328,14 @@ class AddonProductVersion(models.Model):
         if (self.reference_price_cny is None or self.reference_price_cny < 0
                 or self.valid_months is None or self.valid_months < 1):
             raise ValidationError('价格不得为负，有效月数必须大于 0。')
-        if self.kind == 'CONCURRENCY':
+        if self.kind == 'STORAGE':
+            if not self.storage_gb or self.credits or self.target_slots or self.valid_months != 1:
+                raise ValidationError('存储包需指定正整数 GB，有效期为一个月，不附带积分或并发。')
+            if self.reference_price_cny != self.storage_gb * 10:
+                raise ValidationError('存储包每 GB 每月 10 元。')
+        elif self.storage_gb:
+            raise ValidationError('只有存储包可以配置扩容空间。')
+        elif self.kind == 'CONCURRENCY':
             if self.target_slots not in (4, 8, 16) or self.credits or not self.requires_subscription:
                 raise ValidationError('并发包必须要求套餐，目标为 4/8/16，积分为 0。')
         elif self.kind in ('CREDIT', 'TRIAL'):
@@ -348,6 +356,22 @@ class AddonProductVersion(models.Model):
                 if changed or (previous['status'] == 'revoked' and self.status != 'revoked'):
                     raise ValidationError('已发布商品版本不可修改，请创建新版本。')
         super().save(*args, **kwargs)
+
+
+class UserStorageGrant(models.Model):
+    user = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='storage_grants')
+    version = models.ForeignKey(AddonProductVersion, on_delete=models.PROTECT)
+    source_code = models.OneToOneField(RechargeCode, on_delete=models.PROTECT)
+    starts_at = models.DateTimeField(verbose_name='生效时间')
+    expires_at = models.DateTimeField(verbose_name='到期时间')
+    cancelled = models.BooleanField(default=False, verbose_name='已取消')
+
+    class Meta:
+        db_table = 'plat_user_storage_grant'
+        verbose_name = '用户存储扩容权益'
+        verbose_name_plural = verbose_name
+        indexes = [models.Index(fields=['user', 'expires_at'])]
+        constraints = [models.CheckConstraint(condition=models.Q(expires_at__gt=models.F('starts_at')), name='storage_grant_positive_period')]
 
 
 class UserConcurrencyGrant(models.Model):
@@ -402,6 +426,7 @@ class PlanPriceVersion(models.Model):
     )
     version = models.CharField(max_length=48, verbose_name="版本")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='draft', db_index=True)
+    is_listed = models.BooleanField(default=True, verbose_name='开放新购')
     monthly_price_cny = models.DecimalField(max_digits=10, decimal_places=2, verbose_name="月价（元）")
     valid_months = models.PositiveSmallIntegerField(default=1, verbose_name="有效月数")
     included_credits = models.PositiveIntegerField(verbose_name="每周期积分")

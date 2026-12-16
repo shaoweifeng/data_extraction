@@ -36,7 +36,7 @@ def create_order(user, kind, version_id, request_key):
     if PaymentOrder.objects.filter(user=user, created_at__gte=now-timedelta(minutes=10)).count() >= 10:
         raise PaymentError('创建订单过于频繁，请稍后再试')
     if kind == 'plan':
-        version = PlanPriceVersion.objects.select_related('plan').filter(pk=version_id, status='published', plan__is_active=True).first()
+        version = PlanPriceVersion.objects.select_related('plan').filter(pk=version_id, status='published', is_listed=True, plan__is_active=True).first()
         if not version or (version.effective_from and now < version.effective_from) or (version.effective_until and now >= version.effective_until):
             raise PaymentError('套餐已下架，请刷新商城')
         name, amount = version.plan.name, version.monthly_price_cny * version.valid_months
@@ -54,7 +54,7 @@ def create_order(user, kind, version_id, request_key):
         name, amount = version.product.name, version.reference_price_cny
         relation = {'addon_version':version}
         snapshot = dict(name=name, kind=version.kind, version=version.version, months=version.valid_months,
-            credits=version.credits, target_slots=version.target_slots)
+            credits=version.credits, target_slots=version.target_slots, storage_gb=version.storage_gb)
     else:
         raise PaymentError('未知商品类型')
     if amount <= 0:

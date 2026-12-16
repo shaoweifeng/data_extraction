@@ -71,7 +71,12 @@ class BillingPortalApiTests(TestCase):
         self.assertEqual(data['scheduled'][0]['plan_code'], 'PLUS')
         self.assertEqual({row['plan_code'] for row in data['plans']}, {'LITE', 'PLUS', 'PRO'})
         storage = {row['plan_code']: row['storage_limit_mb'] for row in data['plans']}
-        self.assertEqual(storage, {'LITE': 20480, 'PLUS': 51200, 'PRO': 102400})
+        self.assertEqual(len(data['plans']), 3)
+        prices = {row['plan_code']: Decimal(row['monthly_price_cny']) for row in data['plans']}
+        self.assertEqual(prices, {'LITE': 299, 'PLUS': 499, 'PRO': 799})
+        self.assertEqual(storage, {'LITE': 3072, 'PLUS': 5120, 'PRO': 10240})
+        for row in data['plans']:
+            self.assertEqual(row['project_limit'] * 1024, row['storage_limit_mb'])
 
     def test_transaction_usage_exposes_model_tokens_but_not_internal_cost(self):
         transaction = consume_batch_credits(
