@@ -7,7 +7,7 @@ OpenAI 兼容接口 Provider
 环境变量：
     AI_API_KEY    : API 密钥（必填）
     AI_API_URL    : 接口地址，默认 https://api.deepseek.com/v1
-    AI_MODEL      : 模型名称，默认 deepseek-chat
+    AI_MODEL      : 模型名称，默认 deepseek-flash
     AI_TIMEOUT    : 单次请求超时秒数，默认 120
 """
 
@@ -32,17 +32,17 @@ class OpenAICompatibleProvider(BaseAIProvider):
     """
 
     def _setup(self):
-        self.api_key = (
-            self.config.get("api_key")
-            or os.environ.get("AI_API_KEY", "")
-        )
+        # A missing provider key must never send another vendor's credential.
+        self.api_key = self.config.get("api_key") or ""
+        if not self.config.get("provider") and not self.config.get("api_url"):
+            self.api_key = self.api_key or os.environ.get("AI_API_KEY", "")
         self.base_url = (
             self.config.get("api_url")
             or os.environ.get("AI_API_URL", "https://api.deepseek.com/v1")
         ).rstrip("/")
         self.model = (
             self.config.get("model")
-            or os.environ.get("AI_MODEL", "deepseek-chat")
+            or os.environ.get("AI_MODEL", "deepseek-flash")
         )
         self.provider_id = self.config.get("provider", "")
         self.platform_model_id = self.config.get("id") or self.model
@@ -152,7 +152,7 @@ class OpenAICompatibleProvider(BaseAIProvider):
             API 调用失败或模型不返回 usage 时 token_usage 为 None。
         """
         if not self.api_key:
-            raise ValueError("AI_API_KEY 未配置，无法调用真实 AI API")
+            raise ValueError(f"{self.provider_id.upper() or 'AI'}_API_KEY 未配置，无法调用真实 AI API")
 
         # 截断超长内容（API 限制）
         if len(full_prompt) > 100000:
@@ -168,7 +168,13 @@ class OpenAICompatibleProvider(BaseAIProvider):
         }
         # 各厂商的 OpenAI 兼容接口使用不同扩展字段：Qwen 使用顶层布尔值，
         # DeepSeek 与豆包使用 thinking.type。初筛默认关闭，任务可显式开启。
-        if self.is_reasoning:
+        if self.provider_id in ("glm", "kimi"):
+            # GLM-5.3 Flash / 5.4 and Kimi K3.1 Pro are reasoning-only.
+            payload.pop("temperature")
+            payload["reasoning_effort"] = "high" if self.thinking_enabled else "low"
+            if self.provider_id == "glm":
+                payload["thinking"] = {"type": "enabled"}
+        elif self.is_reasoning:
             if self.provider_id == "qwen":
                 payload["enable_thinking"] = self.thinking_enabled
             else:
@@ -187,10 +193,9 @@ class OpenAICompatibleProvider(BaseAIProvider):
                 body = response.json()
                 msg = body["choices"][0]["message"]
                 content = msg.get("content") or ""
-                # 推理模型（如 deepseek-v4-flash）content 可能为空，
-                # 真正的回答在 reasoning_content 里
-                if not content.strip():
-                    content = msg.get("reasoning_content") or ""
+                # Never use private reasoning as a completed screening decision.
+                if body["choices"][0].get("finish_reason") == "length" and self.provider_id in ("glm", "kimi"):
+                    content = ""
                 # 采集并规范化用量。保留 prompt/completion/total 旧字段，
                 # 同时提供逐调用 v2 明细供影子计费和后续账单复算。
                 raw_usage = body.get("usage") or {}
@@ -210,17 +215,17 @@ class OpenAICompatibleProvider(BaseAIProvider):
                     provider_request_id=request_id,
                 )
                 if not content.strip():
-                    logger.warning("[DeepSeek] 模型返回内容为空（content 和 reasoning_content 均空）")
+                    logger.warning("[%s] 未返回完整回答", self.model)
                     return None, token_usage
                 return content, token_usage
             else:
-                logger.error(f"[DeepSeek] API 返回错误: {response.status_code} {response.text[:200]}")
+                logger.error(f"[{self.model}] API 返回错误: {response.status_code} {response.text[:200]}")
                 return None, None
         except requests.Timeout:
-            logger.error(f"[DeepSeek] 请求超时（{self.timeout}s）")
+            logger.error(f"[{self.model}] 请求超时（{self.timeout}s）")
             return None, None
         except Exception as e:
-            logger.error(f"[DeepSeek] 请求异常: {e}")
+            logger.error(f"[{self.model}] 请求异常: {e}")
             return None, None
 
     def generate_text(self, prompt: str):
@@ -266,7 +271,7 @@ class OpenAICompatibleProvider(BaseAIProvider):
             )
 
         except (json.JSONDecodeError, ValueError) as e:
-            logger.warning(f"[DeepSeek] JSON 解析失败: {e}, 原始响应: {raw[:200]}")
+            logger.warning(f"[{self.model}] JSON 解析失败: {e}, 原始响应: {raw[:200]}")
             return ScreeningResult(
                 title=title,
                 decision="error",

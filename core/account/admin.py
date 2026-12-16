@@ -5,6 +5,7 @@ from django.contrib import messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.template.response import TemplateResponse
 
+from core.admin_forms import UserProfileAdminForm
 from core.models import UserProfile
 from core.models_billing import CreditAccount
 
@@ -32,6 +33,7 @@ class AccountEmailInline(admin.StackedInline):
 
 
 class UserProfileInline(admin.StackedInline):
+    form = UserProfileAdminForm
     model = UserProfile
     fk_name = 'user'
     extra = 0
@@ -205,14 +207,14 @@ class PlatformUserAdmin(DjangoUserAdmin):
             'opts': self.model._meta,
         })
 
-    @admin.action(description='封禁所选账户（需要原因）')
+    @admin.action(permissions=['change'], description='封禁所选账户（需要原因）')
     def ban_accounts(self, request, queryset):
         return self._account_state_action(
             request, queryset, banned=True,
             action_name='ban_accounts', audit_action='account_ban',
         )
 
-    @admin.action(description='解除所选账户封禁（需要原因）')
+    @admin.action(permissions=['change'], description='解除所选账户封禁（需要原因）')
     def unban_accounts(self, request, queryset):
         return self._account_state_action(
             request, queryset, banned=False,
@@ -229,8 +231,18 @@ class AccountEmailAdmin(admin.ModelAdmin):
     raw_id_fields = ['user']
 
 
+class AccountRecordAdmin(admin.ModelAdmin):
+    """Records created by account services are read-only in Admin."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(AccountVerificationToken)
-class AccountVerificationTokenAdmin(admin.ModelAdmin):
+class AccountVerificationTokenAdmin(AccountRecordAdmin):
     list_display = [
         'user', 'purpose', 'expires_at', 'used_at', 'revoked_at',
         'sent_at', 'send_attempts', 'created_at',
@@ -245,7 +257,7 @@ class AccountVerificationTokenAdmin(admin.ModelAdmin):
 
 
 @admin.register(AccountEmailChangeRequest)
-class AccountEmailChangeRequestAdmin(admin.ModelAdmin):
+class AccountEmailChangeRequestAdmin(AccountRecordAdmin):
     list_display = [
         'user', 'new_email', 'expires_at', 'used_at', 'revoked_at',
         'sent_at', 'send_attempts', 'created_at',
@@ -260,14 +272,11 @@ class AccountEmailChangeRequestAdmin(admin.ModelAdmin):
 
 
 @admin.register(AgreementAcceptance)
-class AgreementAcceptanceAdmin(admin.ModelAdmin):
+class AgreementAcceptanceAdmin(AccountRecordAdmin):
     list_display = ('user', 'document_type', 'version', 'accepted_at')
     list_filter = ('document_type', 'version', 'accepted_at')
     search_fields = ('user__username',)
     readonly_fields = [field.name for field in AgreementAcceptance._meta.fields]
-
-    def has_add_permission(self, request):
-        return False
 
     def has_delete_permission(self, request, obj=None):
         route_name = getattr(getattr(request, 'resolver_match', None), 'url_name', '')
@@ -275,33 +284,24 @@ class AgreementAcceptanceAdmin(admin.ModelAdmin):
 
 
 @admin.register(AccountSecurityEvent)
-class AccountSecurityEventAdmin(admin.ModelAdmin):
+class AccountSecurityEventAdmin(AccountRecordAdmin):
     list_display = ('event_type', 'outcome', 'user', 'ip_masked', 'created_at')
     list_filter = ('event_type', 'outcome', 'created_at')
     search_fields = ('user__username', 'identifier_hash', 'ip_hash')
     readonly_fields = [field.name for field in AccountSecurityEvent._meta.fields]
     date_hierarchy = 'created_at'
 
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
-
     def has_delete_permission(self, request, obj=None):
         return False
 
 
 @admin.register(AccountAdminAuditEvent)
-class AccountAdminAuditEventAdmin(admin.ModelAdmin):
+class AccountAdminAuditEventAdmin(AccountRecordAdmin):
     list_display = ('action', 'actor', 'target_username_snapshot', 'created_at')
     list_filter = ('action', 'created_at')
     search_fields = ('actor__username', 'target_username_snapshot')
     readonly_fields = [field.name for field in AccountAdminAuditEvent._meta.fields]
     date_hierarchy = 'created_at'
-
-    def has_add_permission(self, request):
-        return False
 
     def has_delete_permission(self, request, obj=None):
         return False

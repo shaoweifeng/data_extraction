@@ -65,6 +65,14 @@ AI_PROVIDERS = [
                 "is_default": True,
                 "is_reasoning": True,
             },
+            {
+                "id": "doubao-seed-2-1-pro",
+                "name": "Doubao-Seed-2.1-Pro",
+                "model": "doubao-seed-2-1-pro-260915",
+                "description": "旗舰版，适合复杂判断",
+                "is_default": False,
+                "is_reasoning": True,
+            },
         ],
     },
     # ── 千问（阿里云 DashScope）────────────────────────────────────────────────
@@ -88,6 +96,25 @@ AI_PROVIDERS = [
                 "is_reasoning": True,
             },
             {
+                "id": "qwen3-8-flash",
+                "name": "Qwen3.8-Flash",
+                "model": "qwen3.8-flash",
+                "description": "新版高速模型",
+                "is_default": True,
+                "is_reasoning": True,
+            },
+            {
+                "id": "qwen4-max",
+                "name": "Qwen4-Max",
+                "model": "qwen4-max",
+                "description": "新一代旗舰模型",
+                "is_default": False,
+                "is_reasoning": True,
+            },
+        ],
+        # 仅为旧任务和账单解析保留原始模型身份，不向新选择列表发布。
+        "legacy_models": [
+            {
                 "id": "qwen3-7-plus",
                 "name": "Qwen3.7-Plus",
                 "model": "qwen3.7-plus",
@@ -99,7 +126,57 @@ AI_PROVIDERS = [
                 "id": "qwen3-7-max",
                 "name": "Qwen3.7-Max",
                 "model": "qwen3.7-max",
-                "description": "旗舰稳定版，效果最强",
+                "description": "上一代旗舰模型",
+                "is_default": False,
+                "is_reasoning": True,
+            },
+        ],
+    },
+    {
+        "id": "glm",
+        "name": "智谱 GLM",
+        "logo": "glm",
+        "description": "智谱开放平台",
+        "api_url": os.environ.get("GLM_API_URL") or "https://open.bigmodel.cn/api/paas/v4",
+        "api_key": os.environ.get("GLM_API_KEY", "").strip(),
+        "region": "cn",
+        "service_tier": "standard",
+        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
+        "sub_models": [
+            {
+                "id": "glm-5-3-flash",
+                "name": "GLM-5.3-Flash",
+                "model": "glm-5.3-flash",
+                "description": "低价推理，始终思考",
+                "is_default": True,
+                "is_reasoning": True,
+            },
+            {
+                "id": "glm-5-4",
+                "name": "GLM-5.4",
+                "model": "glm-5.4",
+                "description": "旗舰推理，始终思考",
+                "is_default": False,
+                "is_reasoning": True,
+            },
+        ],
+    },
+    {
+        "id": "kimi",
+        "name": "Kimi",
+        "logo": "kimi",
+        "description": "月之暗面开放平台",
+        "api_url": os.environ.get("KIMI_API_URL") or "https://api.moonshot.cn/v1",
+        "api_key": os.environ.get("KIMI_API_KEY", "").strip(),
+        "region": "cn",
+        "service_tier": "standard",
+        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
+        "sub_models": [
+            {
+                "id": "kimi-k3-1-pro",
+                "name": "Kimi K3.1 Pro",
+                "model": "kimi-k3.1-pro",
+                "description": "旗舰推理，始终思考",
                 "is_default": True,
                 "is_reasoning": True,
             },
@@ -111,6 +188,13 @@ AI_PROVIDERS = [
 # 已保存的筛选/质量评价任务可能仍引用旧 ID。旧 ID 仅用于兼容读取，
 # 不再出现在前端模型列表中，实际请求统一路由到当前的 Qwen/豆包模型。
 MODEL_ID_ALIASES = {
+    "doubao-seed-2-1-pro-260915": "doubao-seed-2-1-pro",
+    "doubao-seed-2-1-turbo-260628": "doubao-seed-2-1-turbo",
+    "deepseek-flash": "deepseek-v4-flash",
+    "qwen3.8-flash": "qwen3-8-flash",
+    "glm-5.3-flash": "glm-5-3-flash",
+    "glm-5.4": "glm-5-4",
+    "kimi-k3.1-pro": "kimi-k3-1-pro",
     # Provider 响应中的 Qwen 模型名使用点号；平台模型 ID 使用连字符。
     # 历史用量可能已把供应商模型名误存为平台 ID，保留映射以支持复算。
     "qwen3.7-flash": "qwen3-7-flash",
@@ -128,11 +212,14 @@ MODEL_ID_ALIASES = {
 
 # ── 内部工具 ──────────────────────────────────────────────────────────────────
 
-def _iter_sub_models():
+def _iter_sub_models(*, include_legacy=False):
     """遍历所有 (provider, sub_model) 元组。"""
     for provider in AI_PROVIDERS:
         for sm in provider.get("sub_models", []):
             yield provider, sm
+        if include_legacy:
+            for sm in provider.get("legacy_models", []):
+                yield provider, sm
 
 
 def get_model_config(model_id: str) -> Optional[dict]:
@@ -141,7 +228,7 @@ def get_model_config(model_id: str) -> Optional[dict]:
     向后兼容：model_id 可以是旧格式的 provider id（如 'deepseek'）。
     """
     model_id = MODEL_ID_ALIASES.get(model_id, model_id)
-    for provider, sm in _iter_sub_models():
+    for provider, sm in _iter_sub_models(include_legacy=True):
         if sm["id"] == model_id:
             return {
                 "id":           sm["id"],

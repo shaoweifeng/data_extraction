@@ -115,6 +115,9 @@
                 <span class="ai-thinking-tooltip-row benefit">
                   <b>收益：</b>可能提高复杂纳排条件、隐含关系和边界案例的判断质量。
                 </span>
+                <span class="ai-thinking-tooltip-row">
+                  GLM 和 Kimi 始终开启思考。关闭此开关时使用低强度，开启时使用高强度。
+                </span>
                 <span class="ai-thinking-tooltip-row cost">
                   <b>代价：</b>筛选速度可能慢 2～5 倍，并消耗更多输出 Token 和额度。
                 </span>

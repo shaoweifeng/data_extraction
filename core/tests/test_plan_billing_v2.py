@@ -231,3 +231,39 @@ class PlanBillingServiceTests(TestCase):
         catalog = self.client.get('/api/billing/plans/')
         self.assertEqual(catalog.status_code, 200)
         self.assertIn('LITE', {row['plan_code'] for row in catalog.json()['plans']})
+
+
+@override_settings(MODEL_WEIGHTED_BILLING_PRICING_VERSION='credit-v2-2026-12-15-r1')
+class DecemberModelPricingTests(TestCase):
+    def test_catalog_has_unique_live_and_estimated_rates(self):
+        from core.services.ai_models_config import get_models_for_frontend_flat, get_model_config
+        from core.ai.billing_calculator import calculate_task_pricing
+        from core.services.billing_estimate_service import _rate_snapshots
+        version = 'credit-v2-2026-12-15-r1'
+        ids = [row['id'] for row in get_models_for_frontend_flat()]
+        self.assertEqual(len(ids), 10)
+        self.assertNotIn('qwen3-7-plus', ids)
+        self.assertNotIn('qwen3-7-max', ids)
+        self.assertIn('doubao-seed-2-1-pro', ids)
+        rates = _rate_snapshots(version)
+        for feature in ['ai_screen', 'qa_eval']:
+            estimate = estimate_model_credits(1, ids, feature=feature)
+            self.assertEqual(len(estimate['models']), len(ids))
+        for mid in ids:
+            config = get_model_config(mid)
+            detail = dict(model_id=mid, provider=config['provider'], region=config['region'],
+                          provider_model=config['model'], input_tokens=1000, output_tokens=100,
+                          cache_read_tokens=100, cache_write_tokens=100)
+            result = calculate_task_pricing([detail], rates, pricing_version=version)
+            self.assertFalse(result['unknown_calls'], mid)
+            self.assertGreater(result['task_credits'], 0)
+            if mid == 'doubao-seed-2-1-pro':
+                self.assertEqual(result['estimated_cost_cny'], Decimal('0.008520'))
+            if mid == 'kimi-k3-1-pro':
+                self.assertEqual(result['estimated_cost_cny'], Decimal('0.018630'))
+
+    def test_doubao_cache_change_preserves_previous_snapshot(self):
+        from core.models_billing import ModelBillingRate
+        for version, expected in [('credit-v2-2026-10-14-r2', '3'), ('credit-v2-2026-12-15-r1', '0.6')]:
+            row = ModelBillingRate.objects.get(version=version, model_id='doubao-seed-2-1-turbo')
+            self.assertEqual(row.cache_read_cny_per_million, Decimal(expected))

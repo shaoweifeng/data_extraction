@@ -187,10 +187,7 @@
                 <div v-for="(mr, mi) in selected.multi_model_results" :key="mi" class="model-result-row">
                   <div class="model-result-header">
                     <span class="model-result-name">
-                      <span v-if="mr.model_name?.includes('Doubao')">🫘</span>
-                      <span v-else-if="mr.model_name?.includes('DeepSeek')">🤖</span>
-                      <span v-else-if="mr.model_name?.includes('Qwen')">🌙</span>
-                      <span v-else>🧠</span>
+                      <AiProviderLogo :model="mr.model_id || mr.model_name" />
                       {{ mr.model_name || mr.model_id }}
                     </span>
                     <span class="badge ai" :class="mr.decision">{{ decisionLabel(mr.decision) }}</span>
@@ -384,6 +381,7 @@
 </template>
 
 <script setup>
+import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useProjectStore } from '@/features/projects/store'
 import { useScreeningStore } from '@/features/screening/store'

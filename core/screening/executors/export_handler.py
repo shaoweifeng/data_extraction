@@ -35,9 +35,15 @@ MODEL_FILENAME_TAGS = {
     'deepseek-v4-flash': 'ds-flash',
     'deepseek-v4-pro': 'ds-pro',
     'doubao-seed-2-1-turbo': 'db-turbo',
+    'doubao-seed-2-1-pro': 'db-pro',
     'qwen3-7-flash': 'qw-flash',
     'qwen3-7-plus': 'qw-plus',
     'qwen3-7-max': 'qw-max',
+    'qwen3-8-flash': 'qw38-flash',
+    'qwen4-max': 'qw4-max',
+    'glm-5-3-flash': 'glm53-flash',
+    'glm-5-4': 'glm54',
+    'kimi-k3-1-pro': 'kimi31-pro',
 }
 
 @register("export")

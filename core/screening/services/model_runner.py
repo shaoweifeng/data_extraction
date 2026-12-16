@@ -45,6 +45,8 @@ class ScreeningModelRunner:
                 provider = get_provider(model_id, thinking_enabled=thinking_enabled)
                 model_display = get_model_display_name(model_id)
                 thinking_label = '开启' if thinking_enabled else '关闭'
+                if getattr(provider, 'provider_id', None) in ('glm', 'kimi'):
+                    thinking_label = '高强度' if thinking_enabled else '低强度'
                 self.logger.info(
                     f"[AI] 模型 {model_display} 开始筛选，批次: {len(batch)} 篇，"
                     f"并发: {concurrency}，深度思考: {thinking_label}"

@@ -45,6 +45,9 @@ class UserFeedbackAdmin(admin.ModelAdmin):
     inlines = (FeedbackAttachmentInline,)
     actions = ('mark_reviewing', 'mark_resolved', 'mark_rejected')
 
+    def has_add_permission(self, request):
+        return False
+
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(_attachment_count=Count('attachments'))
 
@@ -69,15 +72,15 @@ class UserFeedbackAdmin(admin.ModelAdmin):
             updates.update(resolved_by=None, resolved_at=None)
         queryset.update(**updates)
 
-    @admin.action(description='标记为处理中')
+    @admin.action(permissions=['change'], description='标记为处理中')
     def mark_reviewing(self, request, queryset):
         self._set_status(request, queryset, 'reviewing')
 
-    @admin.action(description='标记为已解决')
+    @admin.action(permissions=['change'], description='标记为已解决')
     def mark_resolved(self, request, queryset):
         self._set_status(request, queryset, 'resolved')
 
-    @admin.action(description='标记为无效')
+    @admin.action(permissions=['change'], description='标记为无效')
     def mark_rejected(self, request, queryset):
         self._set_status(request, queryset, 'rejected')
 
@@ -90,6 +93,9 @@ class FeedbackDailyQuotaAdmin(admin.ModelAdmin):
     readonly_fields = ('user', 'quota_date', 'used_count', 'updated_at')
 
     def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False
 
     def has_delete_permission(self, request, obj=None):

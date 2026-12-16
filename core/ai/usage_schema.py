@@ -21,6 +21,8 @@ USAGE_SCHEMA_VERSION = 'ai-usage-v2'
 # at ingestion and replay time instead of maintaining duplicate rate rows.
 PROVIDER_MODEL_ALIASES = {
     'deepseek-v4-flash': 'deepseek-flash',
+    'deepseek-v4.1-flash-1214': 'deepseek-flash',
+    'deepseek-v4-pro-0813': 'deepseek-v4-pro',
 }
 
 # OpenAI-compatible APIs may describe the ordinary on-demand tier as either
@@ -84,6 +86,7 @@ def normalize_provider_usage(
 
     cache_read_tokens = _non_negative_int(
         prompt_details.get('cached_tokens')
+        or raw_usage.get('prompt_cache_hit_tokens')
         or raw_usage.get('cache_read_input_tokens')
         or raw_usage.get('cached_tokens')
     )
@@ -91,6 +94,7 @@ def normalize_provider_usage(
         raw_usage.get('cache_creation_input_tokens')
         or raw_usage.get('cache_write_input_tokens')
         or prompt_details.get('cache_write_tokens')
+        or prompt_details.get('cache_creation_input_tokens')
     )
     # Cached/write input is normally included in prompt/input tokens.  Clamp the
     # two categories so malformed provider payloads cannot produce negatives.

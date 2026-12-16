@@ -70,12 +70,7 @@
           <div v-else class="ai-provider-list">
             <div v-for="provider in modelsList" :key="provider.id" class="ai-provider-group">
               <div class="ai-provider-header">
-                <span class="ai-provider-logo">
-                  <span v-if="provider.logo === 'deepseek'">🤖</span>
-                  <span v-else-if="provider.logo === 'doubao'">🫘</span>
-                  <span v-else-if="provider.logo === 'qwen'">🌙</span>
-                  <span v-else>🧠</span>
-                </span>
+                <AiProviderLogo :provider="provider.logo || provider.id" />
                 <span class="ai-provider-name">{{ provider.name }}</span>
                 <span v-if="!provider.configured" class="ai-provider-unconfigured">未配置</span>
               </div>
@@ -321,6 +316,7 @@
 </template>
 
 <script setup>
+import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useQAStore } from '@/features/quality/store'
 import { useProjectStore } from '@/features/projects/store'
@@ -676,7 +672,6 @@ function statusDotClass(s) {
 .models-loading { font-size: 0.8rem; color: #94a3b8; padding: 8px 0; display: flex; align-items: center; gap: 6px; }
 .ai-provider-list { display: flex; flex-direction: column; gap: 10px; }
 .ai-provider-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.ai-provider-logo { font-size: 0.95rem; line-height: 1; }
 .ai-provider-name { font-size: 0.78rem; font-weight: 600; color: #334155; }
 .model-multiplier {
   flex-shrink: 0; margin-left: auto; padding: 1px 6px; border-radius: 999px;

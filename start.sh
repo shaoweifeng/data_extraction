@@ -258,7 +258,7 @@ export REQUIRE_EMAIL_VERIFICATION=${REQUIRE_EMAIL_VERIFICATION:-false}
 # DeepSeek 配置
 export DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
 export DEEPSEEK_API_URL=${DEEPSEEK_API_URL:-https://api.deepseek.com/v1}
-export DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-v4-flash}
+export DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
 
 # 豆包（字节跳动 Doubao / Ark）配置
 export DOUBAO_API_KEY=${DOUBAO_API_KEY:-}
@@ -268,7 +268,7 @@ export DOUBAO_MODEL=${DOUBAO_MODEL:-ep-20260509162819-bvjfj}
 # 千问（阿里云 DashScope）配置
 export QWEN_API_KEY=${QWEN_API_KEY:-}
 export QWEN_API_URL=${QWEN_API_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
-export QWEN_MODEL=${QWEN_MODEL:-qwen3.7-plus}
+export QWEN_MODEL=${QWEN_MODEL:-qwen3.8-flash}
 
 # 兼容旧环境变量（保留，优先级低于上方）
 export AI_API_KEY=${AI_API_KEY:-$DEEPSEEK_API_KEY}
@@ -461,7 +461,7 @@ if [ "$DAEMON_MODE" = true ]; then
     else
         # ── 守护模式：Gunicorn 后台运行，自行写 PID 文件 ──────
         if ! "$GUNICORN_BIN" platform_backend.wsgi:application \
-            --bind 0.0.0.0:8000 \
+            --bind 127.0.0.1:8000 \
             --workers 4 \
             --threads 2 \
             --timeout 300 \
@@ -510,7 +510,7 @@ else
         echo "   (前台模式，Ctrl+C 可停止；Celery 仍在后台运行)"
         echo "   如需后台常驻，请使用: ./start.sh -d"
         "$GUNICORN_BIN" platform_backend.wsgi:application \
-            --bind 0.0.0.0:8000 \
+            --bind 127.0.0.1:8000 \
             --workers 4 \
             --threads 2 \
             --timeout 300 \

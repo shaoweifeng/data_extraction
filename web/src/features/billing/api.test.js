@@ -4,6 +4,7 @@ const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/shared/api/http', () => ({ default: http }))
 
 import {
+  estimateUsage,
   fetchBalance,
   fetchCreditBatches,
   fetchPlans,
@@ -29,6 +30,16 @@ describe('billing API', () => {
     expect(http.get).toHaveBeenNthCalledWith(3, '/billing/batches/', { params: { page: 2 } })
     expect(http.get).toHaveBeenNthCalledWith(4, '/billing/transactions/', { params: { page: 3 } })
     expect(http.get).toHaveBeenNthCalledWith(5, '/billing/service-contact/')
+  })
+
+  it('sends the same comma-separated model IDs for rescreening and screening estimates', async () => {
+    const ids = ['deepseek-v4-flash', 'doubao-seed-2-1-pro']
+    for (const models of [ids, ids.join(',')]) {
+      await estimateUsage(1, models)
+      expect(http.get).toHaveBeenLastCalledWith('/billing/estimate/', {
+        params: { ref_count: 1, model_ids: ids.join(','), feature: 'ai_screen' },
+      })
+    }
   })
 
   it('redeems a normalized code', async () => {

@@ -1,9 +1,11 @@
 from django import forms
-from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.contrib import admin
 from django.contrib.admin.widgets import AdminFileWidget
 from django.urls import reverse
 from django.utils.html import format_html
+
+from .admin_forms import UserProfileAdminForm
 from .models import (
     UserProfile, Permission, UserPermission, RoleTemplate,
     RoleTemplatePermission, Project, ProjectStage, StageStep,
@@ -21,64 +23,6 @@ from .models_billing import (
 from core.rescreening import admin as _rescreening_admin  # noqa: F401
 
 
-class UserProfileAdminForm(forms.ModelForm):
-    """Validate user quotas and concurrency edited through Django Admin."""
-
-    quota_projects = forms.IntegerField(
-        label='旧版项目配额',
-        min_value=-1,
-        help_text='仅兼容旧逻辑；新版实际上限由套餐或“项目配额覆盖”决定。',
-    )
-    quota_storage_mb_override = forms.IntegerField(
-        label='存储配额覆盖(MB)',
-        min_value=-1,
-        required=False,
-        help_text='留空时跟随当前套餐；-1 表示不限。计入索引、PDF、派生文本、导出产物和反馈图片。',
-    )
-
-    concurrency_limit = forms.IntegerField(
-        label='旧版 AI 筛选并发数',
-        min_value=1,
-    )
-    quota_projects_override = forms.IntegerField(
-        label='项目配额覆盖', required=False, min_value=-1,
-        help_text='留空时使用当前套餐或免费默认值；-1 表示不限额。',
-    )
-    ai_call_slots_override = forms.IntegerField(
-        label='AI 调用槽位覆盖', required=False, min_value=1,
-        help_text='留空时使用当前套餐或免费默认值。该值是用户跨任务共享的总槽位。',
-    )
-
-    class Meta:
-        model = UserProfile
-        fields = '__all__'
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        max_concurrency = settings.AI_SCREEN_MAX_GLOBAL_THREADS
-        field = self.fields['concurrency_limit']
-        field.widget.attrs['max'] = max_concurrency
-        field.help_text = (
-            '仅供关闭新版套餐开关时兼容旧逻辑；新版请使用“AI 调用槽位覆盖”。'
-        )
-        self.fields['ai_call_slots_override'].widget.attrs['max'] = max_concurrency
-
-    def clean_concurrency_limit(self):
-        value = self.cleaned_data['concurrency_limit']
-        max_concurrency = settings.AI_SCREEN_MAX_GLOBAL_THREADS
-        if value > max_concurrency:
-            raise forms.ValidationError(f'并发数不能超过全局上限 {max_concurrency}')
-        return value
-
-    def clean_ai_call_slots_override(self):
-        value = self.cleaned_data.get('ai_call_slots_override')
-        if value is not None and value > settings.AI_SCREEN_MAX_GLOBAL_THREADS:
-            raise forms.ValidationError(
-                f'槽位覆盖不能超过全局上限 {settings.AI_SCREEN_MAX_GLOBAL_THREADS}'
-            )
-        return value
-
-
 class BillingAuditAdmin(admin.ModelAdmin):
     """计费审计表只允许查看，禁止人工改写历史快照。"""
 
@@ -91,19 +35,22 @@ class BillingAuditAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return False
 
     def has_delete_permission(self, request, obj=None):
         return False
 
     def save_model(self, request, obj, form, change):
-        raise PermissionError('计费审计模型不允许从 Admin 修改历史快照')
+        raise PermissionDenied('计费审计模型不允许从 Admin 修改历史快照')
 
 
 class BillingVersionAdmin(admin.ModelAdmin):
     """Draft versions are editable; published pricing snapshots are immutable."""
 
     actions = ['publish_selected_versions']
+
+    def has_change_permission(self, request, obj=None):
+        return (obj is None or obj.status == 'draft') and super().has_change_permission(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
         if obj and obj.status != 'draft':
@@ -115,13 +62,13 @@ class BillingVersionAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         if change:
-            current = self.model.objects.only('status').get(pk=obj.pk)
+            current = self.model.objects.select_for_update().only('status').get(pk=obj.pk)
             if current.status != 'draft':
-                raise PermissionError('已发布或停用的计费版本不可修改')
+                raise PermissionDenied('已发布或停用的计费版本不可修改')
         obj.status = 'draft'
         super().save_model(request, obj, form, change)
 
-    @admin.action(description='发布所选草稿版本')
+    @admin.action(permissions=['change'], description='发布所选草稿版本')
     def publish_selected_versions(self, request, queryset):
         from django.contrib import messages
         from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -129,7 +76,11 @@ class BillingVersionAdmin(admin.ModelAdmin):
 
         drafts = queryset.filter(status='draft')
         if request.POST.get('confirm_publish') == 'yes':
-            targets = self.get_publish_queryset(drafts)
+            try:
+                targets = self.get_publish_queryset(drafts)
+            except ValidationError as exc:
+                self.message_user(request, '发布失败，' + '，'.join(exc.messages), messages.ERROR)
+                return None
             published_objects = list(targets)
             count = targets.update(status='published')
             for obj in published_objects:
@@ -377,6 +328,12 @@ class AuthorizedFileValue:
         return self.name
 
 
+def protected_file_url(instance):
+    if isinstance(instance, ServiceContactSetting):
+        return reverse('billing_service_contact_qr')
+    return reverse('file-download', args=[instance.pk])
+
+
 class AuthorizedFileWidget(AdminFileWidget):
     """Keep upload/clear behavior, but render resource links instead of Storage.url."""
     def is_initial(self, value):
@@ -385,14 +342,41 @@ class AuthorizedFileWidget(AdminFileWidget):
     def format_value(self, value):
         instance = getattr(value, 'instance', None)
         if instance and instance.pk and getattr(value, 'name', ''):
-            url = (reverse('billing_service_contact_qr') if isinstance(instance, ServiceContactSetting)
-                else reverse('file-download', args=[instance.pk]))
-            return AuthorizedFileValue(value.name, url)
+            return AuthorizedFileValue(value.name, protected_file_url(instance))
         return value
 
 
+class ProtectedFileAdmin(admin.ModelAdmin):
+    """Read-only detail pages bypass file widgets and must also avoid Storage.url."""
+
+    file_field = 'file'
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == self.file_field:
+            kwargs['widget'] = AuthorizedFileWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        groups = super().get_fieldsets(request, obj)
+        if obj is None or self.has_change_permission(request, obj):
+            return groups
+        return [
+            (title, {**opts, 'fields': tuple(
+                'protected_file_link' if name == self.file_field else name for name in opts['fields']
+            )})
+            for title, opts in groups
+        ]
+
+    @admin.display(description='文件')
+    def protected_file_link(self, obj):
+        if not getattr(obj, self.file_field):
+            return '-'
+        return format_html('<a href="{}">{}</a>', protected_file_url(obj),
+                           getattr(obj, 'filename', '查看二维码'))
+
+
 @admin.register(DataFile)
-class DataFileAdmin(admin.ModelAdmin):
+class DataFileAdmin(ProtectedFileAdmin):
     list_display = ['filename', 'project', 'data_category', 'source', 
                    'file_size', 'created_at']
     list_filter = ['data_category', 'source', 'created_at']
@@ -401,11 +385,6 @@ class DataFileAdmin(admin.ModelAdmin):
     raw_id_fields = ['project', 'stage', 'step', 'created_by']
     inlines = [DataFileVersionInline]
     
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == 'file':
-            kwargs['widget'] = AuthorizedFileWidget
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
-
     fieldsets = (
         ('文件信息', {
             'fields': ('project', 'filename', 'file', 'file_size', 'file_type')
@@ -476,7 +455,7 @@ class SystemOperationStateAdmin(admin.ModelAdmin):
     readonly_fields = ['updated_by', 'updated_at']
 
     def has_add_permission(self, request):
-        return not SystemOperationState.objects.exists()
+        return super().has_add_permission(request) and not SystemOperationState.objects.exists()
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -506,7 +485,8 @@ class ServiceContactSettingAdminForm(forms.ModelForm):
 
 
 @admin.register(ServiceContactSetting)
-class ServiceContactSettingAdmin(admin.ModelAdmin):
+class ServiceContactSettingAdmin(ProtectedFileAdmin):
+    file_field = 'wechat_qr'
     form = ServiceContactSettingAdminForm
     list_display = [
         'display_name', 'enabled', 'wechat_id', 'contact_email',
@@ -522,13 +502,8 @@ class ServiceContactSettingAdmin(admin.ModelAdmin):
         ('审计信息', {'fields': ('updated_by', 'updated_at'), 'classes': ('collapse',)}),
     )
 
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == 'wechat_qr':
-            kwargs['widget'] = AuthorizedFileWidget
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
-
     def has_add_permission(self, request):
-        return not ServiceContactSetting.objects.exists()
+        return super().has_add_permission(request) and not ServiceContactSetting.objects.exists()
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -659,6 +634,9 @@ class RechargeCodeAdmin(admin.ModelAdmin):
             obj.created_by = request.user
         super().save_model(request, obj, form, change)
 
+    def has_change_permission(self, request, obj=None):
+        return (obj is None or not obj.is_used) and super().has_change_permission(request, obj)
+
     def get_readonly_fields(self, request, obj=None):
         # 已使用的码：全部只读，防止误修改
         if obj and obj.is_used:
@@ -715,7 +693,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
                 if code_type == 'PLAN':
                     from core.models_billing import PlanPriceVersion
                     plan_version = PlanPriceVersion.objects.get(
-                        pk=int(request.POST.get('plan_price_version')),
+                        pk=int(request.POST.get('plan_price_version')), plan__is_active=True,
                         status='published',
                     )
 
@@ -882,6 +860,9 @@ class QAEvaluationRunAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False
 
+    def has_change_permission(self, request, obj=None):
+        return False
+
     def has_delete_permission(self, request, obj=None):
         return False
 
@@ -900,6 +881,9 @@ class QAModelSignalResultAdmin(admin.ModelAdmin):
     readonly_fields = [field.name for field in QAModelSignalResult._meta.fields]
 
     def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False
 
     def has_delete_permission(self, request, obj=None):
@@ -946,7 +930,7 @@ class AddonProductVersionAdmin(BillingVersionAdmin):
             obj.full_clean()
         return queryset
 
-    @admin.action(description='撤销所选商品版本（未使用码将不可兑换）')
+    @admin.action(permissions=['change'], description='撤销所选商品版本（未使用码将不可兑换）')
     def revoke_selected_versions(self, request, queryset):
         for obj in queryset.filter(status='published'):
             obj.status = 'revoked'

@@ -1,6 +1,7 @@
 <template>
   <div class="model-control">
     <label>AI 模型
+      <AiProviderLogo v-if="ai.ready.value" :model="ai.modelId.value" />
       <select :value="ai.modelId.value" :disabled="disabled || ai.loading.value || ai.busy.value || !!ai.pending.value" @change="ai.select($event.target.value)">
         <option v-if="!ai.ready.value" value="">{{ ai.loading.value ? '正在加载模型…' : '暂无可用模型' }}</option>
         <optgroup v-for="provider in ai.providers.value" :key="provider.id" :label="provider.name">
@@ -12,6 +13,7 @@
   </div>
 </template>
 <script setup>
+import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 defineProps({ ai: { type: Object, required: true }, disabled: Boolean })
 </script>
 <style scoped>

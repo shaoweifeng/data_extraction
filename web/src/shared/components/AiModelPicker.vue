@@ -7,12 +7,7 @@
     >
       <!-- 厂家标题行 -->
       <div class="ai-provider-header">
-        <span class="ai-provider-logo">
-          <span v-if="provider.logo === 'deepseek'">🤖</span>
-          <span v-else-if="provider.logo === 'doubao'">🫘</span>
-          <span v-else-if="provider.logo === 'qwen'">🌙</span>
-          <span v-else>🧠</span>
-        </span>
+        <AiProviderLogo :provider="provider.logo || provider.id" />
         <span class="ai-provider-name">{{ provider.name }}</span>
         <span v-if="!provider.configured" class="ai-provider-unconfigured"
           >未配置</span
@@ -51,6 +46,7 @@
   </div>
 </template>
 <script setup>
+import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 defineProps({
   providers: { type: Array, required: true },
   isSelected: { type: Function, required: true },
@@ -70,10 +66,6 @@ defineEmits(['toggle'])
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
-}
-.ai-provider-logo {
-  font-size: 1rem;
-  line-height: 1;
 }
 .ai-provider-name {
   font-size: 0.8rem;

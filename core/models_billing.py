@@ -268,7 +268,7 @@ class RechargeCode(models.Model):
         elif self.addon_version_id:
             errors['addon_version'] = '只有加购码可以关联加购商品。'
         if self.code_type == 'CREDIT':
-            if self.credits <= 0:
+            if self.credits is None or self.credits <= 0:
                 errors['credits'] = '积分码面值必须大于 0。'
             if self.plan_price_version_id:
                 errors['plan_price_version'] = '积分码不能关联套餐版本。'
@@ -277,7 +277,7 @@ class RechargeCode(models.Model):
                 errors['plan_price_version'] = '套餐码必须选择套餐价格版本。'
             elif self.plan_price_version.status != 'published':
                 errors['plan_price_version'] = '套餐码只能关联已发布的套餐版本。'
-            if self.valid_months <= 0:
+            if self.valid_months is None or self.valid_months <= 0:
                 errors['valid_months'] = '套餐有效月数必须大于 0。'
         if errors:
             raise ValidationError(errors)
@@ -324,7 +324,8 @@ class AddonProductVersion(models.Model):
         from django.core.exceptions import ValidationError
         if self.product_id and self.kind != self.product.kind:
             raise ValidationError('版本类型必须与商品类型一致。')
-        if self.reference_price_cny < 0 or self.valid_months < 1:
+        if (self.reference_price_cny is None or self.reference_price_cny < 0
+                or self.valid_months is None or self.valid_months < 1):
             raise ValidationError('价格不得为负，有效月数必须大于 0。')
         if self.kind == 'CONCURRENCY':
             if self.target_slots not in (4, 8, 16) or self.credits or not self.requires_subscription:

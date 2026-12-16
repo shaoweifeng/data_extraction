@@ -4,7 +4,11 @@ export const fetchBalance = () => http.get('/billing/balance/')
 
 export const estimateUsage = (refCount, modelIds, feature = 'ai_screen') =>
   http.get('/billing/estimate/', {
-    params: { ref_count: refCount, model_ids: modelIds, feature },
+    params: {
+      ref_count: refCount,
+      model_ids: Array.isArray(modelIds) ? modelIds.join(',') : modelIds,
+      feature,
+    },
   })
 
 export const redeemCode = (code) => http.post('/billing/redeem/', { code })

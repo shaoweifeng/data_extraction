@@ -262,25 +262,30 @@ async function refreshBalance() {
     /* 后端启动仍会核对真实余额 */
   }
 }
-onMounted(async () => {
+const configuredModelIds = computed(() =>
+  ws.state.models.flatMap(provider => provider.sub_models)
+    .filter(model => model.configured)
+    .map(model => model.id),
+)
+onMounted(() => {
   if (!showRun.value) refreshBalance()
-  try {
-    const ids = ws.state.models
-      .flatMap((provider) => provider.sub_models)
-      .filter((row) => row.configured)
-      .map((row) => row.id)
+  watch(configuredModelIds, async (ids, _, onCleanup) => {
+    hints.value = {}
+    hintError.value = ''
     if (!ids.length) return
-    const data = (await billing.estimateUsage(1, ids)).data
-    if (alive)
-      hints.value = Object.fromEntries(
-        (data.estimate_detail?.models || []).map((row) => [
-          row.model_id,
-          row.multiplier,
-        ]),
-      )
-  } catch {
-    if (alive) hintError.value = '参考倍率暂不可用，请以本次预估为准。'
-  }
+    let stale = false
+    onCleanup(() => { stale = true })
+    try {
+      const { data } = await billing.estimateUsage(1, ids)
+      if (stale) return
+      const rows = data.estimate_detail?.models || []
+      hints.value = Object.fromEntries(rows.map(row => [row.model_id, row.multiplier]))
+      if (ids.every(id => hints.value[id] != null)) return
+    } catch {
+      // Reference prices are optional. The evidence estimate still runs independently.
+    }
+    if (!stale) hintError.value = '参考倍率暂不可用，请以本次预估为准。'
+  }, { immediate: true })
 })
 onBeforeUnmount(() => {
   alive = false
