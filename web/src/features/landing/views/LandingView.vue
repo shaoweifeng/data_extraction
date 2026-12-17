@@ -181,7 +181,7 @@
         </nav>
       </div>
       <div class="landing-container footer-bottom">
-        <span>© {{ currentYear }} MetaFlow · <SiteFiling /></span>
+        <span class="footer-credits"><span>© {{ currentYear }} MetaFlow</span><SiteFiling /></span>
         <span>让研究过程更高效、更清晰、更可复核</span>
       </div>
     </footer>
@@ -375,7 +375,8 @@ async function handleLogout() {
 .footer-main nav { display: flex; gap: 25px; }
 .footer-main nav a { color: #64748b; font-size: 0.72rem; font-weight: 600; text-decoration: none; }
 .footer-main nav a:hover { color: #4f46e5; }
-.footer-bottom { display: flex; justify-content: space-between; padding-top: 22px; color: #94a3b8; font-size: 0.63rem; }
+.footer-credits { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.footer-bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; padding-top: 22px; color: #94a3b8; font-size: 0.63rem; }
 @media (max-width: 1020px) {
   .landing-hero { padding-top: 75px; }
   .hero-grid { grid-template-columns: 1fr; gap: 75px; }

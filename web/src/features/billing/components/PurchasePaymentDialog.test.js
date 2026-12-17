@@ -22,9 +22,13 @@ describe('manual Alipay payment instructions', () => {
     expect(html).toContain('5,000 积分')
     expect(html).toContain('12 个月')
   })
-  it('links the exact filing number to the MIIT filing website', async () => {
+  it('links both filing numbers to their respective official sites', async () => {
     const html = await renderToString(createSSRApp(SiteFiling))
     expect(html).toContain('浙ICP备2026106489号-1')
     expect(html).toContain('https://beian.miit.gov.cn/')
+    expect(html).toContain('浙公网安备33060402002158号')
+    expect(html).toContain('https://beian.mps.gov.cn/#/query/webSearch?code=33060402002158')
+    expect(html).toContain('<img')
+    expect(html.match(/rel="noopener noreferrer"/g)).toHaveLength(2)
   })
 })
