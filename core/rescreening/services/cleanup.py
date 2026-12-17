@@ -30,18 +30,20 @@ def cleanup_failed_imports(*, now=None):
                 source.delete()
     from django.conf import settings
     from core.rescreening.models import RescreenExport
-    expired = RescreenExport.objects.filter(status__in=('completed', 'failed', 'cancelled'),
-        finished_at__lt=now-timedelta(days=settings.RESCREEN_EXPORT_RETENTION_DAYS)).filter(Q(snapshot_size__gt=0) | ~Q(output=''))
-    for job_id, project_id in expired.values_list('pk', 'project_id').iterator(chunk_size=500):
-        with transaction.atomic():
-            if not Project.objects.select_for_update().filter(pk=project_id).exists():
-                continue
-            job = expired.filter(pk=job_id).first()
-            if job:
-                files += bool(job.output)
-                size += job.output_size
-                from core.rescreening.services.exports import purge_files
-                purge_files(job)
+    # 0 means keep published exports until explicit cleanup or project deletion.
+    if settings.RESCREEN_EXPORT_RETENTION_DAYS > 0:
+        expired = RescreenExport.objects.filter(status__in=('completed', 'failed', 'cancelled'),
+            finished_at__lt=now-timedelta(days=settings.RESCREEN_EXPORT_RETENTION_DAYS)).filter(Q(snapshot_size__gt=0) | ~Q(output=''))
+        for job_id, project_id in expired.values_list('pk', 'project_id').iterator(chunk_size=500):
+            with transaction.atomic():
+                if not Project.objects.select_for_update().filter(pk=project_id).exists():
+                    continue
+                job = expired.filter(pk=job_id).first()
+                if job:
+                    files += bool(job.output)
+                    size += job.output_size
+                    from core.rescreening.services.exports import purge_files
+                    purge_files(job)
     from core.models import Task
     from core.storage_layout import task_directory, data_root, iter_local_files
     spool_cutoff = now.timestamp() - max(86400, settings.RESCREEN_EXPORT_HARD_TIME_LIMIT * 2)

@@ -101,7 +101,7 @@ class LifecycleScriptTests(SimpleTestCase):
         command = block + '\nprintf "%s,%s,%s,%s" "$GUNICORN_WORKERS" "$GUNICORN_THREADS" "$GUNICORN_TIMEOUT" "$CELERY_WORKER_CONCURRENCY"'
         env = {k: v for k, v in os.environ.items() if k not in keys}
         for overrides, expected in [
-            ({}, '4,4,300,32'),
+            ({}, '4,4,300,64'),
             (dict(zip(keys, ['3', '6', '240', '48'])), '3,6,240,48'),
         ]:
             result = subprocess.run(['bash', '-c', command], env={**env, **overrides},

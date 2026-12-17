@@ -325,6 +325,24 @@ class RescreenExportTests(RescreenDeliveryFixture):
         self.assertEqual(self.client.get(f'/api/rescreening/exports/{job.pk}/download/').status_code, 404)
         self.assertEqual(self.client.get('/api/rescreening/exports/', {'project_id':self.project.pk}).status_code, 403)
 
+    @override_settings(RESCREEN_EXPORT_RETENTION_DAYS=0)
+    def test_disabled_retention_preserves_old_export_file_details_and_download(self):
+        self.review()
+        job = self.generate()
+        path = Path(job.output.path)
+        size = job.output_size
+        snapshots = job.items.count()
+        with self.captureOnCommitCallbacks(execute=True):
+            cleanup_failed_imports(now=timezone.now()+timedelta(days=365))
+        job.refresh_from_db()
+        self.assertTrue(path.is_file())
+        self.assertEqual(job.output_size, size)
+        self.assertEqual(job.items.count(), snapshots)
+        response = self.client.get(f'/api/rescreening/exports/{job.pk}/download/')
+        self.assertEqual(response.status_code, 200)
+        response.close()
+
+    @override_settings(RESCREEN_EXPORT_RETENTION_DAYS=7)
     def test_retention_removes_bytes_and_details_but_not_success_receipt(self):
         self.review()
         job = self.generate()

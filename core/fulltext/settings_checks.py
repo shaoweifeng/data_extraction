@@ -5,10 +5,12 @@ from django.core.exceptions import ImproperlyConfigured
 
 
 def validate_settings():
-    for name in ('RESCREEN_EXPORT_MAX_BYTES', 'RESCREEN_EXPORT_RETENTION_DAYS', 'RESCREEN_EXPORT_RATE_PER_MINUTE',
+    for name in ('RESCREEN_EXPORT_MAX_BYTES', 'RESCREEN_EXPORT_RATE_PER_MINUTE',
                  'RESCREEN_EXPORT_SOFT_TIME_LIMIT', 'RESCREEN_EXPORT_HARD_TIME_LIMIT'):
         if getattr(settings, name) <= 0:
             raise ImproperlyConfigured(f'{name} 必须为正数。')
+    if settings.RESCREEN_EXPORT_RETENTION_DAYS < 0:
+        raise ImproperlyConfigured('RESCREEN_EXPORT_RETENTION_DAYS 必须非负，0 表示不自动清理。')
     if settings.RESCREEN_EXPORT_HARD_TIME_LIMIT <= settings.RESCREEN_EXPORT_SOFT_TIME_LIMIT:
         raise ImproperlyConfigured('复筛导出硬超时必须大于软超时。')
     from core.storage_layout import validate_storage_roots

@@ -4,7 +4,7 @@
 
 HTTP 请求经过 Nginx 到 Gunicorn，负责鉴权、保存任务、提交 Celery 消息、返回任务编号。长时间筛选由 Celery 执行，页面通过后续 HTTP 请求读取进度，通常不会一直占据原来的 Web 线程。
 
-Celery Worker 是后台执行服务。当前仅启动一个 Worker，使用 threads 池。CELERY_WORKER_CONCURRENCY=32 表示该服务有 32 个后台任务执行位置。每个初筛任务还可在自身内部创建模型调用线程，所以 32 个后台任务不等于 32 个 AI 请求。
+Celery Worker 是后台执行服务。当前仅启动一个 Worker，使用 threads 池。CELERY_WORKER_CONCURRENCY=64 表示该服务有 64 个后台任务执行位置。每个初筛任务还可在自身内部创建模型调用线程，所以 64 个后台任务不等于 64 个 AI 请求。
 
 AI 槽位由 Redis 中的 ai_slots:v2:queue 和 ai_slots:v2:leases 共享管理，是调用容量的逻辑预留，不是操作系统线程。检索 AI、初筛、复筛和 QA 必须同时满足全平台上限及任务创建者的账户上限。不同账户不会共用彼此的个人额度，所有账户竞争平台总额度。
 
@@ -17,14 +17,14 @@ AI 槽位由 Redis 中的 ai_slots:v2:queue 和 ai_slots:v2:leases 共享管理�
 | GUNICORN_WORKERS | 4 | Web 进程数 |
 | GUNICORN_THREADS | 4 | 每个 Web 进程的 HTTP 处理线程数 |
 | GUNICORN_TIMEOUT | 300 | Gunicorn Worker 超时秒数 |
-| CELERY_WORKER_CONCURRENCY | 32 | 单个后台 Worker 的任务并发数 |
+| CELERY_WORKER_CONCURRENCY | 64 | 单个后台 Worker 的任务并发数 |
 | AI_SCREEN_MAX_GLOBAL_THREADS | 256 | 四个 AI 流程共用的全局槽位，历史变量名保留 |
 
 上述值同时更新到 .env.example、本地 .env 及代码缺省值。已有服务器 .env 中显式设置的值优先，Git 同步不会自动改写线上 .env。修改配置后需正常重启 Web、Worker、Beat。
 
 这组值用于开始容量验证，尚无真实混合业务压测结果。Gunicorn 最大约有 4×4=16 个同步请求处理位置，不能等同于仅允许 16 名在线用户，用户不同时发请求以及请求完成后都会释放位置。它也不代表每秒只能处理 16 个请求。
 
-一个 Celery threads Worker 使用一个任务进程和 32 个线程。该配置没有启动 32 个独立进程。现有 PID 管理仍管理这个 Worker 与单独的 Beat。
+一个 Celery threads Worker 使用一个任务进程和 64 个线程。该配置没有启动 64 个独立进程。现有 PID 管理仍管理这个 Worker 与单独的 Beat。
 
 ## 各流程限制
 
@@ -66,6 +66,6 @@ Redis 故障时，复筛和检索 AI 使用 strict 模式拒绝绕过限制，�
 
 ## 容量验证方向
 
-优先区分 AI 网络等待、PDF 解析、题录导入三种负载，验证 32 个执行位置和 256 槽时的 RSS 峰值、数据库连接数、队列等待、429/超时和 Web 响应。若目标是 15 个 Pro 用户同时满速初筛，应按至少 240 个 AI 槽加其他流程余量设计，再验证服务商 RPM/TPM 与本机线程、内存、数据库资源，不能仅根据 CPU 核数作出容量承诺。
+优先区分 AI 网络等待、PDF 解析、题录导入三种负载，验证 64 个执行位置和 256 槽时的 RSS 峰值、数据库连接数、队列等待、429/超时和 Web 响应。若目标是 15 个 Pro 用户同时满速初筛，应按至少 240 个 AI 槽加其他流程余量设计，再验证服务商 RPM/TPM 与本机线程、内存、数据库资源，不能仅根据 CPU 核数作出容量承诺。
 
 当前 Worker 使用 threads 池。CELERY_WORKER_MAX_MEMORY_PER_CHILD 仅对支持子进程回收的池有效，不能当作这个线程池的内存保护。CPU 密集或内存较重的解析任务适合进一步拆分独立队列和受限执行池，这属于后续架构优化。
