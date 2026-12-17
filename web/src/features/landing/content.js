@@ -7,46 +7,34 @@ export const valuePillars = [
 
 export const featureCards = [
   {
-    icon: 'fas fa-file-import',
-    tone: 'blue',
-    eyebrow: '准备',
-    title: '文献导入与智能去重',
-    description: '将文献资料导入项目，完成解析、重复项识别和结果检查，为后续筛选建立干净的数据基础。',
+    icon: 'fas fa-magnifying-glass', tone: 'blue', eyebrow: '发现文献',
+    title: '检索策略与数据库检索',
+    description: 'AI 辅助设计检索式、扩展检索词，查询 PubMed 与 Europe PMC，并将检索结果直接转入初筛。',
   },
   {
-    icon: 'fas fa-list-check',
-    tone: 'violet',
-    eyebrow: '规则',
-    title: '排除标准结构化管理',
-    description: '集中维护纳入与排除条件，并将标准直接传递给 AI 初筛，减少研究过程中规则漂移。',
+    icon: 'fas fa-filter', tone: 'violet', eyebrow: '题名与摘要',
+    title: '文献去重与 AI 初筛',
+    description: '导入题录、识别重复文献、制定排除标准，使用单模型或多模型批量筛选，人工复核结论与分歧。',
   },
   {
-    icon: 'fas fa-wand-magic-sparkles',
-    tone: 'indigo',
-    eyebrow: 'AI 初筛',
-    title: '单模型与多模型筛选',
-    description: '按项目选择模型执行批量初筛，保留每个模型的结论、排除理由与用量记录。',
+    icon: 'fas fa-file-pdf', tone: 'indigo', eyebrow: '获取原文',
+    title: '全文查找与 PDF 绑定',
+    description: '批量查找开放获取全文与原文入口，支持可用 PDF 下载、本地上传和项目已有 PDF 匹配。',
   },
   {
-    icon: 'fas fa-code-compare',
-    tone: 'amber',
-    eyebrow: '共识',
-    title: '分歧识别与人工裁定',
-    description: '多模型意见不一致时自动进入分歧队列，研究者可以逐篇查看依据并作出最终判断。',
+    icon: 'fas fa-book-open', tone: 'amber', eyebrow: '阅读全文',
+    title: 'AI 全文复筛与人工审核',
+    description: '从初筛导入，也可追加 PDF 或题录，结合全文与排除标准开展 AI 复筛，逐篇核对后确认最终判断。',
   },
   {
-    icon: 'fas fa-shield-halved',
-    tone: 'emerald',
-    eyebrow: '质量评价',
-    title: '方法配置与 AI 辅助评价',
-    description: '从初筛结果导入文献、上传全文、配置评价方法，再对 AI 结果进行人工确认。',
+    icon: 'fas fa-shield-alt', tone: 'emerald', eyebrow: '评价质量',
+    title: '质量评价与结果可视化',
+    description: '将纳入文献带入质量评价，配置评价方法，由 AI 辅助逐项判断，人工确认后生成汇总图表。',
   },
   {
-    icon: 'fas fa-file-export',
-    tone: 'rose',
-    eyebrow: '交付',
-    title: '结果汇总与规范导出',
-    description: '汇总纳入、排除、待定与分歧结果，输出可继续分析和归档的结构化文件与图表。',
+    icon: 'fas fa-file-export', tone: 'rose', eyebrow: '交付成果',
+    title: '结构化结果与全文导出',
+    description: '按阶段导出筛选结论、完整题录与评价结果，复筛支持 Excel、XML、RIS 及 PDF 打包，便于归档与后续研究。',
   },
 ]
 
@@ -61,7 +49,7 @@ export const screeningSteps = [
 ]
 
 export const qualitySteps = [
-  { icon: 'fas fa-arrow-right-to-bracket', title: '导入纳入文献', text: '从初筛结果建立质量评价文献集。' },
+  { icon: 'fas fa-arrow-right-to-bracket', title: '导入纳入文献', text: '导入纳入文献，核对来源与已有评价。' },
   { icon: 'fas fa-file-pdf', title: '补充研究全文', text: '上传 PDF，为逐项评价提供原文依据。' },
   { icon: 'fas fa-sliders', title: '配置评价方法', text: '选择方法并确认信号问题和评价设置。' },
   { icon: 'fas fa-microchip', title: 'AI 辅助评价', text: '批量生成逐项判断及其理由。' },
@@ -78,7 +66,7 @@ export const trustCards = [
   {
     icon: 'fas fa-route',
     title: '任务状态可以持续追踪',
-    description: '解析、去重、初筛和评价均通过任务状态展示进度，支持必要的暂停、恢复和问题排查。',
+    description: '检索、导入、筛选与评价接入统一任务管理，通过进度、状态和日志定位问题。',
   },
   {
     icon: 'fas fa-box-archive',
@@ -90,4 +78,55 @@ export const trustCards = [
     title: '关键操作保留记录',
     description: '文件、标准、模型、Prompt 和任务操作形成时间线，便于还原研究过程与定位异常。',
   },
+]
+
+export const workflowStages = [
+  {
+    id: 'search', title: '文献检索', icon: 'fas fa-magnifying-glass', tag: '从研究问题出发',
+    headline: '把研究问题变成可执行的检索策略',
+    description: '从概念组、检索词到数据库检索，在获取完整题录前先预览结果，确认范围后继续筛选。',
+    outcome: '检索式、来源题录与检索记录一并保留',
+    steps: [
+      { title: '设计检索式', text: '整理概念组，辅助扩词并查询 MeSH 主题词。' },
+      { title: '执行与预览', text: '在 PubMed、Europe PMC 查询，预览并获取题录。' },
+      { title: '迁移检索策略', text: '生成其他数据库的检索式草案，供核对后使用。' },
+      { title: '转入文献初筛', text: '将已获取的题录导入初筛，保留数据库来源。' },
+    ],
+  },
+  {
+    id: 'screening', title: '文献初筛', icon: 'fas fa-filter', tag: '聚焦题名与摘要',
+    headline: '七个连续步骤，连接规则、模型和人工判断',
+    description: '导入题录并去重，明确筛选标准，再通过 AI 与人工审核缩小待阅读全文的范围。',
+    outcome: '纳入、排除、待定与分歧都有明确去向',
+    steps: screeningSteps,
+  },
+  {
+    id: 'rescreening', title: '全文复筛', icon: 'fas fa-book-open', tag: '回到全文核对',
+    headline: '获取全文、结合标准，再做一次深入判断',
+    description: '支持多种方式追加文献，批量查找全文与原文入口；结合 PDF 开展 AI 复筛，并由人工确认。',
+    outcome: '完整题录、全文绑定和最终审核结果可导出',
+    steps: [
+      { title: '导入文献', text: '从初筛导入，或上传 PDF、题录追加文献。' },
+      { title: '查找与绑定全文', text: '批量查找原文、上传 PDF 或选择已有全文。' },
+      { title: '制定复筛标准', text: '核对初筛规则，补充全文阶段的排除标准。' },
+      { title: 'AI 全文复筛', text: '选择模型，结合全文生成筛选建议与理由。' },
+      { title: '人工审核', text: '阅读原文，复核依据并确认纳入或排除。' },
+      { title: '导出研究结果', text: '导出结构化结果、纳入全文与全文缺失清单。' },
+    ],
+  },
+  {
+    id: 'quality', title: '质量评价', icon: 'fas fa-shield-alt', tag: '评价研究质量',
+    headline: '从逐项判断到可复核的质量评价结果',
+    description: '围绕研究全文配置评价方法，保留 AI 评价与人工修订，让每一项判断都能回看。',
+    outcome: '人工确认的评价结果、汇总图表与 Excel 文件',
+    steps: qualitySteps,
+  },
+]
+
+export const modelProviders = [
+  { id: 'deepseek', name: 'DeepSeek' },
+  { id: 'qwen', name: '通义千问' },
+  { id: 'doubao', name: '豆包' },
+  { id: 'glm', name: '智谱 GLM' },
+  { id: 'kimi', name: 'Kimi' },
 ]

@@ -14,7 +14,7 @@
             </div>
             <h1>让文献筛选更快，<br><span>也让每个判断有迹可循</span></h1>
             <p class="hero-lead">
-              从文献导入、去重、排除标准到 AI 初筛、人工复核与质量评价，
+              从检索策略、文献初筛到全文获取、AI 复筛与质量评价，
               把重复工作交给系统，把最终判断留给研究者。
             </p>
             <div class="hero-actions">
@@ -82,45 +82,63 @@
           <div class="section-heading workflow-heading">
             <div>
               <span class="section-kicker">工作流程</span>
-              <h2>从待筛选文献到可复核结果，一步一步向前</h2>
+              <h2>从检索到质量评价，每一阶段都有章可循</h2>
             </div>
-            <p>清晰的阶段和任务状态帮助研究者知道当前做到了哪里、下一步需要处理什么。</p>
+            <p>点击下方阶段，了解每一步如何开展，以及能得到哪些研究成果。</p>
           </div>
 
-          <div class="workflow-panel screening-panel">
+          <div class="workflow-tabs" role="tablist" aria-label="了解研究流程">
+            <button
+              v-for="(stage, index) in workflowStages" :id="`workflow-tab-${stage.id}`"
+              :key="stage.id" type="button" role="tab"
+              :aria-selected="activeStage === index" :aria-controls="`workflow-panel-${stage.id}`"
+              :tabindex="activeStage === index ? 0 : -1" :class="{ selected: activeStage === index }"
+              @click="activeStage = index" @keydown="navigateStage($event, index)"
+            >
+              <span class="workflow-tab-number">0{{ index + 1 }}</span>
+              <span><strong>{{ stage.title }}</strong><small>{{ stage.tag }}</small></span>
+              <i :class="stage.icon" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div
+            :id="`workflow-panel-${currentStage.id}`" class="workflow-panel screening-panel" role="tabpanel"
+            :aria-labelledby="`workflow-tab-${currentStage.id}`" tabindex="0"
+          >
             <div class="workflow-intro">
-              <div class="workflow-label"><i class="fas fa-filter"></i> 文献初筛</div>
-              <h3>七个连续步骤，连接规则、模型和人工判断</h3>
-              <p>从原始文献到最终导出，过程数据始终归属于当前项目。</p>
+              <div class="workflow-label"><i :class="currentStage.icon"></i> {{ currentStage.title }}</div>
+              <h3>{{ currentStage.headline }}</h3>
+              <p>{{ currentStage.description }}</p>
               <div class="workflow-outcome">
-                <i class="fas fa-file-circle-check"></i>
-                <span><strong>最终产出</strong>纳入、排除、待定与分歧均有明确去向</span>
+                <i class="fas fa-file-export"></i>
+                <span><strong>这一阶段，你将得到</strong>{{ currentStage.outcome }}</span>
               </div>
             </div>
-            <ol class="screening-steps">
-              <li v-for="step in screeningSteps" :key="step.number">
-                <span class="step-number">{{ step.number }}</span>
+            <ol class="screening-steps" :class="{ 'odd-steps': currentStage.steps.length % 2 }">
+              <li v-for="(step, index) in currentStage.steps" :key="step.title">
+                <span class="step-number">{{ String(index + 1).padStart(2, '0') }}</span>
                 <div><strong>{{ step.title }}</strong><p>{{ step.text }}</p></div>
               </li>
             </ol>
           </div>
+          <p class="workflow-footnote"><i class="fas fa-diagram-project"></i> 在同一项目中衔接各阶段，也可直接导入文献开始初筛、复筛或质量评价。</p>
+        </div>
+      </section>
 
-          <div class="workflow-panel quality-panel">
-            <div class="quality-topline">
-              <div>
-                <div class="workflow-label green"><i class="fas fa-shield-virus"></i> 质量评价</div>
-                <h3>将初筛结果继续带入评价与复核</h3>
-              </div>
-              <p>全文、方法、AI 结果与人工判断集中在一个评价流程中。</p>
+      <section class="landing-section platform-section" aria-labelledby="platform-heading">
+        <div class="landing-container platform-grid">
+          <div>
+            <span class="section-kicker">一个工作台，连接整个过程</span>
+            <h2 id="platform-heading">模型可以选择，研究过程始终连贯</h2>
+            <p>按研究需要选择模型开展辅助工作，统一查看任务进度、操作日志与积分用量。</p>
+            <div class="provider-row" aria-label="已接入的模型服务商">
+              <span v-for="provider in modelProviders" :key="provider.id"><AiProviderLogo :provider="provider.id" />{{ provider.name }}</span>
             </div>
-            <div class="quality-steps">
-              <article v-for="(step, index) in qualitySteps" :key="step.title">
-                <span class="quality-index">{{ String(index + 1).padStart(2, '0') }}</span>
-                <i :class="step.icon"></i>
-                <strong>{{ step.title }}</strong>
-                <p>{{ step.text }}</p>
-              </article>
-            </div>
+            <small class="platform-note">具体可用模型及计费倍率以工作台展示为准。</small>
+          </div>
+          <div class="platform-details">
+            <article><i class="fas fa-layer-group"></i><div><h3>按任务选择模型</h3><p>初筛支持单模型与多模型判断，保留各模型意见，集中处理分歧。</p></div></article>
+            <article><i class="fas fa-bars-progress"></i><div><h3>长任务持续跟踪</h3><p>批量处理在后台进行，随时回到项目查看进度、结果与日志。</p></div></article>
+            <article><i class="fas fa-coins"></i><div><h3>用量与账户统一管理</h3><p>查看积分余额、消费记录与存储配额，按需要购买套餐或升级资源。</p></div></article>
           </div>
         </div>
       </section>
@@ -169,7 +187,7 @@
       <div class="landing-container footer-main">
         <div class="footer-brand">
           <span class="landing-brand-mark"><i class="fas fa-flask"></i></span>
-          <div><strong>MetaFlow</strong><p>系统化文献筛选与质量评价</p></div>
+          <div><strong>MetaFlow</strong><p>文献检索、筛选与质量评价</p></div>
         </div>
         <nav aria-label="页脚导航">
           <a href="#capabilities">核心能力</a>
@@ -190,18 +208,32 @@
 
 <script setup>
 import SiteFiling from '@/shared/components/SiteFiling.vue'
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 import { useAuthStore } from '@/features/account/store'
 import LandingHeader from '@/features/landing/components/LandingHeader.vue'
 import ProductPreview from '@/features/landing/components/ProductPreview.vue'
 import {
   featureCards,
-  qualitySteps,
-  screeningSteps,
+  workflowStages,
+  modelProviders,
   trustCards,
   valuePillars,
 } from '@/features/landing/content'
 
+const activeStage = ref(0)
+const currentStage = computed(() => workflowStages[activeStage.value])
+function navigateStage(event, index) {
+  let target
+  if (event.key === 'ArrowRight') target = (index + 1) % workflowStages.length
+  else if (event.key === 'ArrowLeft') target = (index - 1 + workflowStages.length) % workflowStages.length
+  else if (event.key === 'Home') target = 0
+  else if (event.key === 'End') target = workflowStages.length - 1
+  else return
+  event.preventDefault()
+  activeStage.value = target
+  nextTick(() => document.getElementById(`workflow-tab-${workflowStages[target].id}`)?.focus())
+}
 const auth = useAuthStore()
 const currentYear = new Date().getFullYear()
 const primaryTarget = computed(() => (
@@ -329,21 +361,10 @@ async function handleLogout() {
 .workflow-outcome strong { display: block; color: #fff; font-size: 0.72rem; }
 .screening-steps { margin: 0; padding: 24px 30px; list-style: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 22px; }
 .screening-steps li { display: flex; align-items: flex-start; gap: 12px; padding: 13px 9px; border-bottom: 1px solid #f1f5f9; }
-.screening-steps li:last-child { grid-column: span 2; border-bottom: 0; }
+.screening-steps.odd-steps li:last-child { grid-column: span 2; border-bottom: 0; }
 .step-number { width: 29px; height: 29px; display: grid; place-items: center; flex-shrink: 0; border-radius: 8px; color: #4f46e5; background: #eef2ff; font-size: 0.61rem; font-weight: 800; }
 .screening-steps strong { color: #334155; font-size: 0.78rem; }
 .screening-steps p { margin: 4px 0 0; color: #94a3b8; font-size: 0.68rem; line-height: 1.45; }
-.quality-panel { margin-top: 24px; padding: 32px; }
-.quality-topline { display: flex; justify-content: space-between; align-items: end; gap: 40px; margin-bottom: 28px; }
-.quality-topline h3 { margin: 14px 0 0; color: #1e293b; font-size: 1.35rem; }
-.quality-topline > p { max-width: 390px; margin: 0; color: #64748b; font-size: 0.78rem; line-height: 1.7; }
-.quality-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
-.quality-steps article { position: relative; min-width: 0; padding: 18px 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fbfefd; }
-.quality-steps article:not(:last-child)::after { content: '→'; position: absolute; z-index: 2; top: 50%; right: -9px; color: #a7f3d0; font-size: 0.7rem; font-weight: 800; }
-.quality-index { position: absolute; top: 9px; right: 10px; color: #cbd5e1; font-size: 0.55rem; font-weight: 800; }
-.quality-steps article > i { display: block; margin-bottom: 14px; color: #10b981; font-size: 0.88rem; }
-.quality-steps strong { display: block; color: #334155; font-size: 0.7rem; }
-.quality-steps p { margin: 6px 0 0; color: #94a3b8; font-size: 0.59rem; line-height: 1.5; }
 .reliability-section { color: #cbd5e1; background: radial-gradient(circle at 15% 10%, rgba(99, 102, 241, 0.24), transparent 30%), linear-gradient(145deg, #111827, #1e1b4b 65%, #312e81); }
 .reliability-grid { display: grid; grid-template-columns: 0.82fr 1.18fr; align-items: center; gap: 75px; }
 .section-kicker.light { color: #a5b4fc; }
@@ -385,8 +406,6 @@ async function handleLogout() {
   .hero-actions, .hero-note { justify-content: center; }
   .hero-preview-wrap { max-width: 760px; margin: 0 auto; }
   .feature-grid { grid-template-columns: repeat(2, 1fr); }
-  .quality-steps { grid-template-columns: repeat(3, 1fr); }
-  .quality-steps article:nth-child(3)::after { display: none; }
   .reliability-grid { grid-template-columns: 1fr; gap: 42px; }
   .reliability-copy { max-width: 690px; }
 }
@@ -407,11 +426,7 @@ async function handleLogout() {
   .workflow-heading p { margin-top: 0; }
   .screening-panel { grid-template-columns: 1fr; }
   .screening-steps { grid-template-columns: 1fr; }
-  .screening-steps li:last-child { grid-column: auto; }
-  .quality-topline { flex-direction: column; align-items: flex-start; gap: 16px; }
-  .quality-steps { grid-template-columns: repeat(2, 1fr); }
-  .quality-steps article:nth-child(3)::after { display: block; }
-  .quality-steps article:nth-child(even)::after { display: none; }
+  .screening-steps.odd-steps li:last-child { grid-column: auto; }
   .trust-grid { grid-template-columns: 1fr; }
   .landing-cta { flex-direction: column; align-items: flex-start; padding: 38px 30px; }
   .footer-main { flex-direction: column; align-items: flex-start; gap: 24px; }
@@ -424,12 +439,46 @@ async function handleLogout() {
   .hero-note { flex-wrap: wrap; }
   .value-item { padding-left: 3%; font-size: 0.7rem; }
   .section-heading h2, .reliability-copy h2, .landing-cta h2 { font-size: 1.8rem; }
-  .workflow-intro, .quality-panel { padding: 25px 20px; }
+  .workflow-intro { padding: 25px 20px; }
   .screening-steps { padding: 16px; }
-  .quality-steps { grid-template-columns: 1fr; }
-  .quality-steps article::after { display: none !important; }
   .footer-bottom { flex-direction: column; gap: 6px; }
 }
+
+.workflow-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.workflow-tabs button { display: flex; align-items: center; gap: 12px; padding: 18px; border: 1px solid #e2e8f0; border-radius: 14px; background: #fff; color: #64748b; text-align: left; cursor: pointer; transition: border-color .2s, background .2s; }
+.workflow-tabs button:hover { border-color: #a5b4fc; }
+.workflow-tabs button.selected { border-color: #a5b4fc; background: #eef2ff; color: #4f46e5; }
+.workflow-tab-number { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: #f1f5f9; font-size: .7rem; font-weight: 800; }
+.selected .workflow-tab-number { color: #fff; background: #6366f1; }
+.workflow-tabs strong, .workflow-tabs small { display: block; }
+.workflow-tabs strong { font-size: .86rem; }
+.workflow-tabs small { margin-top: 4px; color: #94a3b8; font-size: .66rem; }
+.workflow-tabs button > i { margin-left: auto; color: #a5b4fc; }
+.workflow-footnote { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin: 20px 0 0; color: #64748b; font-size: .76rem; line-height: 1.7; }
+.workflow-footnote i { color: #818cf8; }
+.platform-section { background: #fafbff; border-top: 1px solid #eef2ff; }
+.platform-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 80px; }
+.platform-grid h2 { margin: 0; color: #1e293b; font-size: clamp(1.8rem, 3vw, 2.4rem); line-height: 1.35; letter-spacing: -.035em; }
+.platform-grid > div > p { color: #64748b; font-size: .87rem; line-height: 1.9; margin: 18px 0 24px; }
+.provider-row { display: flex; flex-wrap: wrap; gap: 9px; }
+.provider-row > span { display: inline-flex; gap: 7px; align-items: center; padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; color: #475569; font-size: .74rem; font-weight: 600; }
+.platform-note { display: block; margin-top: 13px; color: #94a3b8; font-size: .67rem; }
+.platform-details { display: grid; gap: 14px; }
+.platform-details article { display: flex; align-items: flex-start; gap: 16px; padding: 21px; border: 1px solid #e7eaf2; border-radius: 14px; background: #fff; }
+.platform-details article > i { display: grid; place-items: center; flex: none; width: 38px; height: 38px; color: #6366f1; background: #eef2ff; border-radius: 10px; }
+.platform-details h3 { margin: 0 0 6px; color: #334155; font-size: .88rem; }
+.platform-details p { margin: 0; color: #64748b; font-size: .77rem; line-height: 1.75; }
+@media (max-width: 1020px) {
+  .workflow-tabs button { padding: 14px 12px; gap: 9px; }
+  .workflow-tabs button > i { display: none; }
+  .platform-grid { gap: 36px; }
+}
+@media (max-width: 760px) {
+  .workflow-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .platform-grid { grid-template-columns: 1fr; }
+  .screening-panel { min-height: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hero-preview-wrap { animation: none; }
   .feature-card, .hero-primary, .cta-button { transition: none; }
