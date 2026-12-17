@@ -80,13 +80,6 @@
             <div><p class="eyebrow">套餐与加购</p><h2>选择适合你的处理规模</h2></div>
             <span class="section-note">支付宝官方支付 · 自动到账</span>
           </div>
-          <div class="internal-test-notice">
-            <i class="fas fa-flask"></i>
-            <div>
-              <strong>支付宝安全支付，付款后自动发放权益</strong>
-              <span>选择商品创建订单，前往支付宝收银台支付。服务器确认付款后自动到账，兑换码仍可正常使用。</span>
-            </div>
-          </div>
           <nav class="product-tabs" aria-label="服务类型">
             <button v-for="tab in productTabs" :key="tab.key" type="button" :aria-pressed="productTab === tab.key" :class="{ active: productTab === tab.key }" @click="productTab = tab.key">{{ tab.label }}</button>
           </nav>

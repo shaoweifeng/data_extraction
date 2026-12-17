@@ -1,6 +1,5 @@
 <template>
   <div class="ai-screen-layout">
-
     <!-- ── 左栏：待筛/已筛文献列表 (40%) ── -->
     <div class="ai-left-panel">
       <div class="ai-left-header">
@@ -49,7 +48,7 @@
             <div v-for="f in s.pendingFiles" :key="f.reference_id" class="ai-ref-item">
               <div class="ai-ref-name">{{ f.title || `文献 #${f.reference_id}` }}</div>
             </div>
-            <div class="ai-refs-pagination" v-if="pendingTotalPages > 1">
+            <div v-if="pendingTotalPages > 1" class="ai-refs-pagination">
               <button class="ai-pg-btn" :disabled="pendingListPage <= 1" @click="goPendingPage(pendingListPage - 1)">
                 <i class="fas fa-chevron-left"></i>
               </button>
@@ -67,7 +66,7 @@
               <div class="ai-ref-name">{{ f.title || `文献 #${f.reference_id}` }}</div>
               <span class="ai-ref-decision" :class="decisionClass(f)">{{ decisionShort(f) }}</span>
             </div>
-            <div class="ai-refs-pagination" v-if="screenedTotalPages > 1">
+            <div v-if="screenedTotalPages > 1" class="ai-refs-pagination">
               <button class="ai-pg-btn" :disabled="screenedListPage <= 1" @click="goScreenedPage(screenedListPage - 1)">
                 <i class="fas fa-chevron-left"></i>
               </button>
@@ -83,12 +82,22 @@
 
     <!-- ── 右栏：模型选择 + 进度 + 操作 (60%) ── -->
     <div class="ai-right-panel">
-
+      <section v-if="hasFinishedRun" class="ai-run-summary">
+        <div>
+          <strong><i class="fas fa-check-circle"></i> 本轮筛选已完成</strong>
+          <p>
+            <span v-for="model in resultModels" :key="model.id" class="used-model-chip">{{ model.name }}</span>
+            <span>深度思考：{{ s.latestAiScreenTask?.config?.enable_thinking ? '开启' : '关闭' }}</span>
+          </p>
+        </div>
+        <button v-if="!rerunEditing" type="button" @click="beginRerun">重新筛选 <i class="fas fa-arrow-right"></i></button>
+        <button v-else type="button" @click="cancelRerun">取消配置</button>
+      </section>
       <!-- 模型选择区 -->
-      <div class="ai-model-section">
+      <div v-if="showConfiguration" class="ai-model-section">
         <div class="ai-section-label">
           <span class="ai-section-label-title">
-            <i class="fas fa-brain text-indigo-400 mr-1.5"></i>选择模型
+            <i class="fas fa-brain text-indigo-400 mr-1.5"></i>{{ rerunEditing ? '配置下一轮筛选模型' : '选择模型' }}
           </span>
           <span class="ai-thinking-inline">
             <span class="ai-thinking-inline-label">深度思考</span>
@@ -137,7 +146,7 @@
         <AiModelPicker
           v-else
           :providers="s.aiModelsList"
-          :disabled="s.isProcessing"
+          :disabled="configurationLocked"
           :is-selected="isModelSelected"
           :multiplier-for="id => modelEstimateMap[id]?.multiplier"
           @toggle="toggleModel"
@@ -145,11 +154,12 @@
       </div>
 
       <!-- Prompt 设置区 -->
-      <div v-if="auth.canConfigureScreeningPrompt" class="ai-prompt-section">
+      <p v-if="rerunEditing" class="ai-rerun-hint">以下仍为上一轮的结果。选好模型后，点击“确认并重新筛选”才会清除旧结果并启动新任务。</p>
+      <div v-if="showConfiguration && auth.canConfigureScreeningPrompt" class="ai-prompt-section">
         <button
-          @click="promptPanelOpen = !promptPanelOpen"
           class="ai-prompt-toggle-btn"
           :class="{ 'ai-prompt-toggle-btn-active': promptPanelOpen }"
+          @click="promptPanelOpen = !promptPanelOpen"
         >
           <span class="flex items-center gap-1.5">
             <i class="fas fa-sliders-h text-indigo-400"></i>
@@ -163,11 +173,11 @@
           <!-- 默认/自定义 切换 -->
           <div class="flex gap-5 text-sm mb-3">
             <label class="flex items-center gap-2 cursor-pointer">
-              <input type="radio" :value="false" v-model="s.useCustomPrompt" class="accent-indigo-600" />
+              <input v-model="s.useCustomPrompt" type="radio" :value="false" class="accent-indigo-600" />
               <span :class="!s.useCustomPrompt ? 'text-indigo-700 font-semibold' : 'text-gray-500'">默认 Prompt</span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer">
-              <input type="radio" :value="true" v-model="s.useCustomPrompt" class="accent-indigo-600" />
+              <input v-model="s.useCustomPrompt" type="radio" :value="true" class="accent-indigo-600" />
               <span :class="s.useCustomPrompt ? 'text-indigo-700 font-semibold' : 'text-gray-500'">自定义 Prompt</span>
             </label>
           </div>
@@ -204,16 +214,16 @@
           <!-- 操作行 -->
           <div class="flex gap-2 items-center mt-3">
             <button
-              @click="savePrompt"
               :disabled="s.useCustomPrompt && (!s.customPromptText || !hasRequiredPromptPlaceholders)"
               class="ai-prompt-save-btn"
+              @click="savePrompt"
             >
               <i class="fas fa-save mr-1"></i>保存
             </button>
             <button
               v-if="s.useCustomPrompt"
-              @click="resetPrompt"
               class="ai-prompt-reset-btn"
+              @click="resetPrompt"
             >
               <i class="fas fa-undo mr-1"></i>重置为默认
             </button>
@@ -236,13 +246,15 @@
           </span>
         </div>
 
-        <div v-if="selectedModels.length <= 1" class="model-progress-row">
+        <div v-if="resultModels.length <= 1" class="model-progress-row">
           <span class="model-progress-label text-xs text-gray-500 truncate">
-            {{ selectedModels[0]?.name || '当前模型' }}
+            {{ resultModels[0]?.name || '当前模型' }}
           </span>
           <div class="model-progress-track">
-            <div class="model-progress-fill bg-indigo-500"
-                 :style="{ width: s.screeningProgress.percent + '%' }"></div>
+            <div
+              class="model-progress-fill bg-indigo-500"
+              :style="{ width: s.screeningProgress.percent + '%' }"
+            ></div>
           </div>
           <span class="model-progress-pct text-xs font-semibold text-indigo-600">
             {{ s.screeningProgress.percent }}%
@@ -256,13 +268,15 @@
         </div>
 
         <template v-else>
-          <div v-for="m in selectedModels" :key="m.id" class="model-progress-row">
+          <div v-for="m in resultModels" :key="m.id" class="model-progress-row">
             <span class="model-progress-label text-xs text-gray-600 truncate font-medium">
               {{ m.name }}
             </span>
             <div class="model-progress-track">
-              <div class="model-progress-fill"
-                   :style="{ width: getModelProgress(m.id).pct + '%', background: getModelProgress(m.id).color }"></div>
+              <div
+                class="model-progress-fill"
+                :style="{ width: getModelProgress(m.id).pct + '%', background: getModelProgress(m.id).color }"
+              ></div>
             </div>
             <span class="model-progress-pct text-xs font-semibold" :style="{ color: getModelProgress(m.id).color }">
               {{ getModelProgress(m.id).pct }}%
@@ -311,66 +325,64 @@
           <i class="fas fa-coins mr-1 text-amber-500"></i>
           本次实际消耗 <b>{{ s.latestAiScreenTask.result.token_stats.credits_consumed }}</b> 积分
         </div>
-        <div class="ai-used-models" v-if="usedModels.length">
-          <i class="fas fa-layer-group mr-1 text-indigo-400"></i>
-          本次使用模型：
-          <span v-for="m in usedModels" :key="m.id" class="used-model-chip">{{ m.name }}</span>
-        </div>
       </div>
 
       <!-- 操作区 -->
       <div class="ai-action-area">
-        <div class="billing-bar" :class="billing.sufficient === false ? 'billing-bar-danger' : 'billing-bar-ok'">
+        <div v-if="showConfiguration" class="billing-bar" :class="billing.sufficient === false ? 'billing-bar-danger' : 'billing-bar-ok'">
           <span class="billing-item">
             <i class="fas fa-coins mr-1"></i>余额：<b>{{ billing.balance ?? '...' }}</b> credits
           </span>
-          <span class="billing-item" v-if="s.pendingTotal > 0">
+          <span v-if="estimateRefCount > 0" class="billing-item">
             预计：<b>{{ billing.baseEstimated ?? '...' }}～{{ billing.estimated ?? '...' }}</b> credits
-            （{{ s.pendingTotal }} 篇，{{ selectedModels.length }} 个模型）
+            （{{ estimateRefCount }} 篇，{{ selectedModels.length }} 个模型）
           </span>
           <span v-if="billing.sufficient === false" class="billing-warn">
             <i class="fas fa-exclamation-triangle mr-0.5"></i>余额不足
           </span>
         </div>
 
-        <template v-if="!s.latestAiScreenTask || ['completed','failed'].includes(s.latestAiScreenTask.status)">
-          <button @click="startScreening"
-                  :disabled="s.isProcessing || billing.sufficient === false || selectedModels.length === 0"
-                  :class="s.latestAiScreenTask?.status === 'completed' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-indigo-600 hover:bg-indigo-700'"
-                  class="ai-action-btn text-white">
+        <p v-if="showConfiguration && billingError" class="text-xs text-red-500">{{ billingError }} <button type="button" class="underline" @click="loadBilling">重新预估</button></p>
+        <template v-if="(!s.latestAiScreenTask || ['completed','failed'].includes(s.latestAiScreenTask.status)) && showConfiguration">
+          <button
+            :disabled="s.isProcessing || billingLoading || !!billingError || billing.sufficient === false || selectedModels.length === 0"
+            :class="s.latestAiScreenTask?.status === 'completed' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-indigo-600 hover:bg-indigo-700'"
+            class="ai-action-btn text-white"
+            @click="startScreening"
+          >
             <i v-if="s.isProcessing" class="fas fa-spinner fa-spin mr-2"></i>
-            {{ s.isProcessing ? 'AI 正在筛选...' : s.latestAiScreenTask?.status === 'completed' ? '重新筛选' : '启动 AI 筛选' }}
+            {{ s.isProcessing ? 'AI 正在筛选...' : rerunEditing ? '确认并重新筛选' : '启动 AI 筛选' }}
           </button>
           <p v-if="billing.sufficient === false" class="text-xs text-red-500 text-center">
             余额不足，请前往 <RouterLink to="/billing" class="font-semibold underline">套餐与积分</RouterLink> 兑换
           </p>
           <p v-if="selectedModels.length === 0" class="text-xs text-orange-500 text-center">请至少选择一个已配置的模型</p>
         </template>
-        <template v-else-if="s.latestAiScreenTask.status === 'queuing'">
+        <template v-else-if="s.latestAiScreenTask?.status === 'queuing'">
           <button disabled class="ai-action-btn bg-amber-400 text-white cursor-wait">
             <i class="fas fa-clock fa-spin mr-2"></i>排队中（第 {{ queueInfo.position || '?' }} 位）
           </button>
         </template>
-        <template v-else-if="s.latestAiScreenTask.status === 'pending'">
+        <template v-else-if="s.latestAiScreenTask?.status === 'pending'">
           <button disabled class="ai-action-btn bg-gray-400 text-white cursor-wait">
             <i class="fas fa-hourglass-half fa-spin mr-2"></i>初始化中...
           </button>
         </template>
-        <template v-else-if="s.latestAiScreenTask.status === 'running'">
-          <button @click="stopTask" class="ai-action-btn bg-red-600 hover:bg-red-700 text-white">
+        <template v-else-if="s.latestAiScreenTask?.status === 'running'">
+          <button class="ai-action-btn bg-red-600 hover:bg-red-700 text-white" @click="stopTask">
             <i class="fas fa-stop mr-2"></i>暂停筛选
           </button>
         </template>
-        <template v-else-if="s.latestAiScreenTask.status === 'stopping'">
+        <template v-else-if="s.latestAiScreenTask?.status === 'stopping'">
           <button disabled class="ai-action-btn bg-yellow-500 text-white cursor-wait">
             <i class="fas fa-spinner fa-spin mr-2"></i>正在停止...
           </button>
         </template>
-        <template v-else-if="s.latestAiScreenTask.status === 'stopped'">
-          <button @click="resumeTask" class="ai-action-btn bg-green-600 hover:bg-green-700 text-white">
+        <template v-else-if="s.latestAiScreenTask?.status === 'stopped'">
+          <button class="ai-action-btn bg-green-600 hover:bg-green-700 text-white" @click="resumeTask">
             <i class="fas fa-play mr-2"></i>继续筛选
           </button>
-          <button @click="abandonTask" class="ai-action-btn bg-gray-400 hover:bg-gray-500 text-white mt-1">
+          <button class="ai-action-btn bg-gray-400 hover:bg-gray-500 text-white mt-1" @click="abandonTask">
             <i class="fas fa-trash mr-2"></i>放弃任务
           </button>
         </template>
@@ -396,6 +408,10 @@ const taskStore = useTaskStore()
 const auth = useAuthStore()
 const controller = createAiScreenController(() => project.currentProject?.id)
 
+const rerunEditing = ref(false)
+const billingLoading = ref(false)
+const billingError = ref('')
+let billingGeneration = 0
 const billing = ref({ balance: null, baseEstimated: null, estimated: null, sufficient: null })
 const modelEstimateMap = ref({})
 const queueInfo = ref({ position: 0, queueLength: 0, slotsNeeded: 0, slotsFree: 0, slotsTotal: 0 })
@@ -505,10 +521,29 @@ const selectedModels = computed(() => {
   return ids.map(id => flatModels.value.find(m => m.id === id)).filter(Boolean)
 })
 
-const thinkingToggleDisabled = computed(() => {
-  const status = s.latestAiScreenTask?.status
-  return ['queuing', 'pending', 'running', 'stopping', 'stopped'].includes(status)
+const hasFinishedRun = computed(() => s.latestAiScreenTask?.status === 'completed')
+const configurationLocked = computed(() => s.isProcessing || ['queuing', 'pending', 'running', 'stopping', 'stopped'].includes(s.latestAiScreenTask?.status))
+const showConfiguration = computed(() => !hasFinishedRun.value || rerunEditing.value)
+const thinkingToggleDisabled = configurationLocked
+const estimateRefCount = computed(() => rerunEditing.value ? totalRefCount.value : s.pendingTotal)
+const resultModels = computed(() => {
+  const task = s.latestAiScreenTask
+  if (!task) return selectedModels.value
+  const ids = task.config?.ai_models?.length ? task.config.ai_models : (task.config?.ai_model ? [task.config.ai_model] : [])
+  return ids.map(id => flatModels.value.find(model => model.id === id) || { id, name: id })
 })
+function beginRerun() {
+  rerunEditing.value = true
+  s.enableThinking = false
+  loadBilling()
+}
+function cancelRerun() {
+  rerunEditing.value = false
+  const ids = resultModels.value.map(model => model.id)
+  s.selectedAiModels = [...ids]
+  s.selectedAiModel = ids[0] || ''
+  s.enableThinking = false
+}
 
 function isModelSelected(id) {
   if (s.selectedAiModels?.length) return s.selectedAiModels.includes(id)
@@ -516,7 +551,7 @@ function isModelSelected(id) {
 }
 
 function toggleModel(sm) {
-  if (s.isProcessing) return
+  if (configurationLocked.value) return
   if (!s.selectedAiModels) s.selectedAiModels = []
   const idx = s.selectedAiModels.indexOf(sm.id)
   if (idx >= 0) {
@@ -530,18 +565,9 @@ function toggleModel(sm) {
 }
 
 const hasConflict = computed(() => {
-  return (s.aiScreenStats?.conflict_count ?? 0) > 0 || selectedModels.value.length > 1
+  return (s.aiScreenStats?.conflict_count ?? 0) > 0 || resultModels.value.length > 1
 })
 
-const usedModels = computed(() => {
-  const task = s.latestAiScreenTask
-  if (!task || task.status !== 'completed') return []
-  const ids = task.config?.ai_models || (task.config?.ai_model ? [task.config.ai_model] : [])
-  return ids.map(id => {
-    const found = flatModels.value.find(m => m.id === id)
-    return found || { id, name: id, logo: '' }
-  })
-})
 
 function getModelProgress(modelId) {
   const modelProgress = s.latestAiScreenTask?.config?.model_progress
@@ -568,7 +594,6 @@ function getModelProgress(modelId) {
 }
 
 // ── 初始化 ───────────────────────────────────────────────────
-const PAGE_SIZE = 50
 
 onMounted(async () => {
   const projectId = project.currentProject?.id
@@ -633,27 +658,35 @@ async function resetPrompt() {
 
 // ── 计费 ─────────────────────────────────────────────────────
 async function loadBilling() {
+  const generation = ++billingGeneration
+  const projectId = project.currentProject?.id
+  const count = estimateRefCount.value
+  const modelIds = selectedModels.value.map(model => model.id).join(',')
+  billingLoading.value = true
+  billingError.value = ''
   try {
     const balRes = await controller.loadBalance()
-    const balData = balRes.data
-    if (balData.is_unlimited) {
+    if (generation !== billingGeneration || !isCurrentProject(projectId)) return
+    if (balRes.data.is_unlimited) {
       billing.value = { balance: '∞', baseEstimated: null, estimated: null, sufficient: true }
       return
     }
-    billing.value.balance = balData.balance
-    if (s.pendingTotal > 0) {
-      const modelIds = selectedModels.value.map(m => m.id).join(',')
-      const estRes = await controller.estimate(s.pendingTotal, modelIds)
-      billing.value.estimated = estRes.data.estimated_credits
-      billing.value.baseEstimated = estRes.data.estimate_detail?.base_credits ?? estRes.data.estimated_credits
-      billing.value.sufficient = estRes.data.sufficient
-    } else {
-      billing.value.estimated = null
-      billing.value.baseEstimated = null
-      billing.value.sufficient = true
+    const estimate = count > 0 && modelIds ? (await controller.estimate(count, modelIds)).data : null
+    if (generation !== billingGeneration || !isCurrentProject(projectId)) return
+    billing.value = {
+      balance: balRes.data.balance,
+      estimated: estimate?.estimated_credits ?? null,
+      baseEstimated: estimate?.estimate_detail?.base_credits ?? estimate?.estimated_credits ?? null,
+      sufficient: estimate?.sufficient ?? true,
     }
   } catch (e) {
-    console.error('加载余额失败', e)
+    if (generation === billingGeneration) {
+      billing.value.sufficient = null
+      billingError.value = '积分预估暂时不可用，请重试。'
+    }
+    console.error('加载余额或预估失败', e)
+  } finally {
+    if (generation === billingGeneration) billingLoading.value = false
   }
 }
 
@@ -777,7 +810,7 @@ async function loadScreenedFiles({ page, resetPage = true } = {}) {
     s.screenedFiles = response.data.results || []
     s.screenedTotal = response.data.total || 0
     screenedListPage.value = targetPage
-  } catch (e) {
+  } catch {
     // 静默失败：不影响主流程
   }
 }
@@ -835,6 +868,13 @@ function syncLatestAiTask() {
 async function startScreening() {
   if (s.criteriaList.length === 0) { alert('请先设置排除标准'); return }
   if (selectedModels.value.length === 0) { alert('请至少选择一个已配置的模型'); return }
+  if (configurationLocked.value || billingLoading.value || !!billingError.value || billing.value.sufficient === false) return
+  if (hasFinishedRun.value && !rerunEditing.value) { beginRerun(); return }
+  const modelIds = selectedModels.value.map(m => m.id)
+  const enableThinking = s.enableThinking === true
+  if (s.latestAiScreenTask && !window.confirm(
+    `将使用 ${selectedModels.value.map(m => m.name).join('、')}，深度思考${enableThinking ? '开启' : '关闭'}，重新筛选 ${totalRefCount.value} 篇文献。\n当前初筛结果及关联的审阅记录将被清除，并按本次调用重新计费。确认启动？`,
+  )) return
   s.isProcessing = true
   // 重置左栏分页状态
   pendingListPage.value = 1
@@ -845,7 +885,6 @@ async function startScreening() {
       s.isProcessing = false
       return
     }
-    const modelIds = selectedModels.value.map(m => m.id)
     const res = await controller.createTask({
       project: project.currentProject.id,
       task_type: 'ai_screen',
@@ -853,10 +892,11 @@ async function startScreening() {
         criteria:  s.criteriaList,
         ai_model:  modelIds[0],
         ai_models: modelIds,
-        enable_thinking: s.enableThinking === true,
+        enable_thinking: enableThinking,
       },
     })
     s.latestAiScreenTask = res.data
+    rerunEditing.value = false
     await taskStore.fetchRecentTasks(project.currentProject.id, project.stagesData)
     pollAiScreening(res.data.id)
   } catch (err) {
@@ -995,6 +1035,7 @@ async function pollAiScreening(taskId) {
   await poll()
 }
 onUnmounted(() => {
+  billingGeneration += 1
   componentActive = false
   aiPollGeneration += 1
   pendingRequestGeneration += 1
@@ -1008,6 +1049,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.ai-run-summary { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 16px; border: 1px solid #c7d2fe; border-radius: 13px; background: #f5f7ff; }
+.ai-run-summary strong { color: #334155; font-size: .9rem; }
+.ai-run-summary strong i { color: #22c55e; margin-right: 5px; }
+.ai-run-summary p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 9px 0 0; font-size: .72rem; color: #64748b; }
+.ai-run-summary button { flex-shrink: 0; border: 1px solid #c7d2fe; border-radius: 9px; padding: 8px 12px; background: #fff; color: #4f46e5; cursor: pointer; font-size: .78rem; font-weight: 600; }
+.ai-rerun-hint { margin: 0; color: #64748b; font-size: .76rem; line-height: 1.7; }
+@media (max-width: 600px) { .ai-run-summary { align-items: flex-start; flex-direction: column; } }
 /* ── 整体左右布局 ── */
 .ai-screen-layout {
   display: flex;

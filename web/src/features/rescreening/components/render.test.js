@@ -337,11 +337,16 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('rs-review-inspector')
     expect(html).not.toContain('rs-review-grid')
   })
-  it('keeps export cards and format selector without a QA handoff panel', async () => {
+  it('prioritizes three export actions and collapses advanced options', async () => {
     const html = await render(RescreenExport, workspace())
     expect(html).toContain('summary-grid')
-    expect(html).toContain('export-grid')
-    expect(html.match(/class="export-card"/g)).toHaveLength(5)
+    expect(html).toContain('export-actions')
+    expect(html).toContain('导出所有文献')
+    expect(html).toContain('导出纳入文献')
+    expect(html).toContain('导出排除文献')
+    expect(html).toMatch(/<details class="export-options"[^>]*>/)
+    expect(html).toContain('原始元数据 JSONL')
+    expect(html).not.toContain('export-card')
     expect(html.match(/aria-label="导出文件格式"/g)).toHaveLength(1)
     expect(html).toContain('分批导出')
     expect(html).not.toContain('导入质量评价')
@@ -368,7 +373,8 @@ describe('rescreen component visibility and layout contracts', () => {
       pdf_url: 'javascript:alert(1)',
     }
     const html = await render(RescreenReview, ws)
-    expect(html).toContain('6 / 1000')
+    expect(html).toContain('rs-pagination--compact')
+    expect(html).not.toContain('已最终确认')
     expect(html).not.toContain('<iframe')
     expect(html).toContain('没有绑定全文')
   })
@@ -406,6 +412,34 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(disclosure).toBeTruthy()
     expect(disclosure).not.toMatch(/\bopen(?:\s|=|>)/)
     expect(html).toContain('第 2 页')
+  })
+  it('applies batch bounds only to the advanced export action and preserves the selected format', async () => {
+    const ws = workspace()
+    ws.state.info.counts.remaining = 0
+    ws.state.info.fingerprint = 'current-version'
+    ws.api.startExport = vi.fn().mockResolvedValue({})
+    ws.keyed = (_name, _payload, action) => action('request-key')
+    ws.action = action => action()
+    let bindings
+    const component = { ...RescreenExport, setup(props, context) {
+      bindings = RescreenExport.setup(props, context)
+      return bindings
+    } }
+    await render(component, ws)
+    bindings.format.value = 'ris'
+    bindings.batched.value = true
+    bindings.first.value = 51
+    bindings.size.value = 20
+    await bindings.generateCard({ key: 'included' })
+    const commonPayload = ws.api.startExport.mock.calls[0][1]
+    expect(commonPayload).toMatchObject({ format: 'ris', scope: 'included', mode: 'final' })
+    expect(commonPayload).not.toHaveProperty('offset')
+    expect(commonPayload).not.toHaveProperty('limit')
+    await bindings.generate({}, true)
+    expect(ws.api.startExport.mock.calls[1][1]).toMatchObject({ offset: 50, limit: 20 })
+    bindings.first.value = 0
+    await bindings.generate({}, true)
+    expect(ws.api.startExport).toHaveBeenCalledTimes(2)
   })
   it('exports expose a single format selector and draft restrictions', async () => {
     const html = await render(RescreenExport, workspace())
@@ -457,7 +491,7 @@ describe('rescreen component visibility and layout contracts', () => {
     }
     const html = await render(RescreenExport, ws)
     expect(html).toContain('历史版本')
-    expect(html).toContain('文件已清理或超过保留期')
+    expect(html).toContain('文件已清理，请重新生成')
     expect(html).not.toContain('https://untrusted.example')
     expect(html).toContain('当前版本已完成导出')
   })

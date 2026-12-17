@@ -61,13 +61,10 @@
         <div class="review-list-footer">
           <RescreenPagination
             :page="ws.state.refs"
+            compact
             :disabled="ws.state.working"
             @change="changePage"
           />
-          <p>
-            已最终确认 {{ ws.state.info.counts.finalized }} /
-            {{ ws.state.info.counts.total }} 篇
-          </p>
           <button
             v-if="ws.state.info.counts.needs_reconfirmation"
             class="reconfirm-btn"
@@ -1178,12 +1175,8 @@ watch(() => ws.state.refs, (value) => {
 }
 .review-list-footer :deep(.rs-pagination) {
   padding: 0;
-  justify-content: center;
+  justify-content: space-between;
   gap: 5px;
-}
-.review-list-footer :deep(.rs-pagination > span) {
-  width: 100%;
-  text-align: center;
 }
 .detail-title {
   overflow-wrap: anywhere;

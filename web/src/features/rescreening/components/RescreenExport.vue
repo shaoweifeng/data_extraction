@@ -33,87 +33,55 @@
       <h4><i class="fas fa-exclamation-circle"></i>导出前需要处理</h4>
       <p>还有 {{ counts.remaining }} 篇待审核或重新确认，当前仅可导出草稿。</p>
     </section>
-    <div class="export-controls">
-      <label>文件格式<select v-model="format" aria-label="导出文件格式">
-        <option value="xlsx">Excel（含完整元数据）</option>
-        <option value="xml">结构化 XML</option>
-        <option value="ris">EndNote / RIS</option>
-        <option value="metadata">完整原始元数据 JSONL</option>
-      </select></label>
-      <label>结果类型<select v-model="mode" aria-label="导出结果类型">
-        <option value="draft">草稿（不标记完成）</option>
-        <option value="final" :disabled="!!counts.remaining">最终结果</option>
-      </select></label>
-      <span>最终文件生成成功才标记完成；草稿与 PDF 附件不标记完成。</span>
-    </div>
-    <div class="export-grid">
-      <article
-        v-for="item in exportCards"
-        :key="item.format || item.key"
-        class="export-card"
-      >
-        <div class="export-icon"><i :class="item.icon"></i></div>
-        <h4>{{ item.title }}</h4>
-        <p>{{ item.desc }}</p>
-        <button
-          :disabled="
-            blocked ||
-              ws.state.info.export_busy ||
-              (mode === 'final' && !!counts.remaining)
-          "
-          @click="generateCard(item)"
-        >
-          生成{{ item.format === 'pdf' ? ' PDF 包' : '文件' }}
+    <section class="export-main" aria-labelledby="export-main-heading">
+      <div class="export-main-header">
+        <h4 id="export-main-heading">导出筛选结果</h4>
+        <label class="format-control">文件格式<select v-model="format" aria-label="导出文件格式">
+          <option value="xlsx">Excel</option>
+          <option value="xml">XML</option>
+          <option value="ris">EndNote / RIS</option>
+        </select></label>
+      </div>
+      <div class="export-actions">
+        <button v-for="item in exportCards" :key="item.key" :class="item.key" :disabled="exportDisabled" @click="generateCard(item)">
+          <i :class="item.icon"></i>{{ item.title }}
         </button>
-      </article>
-    </div>
+      </div>
+      <p class="export-main-note">{{ mode === 'draft' ? '当前导出为草稿，保留人工审阅状态，不标记本阶段完成。' : '最终结果生成成功后，本阶段标记为已完成。' }}</p>
+    </section>
     <details class="export-options">
-      <summary>更多导出选项 / 分批导出</summary>
-      <div class="rs-toolbar">
+      <summary>更多选项：全文附件、元数据与分批导出</summary>
+      <div class="extra-exports">
+        <button :disabled="exportDisabled" @click="generate({ scope: 'included', format: 'pdf' })"><i class="fas fa-file-archive"></i>纳入文献 PDF 包</button>
+        <button :disabled="exportDisabled" @click="generate({ scope: 'not_retrieved' })"><i class="fas fa-list-ul"></i>全文未获取清单</button>
+        <button :disabled="exportDisabled" @click="generate({ scope: 'all', format: 'metadata' })"><i class="fas fa-database"></i>原始元数据 JSONL</button>
+      </div>
+      <p class="rs-muted">PDF 包附缺失文件清单；PDF 和元数据附件不标记本阶段完成。</p>
+      <div class="advanced-selection">
+        <label>结果类型<select v-model="mode" aria-label="导出结果类型">
+          <option value="final" :disabled="!!counts.remaining">最终结果</option>
+          <option value="draft">草稿</option>
+        </select></label>
         <label>导出范围<select v-model="scope">
           <option value="all">所有文献</option>
           <option value="included">纳入文献</option>
           <option value="excluded">排除文献</option>
           <option value="not_retrieved">全文未获取文献</option>
           <option value="pending">待定 / 未审阅草稿</option>
-        </select></label><button
-          class="primary"
-          :disabled="
-            blocked ||
-              ws.state.info.export_busy ||
-              (mode === 'final' && !!counts.remaining)
-          "
-          @click="generate()"
-        >
-          生成所选范围
-        </button>
+        </select></label>
       </div>
-      <label class="rs-checkbox"><input
-        v-model="batched"
-        type="checkbox"
-      />仅导出所选范围内的一段文献</label>
-      <div v-if="batched" class="rs-toolbar">
-        <label>起始序号<input v-model.number="first" type="number" min="1" /></label><label>文献条数<input
-          v-model.number="size"
-          type="number"
-          min="1"
-          max="100000"
-        /></label>
+      <div class="batch-controls">
+        <label class="rs-checkbox"><input v-model="batched" type="checkbox" />分批导出所选范围</label>
+        <template v-if="batched">
+          <label>起始序号<input v-model.number="first" type="number" min="1" /></label>
+          <label>文献条数<input v-model.number="size" type="number" min="1" max="100000" /></label>
+        </template>
+        <button class="rs-btn" :disabled="exportDisabled || invalidBatch" @click="generate({}, true)">生成所选范围</button>
       </div>
-      <p class="rs-muted">
-        默认不分批，导出此范围的全部文献。文件保留期到期不会撤销完成凭据；修改输入或审核结果后，旧文件标记为历史版本。
-      </p>
-      <p class="rs-muted">
-        PDF 包只打包可用全文，清单列出缺失文件；元数据附件与 PDF
-        包本身不标记完成。草稿不会将未确认 AI 建议当作最终纳入。
-      </p>
-      <div class="rs-toolbar">
-        <button
-          :disabled="blocked || !!counts.remaining || ws.state.info.export_busy"
-          @click="skip"
-        >
-          明确跳过本版本导出
-        </button><span class="rs-muted">全部文献最终确认后可跳过，保留操作记录。</span>
+      <p class="rs-muted">分批设置仅作用于“生成所选范围”；修改文献或审核结果后，已有文件将标记为历史版本。</p>
+      <div class="skip-export">
+        <button :disabled="blocked || !!counts.remaining || ws.state.info.export_busy" @click="skip">跳过本版本导出</button>
+        <span class="rs-muted">全部文献确认后可跳过，不生成文件，保留操作记录。</span>
       </div>
     </details>
     <section class="history-card rs-stack">
@@ -130,7 +98,7 @@
       <div
         v-for="row in exportPage.items"
         :key="row.id"
-        class="rs-inset rs-stack"
+        class="export-record"
       >
         <div class="rs-section-title">
           <strong>{{
@@ -163,8 +131,8 @@
             v-if="downloadUrl(row)"
             class="rs-btn rs-btn--primary"
             :href="downloadUrl(row)"
-          >下载 {{ row.download_name }}</a>
-          <span v-if="row.expired" class="rs-muted">文件已清理或超过保留期，请重新生成。</span>
+          >下载文件</a>
+          <span v-if="row.expired" class="rs-muted">文件已清理，请重新生成。</span>
           <button
             v-if="
               row.retained_bytes &&
@@ -199,7 +167,6 @@
         @change="(page, size) => ws.read(() => ws.loadExports(page, size))"
       />
     </section>
-
   </div>
 </template>
 <script setup>
@@ -209,6 +176,8 @@ import { emptyPage } from '../state'
 const ws = inject('rescreen')
 const counts = computed(() => ws.state.info.counts)
 const blocked = computed(() => ws.state.working || ws.state.info.busy)
+const exportDisabled = computed(() => blocked.value || ws.state.info.export_busy || (mode.value === 'final' && !!counts.value.remaining))
+const invalidBatch = computed(() => batched.value && (!Number.isInteger(first.value) || first.value < 1 || !Number.isInteger(size.value) || size.value < 1 || size.value > 100000))
 const exportPage = computed(() => ws.state.exports || emptyPage())
 const scope = ref('all'),
   format = ref('xlsx'),
@@ -249,14 +218,15 @@ function downloadUrl(row) {
     ? row.download_url
     : null
 }
-async function generate(overrides = {}) {
+async function generate(overrides = {}, useBatch = false) {
+  if (exportDisabled.value || (useBatch && invalidBatch.value)) return
   const payload = {
     format: format.value,
     scope: scope.value,
     mode: mode.value,
     fingerprint: ws.state.info.fingerprint,
     ...overrides,
-    ...(batched.value ? { offset: first.value - 1, limit: size.value } : {}),
+    ...(useBatch && batched.value ? { offset: first.value - 1, limit: size.value } : {}),
   }
   await ws.action(
     () =>
@@ -296,37 +266,9 @@ async function skip() {
 }
 
 const exportCards = [
-  {
-    key: 'all',
-    title: '全部复筛结果',
-    desc: '包含完整题录、全文状态、AI 建议和人工最终判断。',
-    icon: 'fas fa-table',
-  },
-  {
-    key: 'included',
-    title: '最终纳入文献',
-    desc: '导出人工最终确认纳入的文献，保留完整书目信息。',
-    icon: 'fas fa-check-circle',
-  },
-  {
-    key: 'excluded',
-    title: '最终排除文献',
-    desc: '包含人工排除理由与审阅信息。',
-    icon: 'fas fa-ban',
-  },
-  {
-    key: 'included',
-    format: 'pdf',
-    title: '纳入文献 PDF 包',
-    desc: '打包最终纳入文献的可用全文，并附缺失文件清单。',
-    icon: 'fas fa-file-archive',
-  },
-  {
-    key: 'not_retrieved',
-    title: '全文未获取清单',
-    desc: '导出人工标记为全文未获取的文献，便于记录与核对。',
-    icon: 'fas fa-list-ul',
-  },
+  { key: 'all', title: '导出所有文献', icon: 'fas fa-layer-group' },
+  { key: 'included', title: '导出纳入文献', icon: 'fas fa-check-circle' },
+  { key: 'excluded', title: '导出排除文献', icon: 'fas fa-times-circle' },
 ]
 function generateCard(item) {
   return generate({ scope: item.key, format: item.format || format.value })
@@ -409,111 +351,40 @@ h3 {
   padding-left: 22px;
   font-size: 0.82rem;
 }
-.export-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-.export-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 14px;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 185px;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.04);
-}
-.export-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: #eef2ff;
-  color: #4f46e5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.export-card p {
-  font-size: 0.8rem;
-  color: #64748b;
-  line-height: 1.5;
-}
-.export-card button {
-  margin-top: auto;
-  border: 0;
-  border-radius: 9px;
-  background: #4f46e5;
-  color: #fff;
-  padding: 9px 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.export-card button:disabled {
-  background: #cbd5e1;
-  cursor: not-allowed;
-}
 .history-card {
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 14px;
   padding: 16px;
 }
-.history-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 10px 0;
-  border-top: 1px solid #f1f5f9;
-  font-size: 0.84rem;
+@media (max-width: 700px) {
+  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .export-main-header { align-items: flex-start; flex-direction: column; }
+  .rs-head { flex-wrap: wrap; }
 }
-.history-row em {
-  color: #94a3b8;
-  font-style: normal;
-}
-@media (max-width: 1100px) {
-  .export-grid,
-  .summary-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-.export-controls {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  flex-wrap: wrap;
-  font-size: 0.8rem;
-  color: #64748b;
-}
-.export-controls label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.export-controls > span {
-  font-size: 0.74rem;
-}
-.export-options {
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 16px;
-}
-.export-options > .rs-toolbar,
-.export-options > .rs-checkbox {
-  margin-top: 14px;
-}
-.rs-head > span {
-  margin-left: auto;
-}
-.export-card h4 {
-  margin: 0;
-}
-.summary-grid div {
-  min-width: 0;
-}
-.block-card p {
-  margin: 8px 0 0;
-}
+.export-main, .export-options { padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px; background: #fff; }
+.export-main-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+.export-main h4 { color: #334155; font-size: .9rem; }
+.format-control, .advanced-selection label, .batch-controls label { display: flex; align-items: center; gap: 8px; color: #64748b; font-size: .78rem; }
+.export-actions, .extra-exports { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.export-actions button { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border: none; border-radius: 9px; color: #fff; background: #0d9488; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.export-actions button.included { background: #16a34a; }
+.export-actions button.excluded { background: #ef4444; }
+.export-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.export-main-note { margin-top: 15px; color: #94a3b8; font-size: .74rem; text-align: center; line-height: 1.6; }
+.export-options summary { color: #64748b; font-size: .8rem; cursor: pointer; }
+.extra-exports { justify-content: flex-start; margin: 18px 0 10px; }
+.extra-exports button, .skip-export button { padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 8px; color: #475569; background: #fff; cursor: pointer; font-size: .77rem; }
+.extra-exports i { margin-right: 6px; color: #818cf8; }
+.advanced-selection, .batch-controls, .skip-export { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.advanced-selection { border-top: 1px solid #f1f5f9; padding-top: 16px; }
+.batch-controls input[type=number] { width: 90px; }
+.skip-export { border-top: 1px solid #f1f5f9; padding-top: 16px; }
+.export-options .rs-muted { margin-top: 10px; font-size: .73rem; line-height: 1.7; }
+.export-record { display: grid; gap: 7px; padding: 14px 0; border-top: 1px solid #f1f5f9; font-size: .78rem; }
+.export-record .rs-section-title strong { color: #475569; font-size: .8rem; }
+.export-record p { color: #94a3b8; font-size: .73rem; }
+.export-record .rs-toolbar { gap: 10px; }
+.rs-head > span { margin-left: auto; }
+.block-card p { margin: 8px 0 0; font-size: .8rem; }
 </style>
