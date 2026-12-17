@@ -44,8 +44,8 @@ def create_order(user, kind, version_id, request_key):
         snapshot = dict(name=name, kind=kind, version=version.version, months=version.valid_months,
             credits=version.included_credits, ai_call_slots=version.ai_call_slots, project_limit=version.project_limit, storage_limit_mb=version.storage_limit_mb)
     elif kind == 'addon':
-        from core.services.billing_addon_service import eligibility
-        version = AddonProductVersion.objects.select_related('product').filter(pk=version_id, status='published', product__is_active=True).first()
+        from core.services.billing_addon_service import eligibility, listed_addon_versions
+        version = listed_addon_versions().filter(pk=version_id).first()
         if not version:
             raise PaymentError('商品已下架，请刷新商城')
         reason = eligibility(user, version)

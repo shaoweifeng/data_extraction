@@ -69,11 +69,30 @@ AI_PROVIDERS = [
         "description": "字节跳动 · 中文理解出色",
         "sub_models": [
             {
+                "id": "doubao-seed-2-1-lite",
+                "name": "Doubao-Seed-2.1-Lite",
+                "model": "doubao-seed-2-1-lite-260915",
+                "description": "低价默认版，适合批量筛选",
+                "is_default": True,
+                "is_reasoning": True,
+            },
+            {
+                "id": "doubao-seed-2-2-turbo",
+                "name": "Doubao-Seed-2.2-Turbo",
+                "model": "doubao-seed-2-2-turbo-261215",
+                "description": "新版 Turbo，百万上下文",
+                "is_default": False,
+                "is_reasoning": True,
+            },
+        ],
+        # 旧任务和账单沿用原模型身份与冻结费率，不在新选择列表展示。
+        "legacy_models": [
+            {
                 "id": "doubao-seed-2-1-turbo",
                 "name": "Doubao-Seed-2.1-Turbo",
                 "model": "doubao-seed-2-1-turbo-260628",
                 "description": "低价高速版",
-                "is_default": True,
+                "is_default": False,
                 "is_reasoning": True,
             },
             {
@@ -86,6 +105,7 @@ AI_PROVIDERS = [
             },
         ],
     },
+
     # ── 千问（阿里云 DashScope）────────────────────────────────────────────────
     {
         **_provider_config("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "cn-beijing"),
@@ -184,6 +204,8 @@ AI_PROVIDERS = [
 # 已保存的筛选/质量评价任务可能仍引用旧 ID。旧 ID 仅用于兼容读取，
 # 不再出现在前端模型列表中，实际请求统一路由到当前的 Qwen/豆包模型。
 MODEL_ID_ALIASES = {
+    "doubao-seed-2-1-lite-260915": "doubao-seed-2-1-lite",
+    "doubao-seed-2-2-turbo-261215": "doubao-seed-2-2-turbo",
     # 历史任务可能仅保存厂商 ID，调用与计费均解析为该厂商的默认子模型。
     **{p["id"]: m["id"] for p in AI_PROVIDERS for m in p["sub_models"] if m["is_default"]},
     "doubao-seed-2-1-pro-260915": "doubao-seed-2-1-pro",

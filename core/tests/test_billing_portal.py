@@ -73,10 +73,34 @@ class BillingPortalApiTests(TestCase):
         storage = {row['plan_code']: row['storage_limit_mb'] for row in data['plans']}
         self.assertEqual(len(data['plans']), 3)
         prices = {row['plan_code']: Decimal(row['monthly_price_cny']) for row in data['plans']}
-        self.assertEqual(prices, {'LITE': 299, 'PLUS': 499, 'PRO': 799})
+        self.assertEqual(prices, {'LITE': 199, 'PLUS': 399, 'PRO': 699})
         self.assertEqual(storage, {'LITE': 3072, 'PLUS': 5120, 'PRO': 10240})
         for row in data['plans']:
             self.assertEqual(row['project_limit'] * 1024, row['storage_limit_mb'])
+
+    def test_price_release_is_idempotent_and_delists_test_product(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from django.apps import apps
+        from core.models_billing import AddonProduct
+        from core.management.commands.payment_test_product import PRODUCT_CODE
+        from core.payments.services import create_order
+        from core.payments.alipay import PaymentError
+        from django.core.management import call_command
+        from io import StringIO
+
+        call_command('payment_test_product', stdout=StringIO())
+        test_product = AddonProduct.objects.get(code=PRODUCT_CODE)
+        version = test_product.versions.get()
+        migration = import_module('core.migrations.0072_reduce_plan_prices_and_delist_test')
+        for _ in range(2):
+            migration.publish(apps, SimpleNamespace(connection=connection))
+        test_product.refresh_from_db()
+        self.assertFalse(test_product.is_active)
+        self.assertEqual(PlanPriceVersion.objects.filter(is_listed=True, status='published', plan__is_active=True).count(), 3)
+        self.assertEqual(test_product.versions.count(), 1)
+        with self.assertRaises(PaymentError):
+            create_order(self.user, 'addon', version.pk, 'disabled-test-product-12345')
 
     def test_transaction_usage_exposes_model_tokens_but_not_internal_cost(self):
         transaction = consume_batch_credits(

@@ -90,3 +90,28 @@ class LifecycleScriptTests(SimpleTestCase):
         self.assertIn('忽略 celery 的失效 PID 文件', result.stdout)
         self.assertIn('平台已处于停止状态', result.stdout)
         self.assertFalse(stale_pid_file.exists())
+
+
+    def test_runtime_capacity_accepts_overrides_and_rejects_invalid_values(self):
+        content = (ROOT / 'start.sh').read_text(encoding='utf-8')
+        begin = content.index('# Web 与后台任务容量。')
+        block = content[begin:content.index('# 0) 数据库配置', begin)]
+        keys = ['GUNICORN_WORKERS', 'GUNICORN_THREADS', 'GUNICORN_TIMEOUT',
+                'CELERY_WORKER_CONCURRENCY']
+        command = block + '\nprintf "%s,%s,%s,%s" "$GUNICORN_WORKERS" "$GUNICORN_THREADS" "$GUNICORN_TIMEOUT" "$CELERY_WORKER_CONCURRENCY"'
+        env = {k: v for k, v in os.environ.items() if k not in keys}
+        for overrides, expected in [
+            ({}, '4,4,300,32'),
+            (dict(zip(keys, ['3', '6', '240', '48'])), '3,6,240,48'),
+        ]:
+            result = subprocess.run(['bash', '-c', command], env={**env, **overrides},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
+        for key in keys:
+            for value in ['0', '-1', '1.5', 'abc', '1000000']:
+                with self.subTest(key=key, value=value):
+                    result = subprocess.run(['bash', '-c', command], env={**env, key: value},
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(key, result.stdout)

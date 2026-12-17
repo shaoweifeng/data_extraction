@@ -79,11 +79,11 @@ class AIModelCatalogTests(SimpleTestCase):
 
         self.assertEqual(
             [item['id'] for item in models],
-            ['doubao-seed-2-1-turbo', 'doubao-seed-2-1-pro'],
+            ['doubao-seed-2-1-lite', 'doubao-seed-2-2-turbo'],
         )
         self.assertEqual(
             [item['id'] for item in models if item['is_default']],
-            ['doubao-seed-2-1-turbo'],
+            ['doubao-seed-2-1-lite'],
         )
         self.assertFalse(any(item['id'].startswith('seedance-') for item in models))
 
@@ -173,3 +173,18 @@ class ProviderConfigurationTests(SimpleTestCase):
                 self.assertEqual(config['api_url'], 'default-url')
             with self.assertRaises(ValueError):
                 get_provider('unknown-model')
+
+
+class DoubaoMigrationCompatibilityTests(SimpleTestCase):
+    def test_saved_doubao_models_retain_their_original_identity(self):
+        for name in ('turbo', 'pro'):
+            mid = f'doubao-seed-2-1-{name}'
+            config = get_model_config(mid)
+            self.assertEqual(config['id'], mid)
+            self.assertEqual(get_model_config(config['model'])['id'], mid)
+            self.assertFalse(config['is_default'])
+
+    def test_new_doubao_aliases_resolve_to_new_platform_ids(self):
+        for mid, version in [('doubao-seed-2-1-lite', '260915'),
+                             ('doubao-seed-2-2-turbo', '261215')]:
+            self.assertEqual(get_model_config(f'{mid}-{version}')['id'], mid)

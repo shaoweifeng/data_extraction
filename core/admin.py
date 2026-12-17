@@ -658,6 +658,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
         return custom + urls
 
     def batch_generate_view(self, request):
+        from core.services.billing_addon_service import listed_addon_versions
         import secrets
         from django.core.exceptions import PermissionDenied
         from django.db import transaction
@@ -692,9 +693,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
                 plan_version = None
                 addon_version = None
                 if code_type == 'ADDON':
-                    addon_version = AddonProductVersion.objects.get(
-                        pk=int(request.POST.get('addon_version')), status='published', product__is_active=True,
-                    )
+                    addon_version = listed_addon_versions().get(pk=int(request.POST.get('addon_version')))
                 if code_type == 'PLAN':
                     from core.models_billing import PlanPriceVersion
                     plan_version = PlanPriceVersion.objects.get(
@@ -757,7 +756,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
         return render(request, 'admin/rechargecode_batch_generate.html', {
             'title': '批量生成兑换码',
             'opts': self.model._meta,
-            'addon_versions': AddonProductVersion.objects.filter(status='published', product__is_active=True).select_related('product'),
+            'addon_versions': listed_addon_versions(),
             'plan_versions': PlanPriceVersion.objects.filter(
                 status='published', plan__is_active=True, is_listed=True,
             ).select_related('plan').order_by('monthly_price_cny'),

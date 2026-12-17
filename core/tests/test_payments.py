@@ -38,7 +38,7 @@ class PaymentTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         self.plan = PlanPriceVersion.objects.filter(plan__code='LITE',status='published',is_listed=True).first()
-        self.addon = AddonProductVersion.objects.get(product__code='TRIAL_5K')
+        self.addon = AddonProductVersion.objects.filter(product__code='TRIAL_5K').order_by('-created_at', '-pk').first()
 
     def order(self,kind='addon',key='request-key-123456'):
         return create_order(self.user,kind,self.plan.pk if kind=='plan' else self.addon.pk,key)
@@ -55,7 +55,7 @@ class PaymentTests(TestCase):
     def test_server_pricing_ignores_client_amount_and_reuses_pending_order(self):
         response = self.client.post('/api/payments/orders/',{'kind':'addon','version_id':self.addon.pk,'amount':'0.01'},format='json',HTTP_IDEMPOTENCY_KEY='request-key-123456')
         self.assertEqual(response.status_code,201,response.data)
-        self.assertEqual(response.data['amount'],'99.00')
+        self.assertEqual(response.data['amount'],'49.00')
         order = PaymentOrder.objects.get()
         self.assertEqual(self.order(key='different-key-12345').pk,order.pk)
         self.assertEqual(self.order().pk,order.pk)
@@ -69,7 +69,7 @@ class PaymentTests(TestCase):
         content = '&'.join(f'{k}={v}' for k,v in sorted(params.items()))
         self.app_key.public_key().verify(signature,content.encode(),padding.PKCS1v15(),hashes.SHA256())
         self.assertEqual(params['method'],'alipay.trade.page.pay')
-        self.assertIn('99.00',params['biz_content'])
+        self.assertIn('49.00',params['biz_content'])
         self.assertEqual(params['sign_type'],'RSA2')
 
     def test_unlisted_plan_cannot_be_purchased(self):
@@ -78,10 +78,37 @@ class PaymentTests(TestCase):
                 create_order(self.user, 'plan', legacy.pk, 'legacy-order-123456')
 
     def test_new_plan_orders_use_reduced_prices(self):
-        for code, price in [('LITE', 299), ('PLUS', 499), ('PRO', 799)]:
+        for code, price in [('LITE', 199), ('PLUS', 399), ('PRO', 699)]:
             version = PlanPriceVersion.objects.get(plan__code=code, is_listed=True, status='published')
             order = create_order(self.user, 'plan', version.pk, f'new-price-order-{code}')
             self.assertEqual(order.amount, price)
+
+    def test_new_credit_pack_orders_use_all_four_reduced_prices(self):
+        from core.models_billing import UserPlanEntitlement
+        UserPlanEntitlement.objects.create(user=self.user, price_version=self.plan,
+            status='active', starts_at=timezone.now()-timedelta(days=1),
+            expires_at=timezone.now()+timedelta(days=20))
+        for code, amount, credits in [('TRIAL_5K', 49, 5000), ('CREDIT_10K', 79, 10000),
+                                      ('CREDIT_50K', 299, 50000), ('CREDIT_100K', 499, 100000)]:
+            version = AddonProductVersion.objects.get(version=f'{code.lower()}-2026-12-17')
+            order = create_order(self.user, 'addon', version.pk, f'new-credit-price-{code}')
+            self.assertEqual(order.amount, amount)
+            self.assertEqual(order.product_snapshot['credits'], credits)
+
+    def test_old_credit_version_cannot_create_a_new_order_but_paid_order_settles(self):
+        old = AddonProductVersion.objects.get(version='trial_5k-2026-10-26')
+        with self.assertRaises(PaymentError):
+            create_order(self.user, 'addon', old.pk, 'old-addon-new-order-123')
+        order = self.order()
+        PaymentOrder.objects.filter(pk=order.pk).update(
+            addon_version=old, amount=old.reference_price_cny,
+            product_snapshot={**order.product_snapshot, 'version': old.version})
+        order.refresh_from_db()
+        for _ in range(2):
+            response = self.client.post('/api/payments/alipay/notify/', self.sign(self.receipt(order)))
+            self.assertEqual(response.content, b'success')
+        self.assertEqual(CreditGrantBatch.objects.filter(addon_version=old).count(), 1)
+        self.assertEqual(CreditGrantBatch.objects.get(addon_version=old).granted_amount, 5000)
 
     def test_storage_payment_settles_once_without_credits(self):
         from core.services.entitlement_service import resolve_user_entitlements
@@ -136,7 +163,7 @@ class PaymentTests(TestCase):
         self.assertEqual(self.client.get('/api/payments/orders/').data['results'],[])
 
     def test_subscription_gating_and_unpublished_products_are_rejected(self):
-        version = AddonProductVersion.objects.get(product__code='CREDIT_50K')
+        version = AddonProductVersion.objects.filter(product__code='CREDIT_50K').order_by('-created_at', '-pk').first()
         with self.assertRaises(PaymentError):
             create_order(self.user,'addon',version.pk,'request-key-123456')
         AddonProductVersion.objects.filter(pk=self.addon.pk).update(status='revoked')

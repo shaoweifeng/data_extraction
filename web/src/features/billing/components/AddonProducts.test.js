@@ -7,11 +7,11 @@ const render = props => renderToString(createSSRApp(AddonProducts, props))
 describe('add-on storefront rendering', () => {
   it('offers the eligible 5,000-credit trial and explains subscription gating', async () => {
     const html = await render({ kind: 'credits', contactEnabled: true, current: { plan_code: 'FREE' }, products: [
-      { version: 'trial', name: '追加体验积分', kind: 'TRIAL', credits: 5000, valid_months: 12, reference_price_cny: 99, eligible: true },
-      { version: 'credit', name: '50,000 积分包', kind: 'CREDIT', credits: 50000, valid_months: 12, reference_price_cny: 399, eligible: false, ineligible_reason: '请先开通有效的个人套餐' },
+      { version: 'trial', name: '追加体验积分', kind: 'TRIAL', credits: 5000, valid_months: 12, reference_price_cny: 49, eligible: true },
+      { version: 'credit', name: '50,000 积分包', kind: 'CREDIT', credits: 50000, valid_months: 12, reference_price_cny: 299, eligible: false, ineligible_reason: '请先开通有效的个人套餐' },
     ] })
     expect(html).toContain('5,000 积分')
-    expect(html).toContain('¥99')
+    expect(html).toContain('¥49')
     expect(html).toContain('查看个人套餐')
     expect(html.match(/>立即购买<\/button>/g)).toHaveLength(1)
     expect(html).not.toContain('成本')

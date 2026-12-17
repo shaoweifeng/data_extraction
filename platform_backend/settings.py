@@ -398,7 +398,7 @@ CREDIT_BATCH_LEDGER_ENABLED = os.getenv(
     'CREDIT_BATCH_LEDGER_ENABLED', 'false',
 ).lower() == 'true'
 MODEL_WEIGHTED_BILLING_PRICING_VERSION = os.getenv(
-    'MODEL_WEIGHTED_BILLING_PRICING_VERSION', 'credit-v2-2026-12-15-r1',
+    'MODEL_WEIGHTED_BILLING_PRICING_VERSION', 'credit-v2-2026-12-17-r1',
 )
 MODEL_WEIGHTED_BILLING_ALLOW_DRAFT = os.getenv(
     'MODEL_WEIGHTED_BILLING_ALLOW_DRAFT', 'false',
@@ -516,8 +516,8 @@ PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', 'http://127.0.0.1:8000')
 # 阶段四：全局 AI 筛选并发控制
 # ============================================================================
 
-# 全局最大线程槽数（所有正在运行的 ai_screen 任务占用线程数之和上限）
-AI_SCREEN_MAX_GLOBAL_THREADS = int(os.getenv('AI_SCREEN_MAX_GLOBAL_THREADS', '64'))
+# 检索 AI、初筛、复筛及 QA 共用的全局 AI 调用槽位上限。
+AI_SCREEN_MAX_GLOBAL_THREADS = int(os.getenv('AI_SCREEN_MAX_GLOBAL_THREADS', '256'))
 
 # 普通用户默认并发线程数（未设置 concurrency_limit 时的 fallback）
 AI_SCREEN_DEFAULT_CONCURRENCY = int(os.getenv('AI_SCREEN_DEFAULT_CONCURRENCY', '2'))

@@ -225,6 +225,19 @@ CELERY_LOG="$LOG_DIR/celery.log"
 CELERY_BEAT_LOG="$LOG_DIR/celery_beat.log"
 VITE_LOG="$LOG_DIR/vite.log"
 
+# Web 与后台任务容量。必须在加载 .env 后读取，前后台启动模式共用。
+GUNICORN_WORKERS=${GUNICORN_WORKERS:-4}
+GUNICORN_THREADS=${GUNICORN_THREADS:-4}
+GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-300}
+CELERY_WORKER_CONCURRENCY=${CELERY_WORKER_CONCURRENCY:-32}
+for runtime_option in GUNICORN_WORKERS GUNICORN_THREADS GUNICORN_TIMEOUT CELERY_WORKER_CONCURRENCY; do
+    runtime_value=${!runtime_option}
+    if ! [[ "$runtime_value" =~ ^[1-9][0-9]{0,5}$ ]]; then
+        echo "❌ $runtime_option 必须为正整数（最多 6 位）"
+        exit 1
+    fi
+done
+
 # 0) 数据库配置（MySQL）
 export DB_NAME=${DB_NAME:-data_extraction}
 export DB_USER=${DB_USER:-root}
@@ -233,8 +246,8 @@ export DB_HOST=${DB_HOST:-127.0.0.1}
 export DB_PORT=${DB_PORT:-3306}
 
 # ── 阶段四：全局并发控制 ──────────────────────────────────────
-# 全局最大线程槽数（所有 ai_screen 任务占用线程数之和上限）
-export AI_SCREEN_MAX_GLOBAL_THREADS=${AI_SCREEN_MAX_GLOBAL_THREADS:-64}
+# 检索 AI、初筛、复筛、QA 共用的全局 AI 调用槽位上限
+export AI_SCREEN_MAX_GLOBAL_THREADS=${AI_SCREEN_MAX_GLOBAL_THREADS:-256}
 # 普通用户默认并发线程数（未设置 concurrency_limit 时的 fallback）
 export AI_SCREEN_DEFAULT_CONCURRENCY=${AI_SCREEN_DEFAULT_CONCURRENCY:-2}
 # 管理员/超管并发线程数
@@ -365,7 +378,7 @@ if ! run_manage reconcile_interrupted_tasks --apply; then
     exit 1
 fi
 
-nohup "$CELERY_BIN" -A platform_backend worker --loglevel=info -P threads -c 16 \
+nohup "$CELERY_BIN" -A platform_backend worker --loglevel=info -P threads -c "$CELERY_WORKER_CONCURRENCY" \
     >> "$CELERY_LOG" 2>&1 &
 CELERY_PID=$!
 echo $CELERY_PID > "$PID_DIR/celery.pid"
@@ -375,7 +388,7 @@ if ! is_running "$CELERY_PID" || ! matches_service_process "celery" "$CELERY_PID
     rollback_started_services
     exit 1
 fi
-echo "✅ Celery Worker 已在后台启动 (PID: $CELERY_PID, 并发槽: 16, 模式: threads)"
+echo "✅ Celery Worker 已在后台启动 (PID: $CELERY_PID, 任务并发: $CELERY_WORKER_CONCURRENCY, 模式: threads)"
 echo "   日志: $CELERY_LOG"
 
 # 套餐周期、积分到期等周期任务由独立 Beat 调度器触发；单独管理 PID，
@@ -440,9 +453,9 @@ if [ "$DAEMON_MODE" = true ]; then
         # ── 守护模式：Gunicorn 后台运行，自行写 PID 文件 ──────
         if ! "$GUNICORN_BIN" platform_backend.wsgi:application \
             --bind 127.0.0.1:8000 \
-            --workers 4 \
-            --threads 2 \
-            --timeout 300 \
+            --workers "$GUNICORN_WORKERS" \
+            --threads "$GUNICORN_THREADS" \
+            --timeout "$GUNICORN_TIMEOUT" \
             --daemon \
             --pid "$PID_DIR/django.pid" \
             --access-logfile "$DJANGO_LOG" \
@@ -459,7 +472,7 @@ if [ "$DAEMON_MODE" = true ]; then
             rollback_started_services
             exit 1
         fi
-        echo "✅ Gunicorn 已在后台启动 (PID: $DJANGO_PID, workers: 4×2线程)"
+        echo "✅ Gunicorn 已在后台启动 (PID: $DJANGO_PID, workers: ${GUNICORN_WORKERS}×${GUNICORN_THREADS}线程)"
     fi
     echo "   访问日志 : $DJANGO_LOG"
     echo "   错误日志 : $DJANGO_ERR"
@@ -489,9 +502,9 @@ else
         echo "   如需后台常驻，请使用: ./start.sh -d"
         "$GUNICORN_BIN" platform_backend.wsgi:application \
             --bind 127.0.0.1:8000 \
-            --workers 4 \
-            --threads 2 \
-            --timeout 300 \
+            --workers "$GUNICORN_WORKERS" \
+            --threads "$GUNICORN_THREADS" \
+            --timeout "$GUNICORN_TIMEOUT" \
             --pid "$PID_DIR/django.pid" \
             --access-logfile "$DJANGO_LOG" \
             --error-logfile "$DJANGO_ERR"

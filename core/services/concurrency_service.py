@@ -145,7 +145,7 @@ def _make_member(task_id: int, user_id: int, slots: int) -> str:
 
 def try_acquire(task_id: int, slots: int, *, user_id: int = 0, user_limit: int | None = None,
                 strict=False, lease_seconds: int | None = None, enqueue=True) -> bool:
-    global_limit = int(getattr(settings, 'AI_SCREEN_MAX_GLOBAL_THREADS', 64))
+    global_limit = int(getattr(settings, 'AI_SCREEN_MAX_GLOBAL_THREADS', 256))
     user_limit = max(1, int(user_limit or global_limit))
     now = time.time()
     ttl = max(60, int(getattr(settings, 'AI_SLOT_LEASE_TTL_SECONDS', 86400)))
@@ -217,7 +217,7 @@ def get_queue_info(
     user_id: int = 0,
     user_limit: int | None = None,
 ) -> dict:
-    global_limit = int(getattr(settings, 'AI_SCREEN_MAX_GLOBAL_THREADS', 64))
+    global_limit = int(getattr(settings, 'AI_SCREEN_MAX_GLOBAL_THREADS', 256))
     user_limit = max(1, int(user_limit or global_limit))
     member = _make_member(task_id, user_id, slots)
     try:

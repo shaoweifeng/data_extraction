@@ -6,8 +6,8 @@ import SiteFiling from '@/shared/components/SiteFiling.vue'
 const render = item => renderToString(createSSRApp(PurchasePaymentDialog, { item, account: 'buyer@example.com' }))
 describe('manual Alipay payment instructions', () => {
   it('shows actual catalog price and manual redemption rather than automatic payment confirmation', async () => {
-    const html = await render({ name: 'Lite', version: 'personal-v3-2026-12-16', monthly_price_cny: 299, included_credits: 20000, ai_call_slots: 4, project_limit: 3 })
-    expect(html).toContain('¥299')
+    const html = await render({ name: 'Lite', version: 'personal-v4-2026-12-17', monthly_price_cny: 199, included_credits: 20000, ai_call_slots: 4, project_limit: 3 })
+    expect(html).toContain('¥199')
     expect(html).toContain('确认订单')
     expect(html).toContain('buyer@example.com')
     expect(html).toContain('支付宝安全收银台')
@@ -17,8 +17,8 @@ describe('manual Alipay payment instructions', () => {
     expect(html).not.toContain('暂不公开售卖')
   })
   it('uses add-on prices and preserves entitlement terms', async () => {
-    const html = await render({ name: '体验积分', version: 'trial', kind: 'TRIAL', reference_price_cny: 99, credits: 5000, valid_months: 12 })
-    expect(html).toContain('¥99')
+    const html = await render({ name: '体验积分', version: 'trial', kind: 'TRIAL', reference_price_cny: 49, credits: 5000, valid_months: 12 })
+    expect(html).toContain('¥49')
     expect(html).toContain('5,000 积分')
     expect(html).toContain('12 个月')
   })

@@ -33,7 +33,7 @@ describe('billing API', () => {
   })
 
   it('sends the same comma-separated model IDs for rescreening and screening estimates', async () => {
-    const ids = ['deepseek-v4-flash', 'doubao-seed-2-1-pro']
+    const ids = ['deepseek-v4-flash', 'doubao-seed-2-1-lite', 'doubao-seed-2-2-turbo']
     for (const models of [ids, ids.join(',')]) {
       await estimateUsage(1, models)
       expect(http.get).toHaveBeenLastCalledWith('/billing/estimate/', {

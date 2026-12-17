@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from core.models_billing import AddonProductVersion, RechargeCode, UserConcurrencyGrant, UserStorageGrant
@@ -49,13 +50,21 @@ def eligibility(user, version, *, now=None):
     return ''
 
 
+def listed_addon_versions():
+    """Only the latest published version per active product accepts new purchases."""
+    latest = AddonProductVersion.objects.filter(
+        product_id=OuterRef('product_id'), status='published',
+    ).order_by('-created_at', '-pk').values('pk')[:1]
+    return AddonProductVersion.objects.filter(
+        status='published', product__is_active=True, pk=Subquery(latest),
+    ).select_related('product')
+
+
 def catalog(user):
     from core.services.entitlement_service import sync_user_plan
     sync_user_plan(user)
     now = timezone.now()
-    versions = AddonProductVersion.objects.filter(
-        status='published', product__is_active=True,
-    ).select_related('product').order_by('product__sort_order', 'product_id', '-created_at', '-pk')
+    versions = listed_addon_versions().order_by('product__sort_order', 'product_id')
     result, seen = [], set()
     for version in versions:
         if version.product_id in seen:

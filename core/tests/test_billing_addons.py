@@ -28,7 +28,7 @@ class BillingAddonTests(TestCase):
         self.client.force_authenticate(self.user)
 
     def version(self, code):
-        return AddonProductVersion.objects.get(product__code=code)
+        return AddonProductVersion.objects.filter(product__code=code).order_by('-created_at', '-pk').first()
 
     def code(self, product, name='ADDON-TEST'):
         return RechargeCode.objects.create(code=name, code_type='ADDON', credits=0,
@@ -43,14 +43,36 @@ class BillingAddonTests(TestCase):
         )
 
     def test_seed_prices_costs_and_listing(self):
-        expected = {'CREDIT_10K': (99, 10000), 'CREDIT_50K': (399, 50000),
-                    'CREDIT_100K': (699, 100000), 'TRIAL_5K': (99, 5000)}
+        expected = {'CREDIT_10K': (79, 10000), 'CREDIT_50K': (299, 50000),
+                    'CREDIT_100K': (499, 100000), 'TRIAL_5K': (49, 5000)}
         for code, (price, credits) in expected.items():
             item = self.version(code)
             item.full_clean()
             self.assertEqual((item.reference_price_cny, item.credits), (price, credits))
         self.assertEqual(self.version('TRIAL_5K').credits * Decimal('0.00216'), Decimal('10.80'))
         self.assertNotIn('SLOTS_4', [row['code'] for row in catalog(self.user)])
+
+    def test_new_credit_prices_are_idempotent_and_legacy_vouchers_remain_valid(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        from core.models_billing import AddonProductVersion
+        publish = import_module('core.migrations.0073_reduce_credit_addon_prices').publish
+        before = AddonProductVersion.objects.count()
+        for _ in range(2):
+            publish(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(AddonProductVersion.objects.count(), before)
+        rows = {r['code']: r for r in catalog(self.user)}
+        for code, price in [('TRIAL_5K', 49), ('CREDIT_10K', 79),
+                            ('CREDIT_50K', 299), ('CREDIT_100K', 499)]:
+            self.assertEqual(Decimal(rows[code]['reference_price_cny']), price)
+        self.assertEqual(Decimal(rows['STORAGE_5G']['reference_price_cny']), 50)
+        old = AddonProductVersion.objects.get(version='trial_5k-2026-10-26')
+        voucher = RechargeCode.objects.create(code='LEGACY-VOUCHER', code_type='ADDON',
+                                              addon_version=old, credits=0)
+        self.assertEqual(redeem_addon_code(self.user, voucher.code)['credits_added'], 5000)
+        old.refresh_from_db()
+        self.assertEqual(old.reference_price_cny, 99)
 
     def test_free_user_can_redeem_trial_once_with_independent_expiry(self):
         code = self.code('TRIAL_5K')
