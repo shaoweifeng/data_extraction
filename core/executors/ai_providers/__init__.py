@@ -3,7 +3,7 @@ AI Provider 抽象层
 
 架构设计：
 - BaseAIProvider: 抽象基类，定义统一接口
-- OpenAICompatibleProvider: OpenAI 兼容接口实现（DeepSeek / 豆包 / 千问均适用）
+- OpenAICompatibleProvider: OpenAI 兼容接口实现（各厂商共用）
 - 将来可扩展：ClaudeProvider 等非 OpenAI 接口的模型
 """
 from .base import BaseAIProvider, ScreeningResult
@@ -20,32 +20,14 @@ def get_provider(name: str = None, config: dict = None,
         config: 额外配置，None 时从 ai_models_config 读取对应配置
         thinking_enabled: 是否启用深度思考；默认关闭，适合结构化初筛
     """
-    import os
-    from core.services.ai_models_config import get_model_config
-
-    provider_name = name or os.environ.get("AI_PROVIDER", "deepseek")
+    from core.services.ai_models_config import DEFAULT_PROVIDER, get_model_config
 
     if config is None:
-        model_cfg = get_model_config(provider_name)
-        if model_cfg:
-            config = {
-                "id":           model_cfg["id"],
-                "api_url":      model_cfg["api_url"],
-                "api_key":      model_cfg["api_key"],
-                "model":        model_cfg["model"],
-                "provider":     model_cfg.get("provider", ""),
-                "region":       model_cfg.get("region", ""),
-                "service_tier": model_cfg.get("service_tier", "standard"),
-                "timeout":      model_cfg["timeout"],
-                "is_reasoning": model_cfg.get("is_reasoning", False),  # 推理模型标志
-                "thinking_enabled": thinking_enabled is True,
-            }
-        else:
-            config = {}
-    else:
-        config = dict(config)
-        config.setdefault("thinking_enabled", thinking_enabled is True)
-
+        config = get_model_config(name or DEFAULT_PROVIDER)
+        if config is None:
+            raise ValueError(f"未知 AI 模型：{name}")
+    config = dict(config)
+    config.setdefault("thinking_enabled", thinking_enabled is True)
     # 所有厂商均兼容 OpenAI 接口，不再按 provider id 匹配，直接返回 OpenAICompatibleProvider
     return OpenAICompatibleProvider(config)
 

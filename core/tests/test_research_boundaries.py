@@ -22,7 +22,10 @@ class ResearchRegistrationTests(SimpleTestCase):
                          'ResearchPromptVersion', 'PaymentOrder'}.issubset(names))
         self.assertTrue({'ExtractedEffect', 'MetaAnalysisRun'}.isdisjoint(names))
         loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes('core'), [('core', '0065_rescreen_mixed_imports')])
+        leaves = loader.graph.leaf_nodes('core')
+        self.assertEqual(len(leaves), 1)
+        plan = loader.graph.forwards_plan(leaves[0])
+        self.assertIn(('core', '0065_rescreen_mixed_imports'), plan)
         self.assertIn(('core', '0060_paymentorder'),
                       loader.graph.forwards_plan(('core', '0065_rescreen_mixed_imports')))
 

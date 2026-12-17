@@ -4,20 +4,16 @@ OpenAI 兼容接口 Provider
 参考 xxc/develop 分支 structural_screening/02_screening_ai/screener.py 实现。
 使用 OpenAI 兼容接口（/v1/chat/completions），可切换任何兼容格式的模型。
 
-环境变量：
-    AI_API_KEY    : API 密钥（必填）
-    AI_API_URL    : 接口地址，默认 https://api.deepseek.com/v1
-    AI_MODEL      : 模型名称，默认 deepseek-flash
-    AI_TIMEOUT    : 单次请求超时秒数，默认 120
+连接参数由模型配置表提供，执行时不回退到其他厂商的凭据或接口。
 """
 
-import os
 import json
 import logging
 import re
 import requests
 from typing import List, Dict, Optional
 
+from core.services.ai_models_config import AI_TIMEOUT
 from core.ai.usage_schema import normalize_provider_usage
 from .base import BaseAIProvider, ScreeningResult
 
@@ -34,24 +30,13 @@ class OpenAICompatibleProvider(BaseAIProvider):
     def _setup(self):
         # A missing provider key must never send another vendor's credential.
         self.api_key = self.config.get("api_key") or ""
-        if not self.config.get("provider") and not self.config.get("api_url"):
-            self.api_key = self.api_key or os.environ.get("AI_API_KEY", "")
-        self.base_url = (
-            self.config.get("api_url")
-            or os.environ.get("AI_API_URL", "https://api.deepseek.com/v1")
-        ).rstrip("/")
-        self.model = (
-            self.config.get("model")
-            or os.environ.get("AI_MODEL", "deepseek-flash")
-        )
+        self.base_url = self.config["api_url"].rstrip("/")
+        self.model = self.config["model"]
         self.provider_id = self.config.get("provider", "")
         self.platform_model_id = self.config.get("id") or self.model
         self.region = self.config.get("region", "")
         self.service_tier = self.config.get("service_tier", "standard")
-        self.timeout = int(
-            self.config.get("timeout")
-            or os.environ.get("AI_TIMEOUT", "120")
-        )
+        self.timeout = int(self.config.get("timeout") or AI_TIMEOUT)
         self.headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

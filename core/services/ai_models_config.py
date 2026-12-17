@@ -14,18 +14,34 @@ AI 模型配置表
 import os
 from typing import Optional, List
 
+DEFAULT_PROVIDER = "deepseek"
+AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "").strip() or "120")
+
+
+def _provider_config(provider_id: str, default_url: str, default_region: str) -> dict:
+    """每家只读取自己的凭据，空白的非密钥配置沿用默认值。"""
+    prefix = provider_id.upper()
+
+    def read(field, default=""):
+        return os.getenv(f"{prefix}_{field}", "").strip() or default
+
+    return {
+        "id": provider_id,
+        "api_key": read("API_KEY"),
+        "api_url": read("API_URL", default_url).rstrip("/"),
+        "region": read("REGION", default_region),
+        "service_tier": read("SERVICE_TIER", "standard"),
+        "timeout": AI_TIMEOUT,
+    }
+
+
 AI_PROVIDERS = [
     # ── DeepSeek ──────────────────────────────────────────────────────────────
     {
-        "id": "deepseek",
+        **_provider_config("deepseek", "https://api.deepseek.com/v1", "global"),
         "name": "DeepSeek",
         "logo": "deepseek",
         "description": "深度求索 · 均衡性价比",
-        "api_url": os.environ.get("DEEPSEEK_API_URL", "https://api.deepseek.com/v1"),
-        "api_key": os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("AI_API_KEY", ""),
-        "region": os.environ.get("DEEPSEEK_REGION", "global"),
-        "service_tier": os.environ.get("DEEPSEEK_SERVICE_TIER", "standard"),
-        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
         "sub_models": [
             {
                 "id": "deepseek-v4-flash",
@@ -47,15 +63,10 @@ AI_PROVIDERS = [
     },
     # ── 豆包（字节跳动 Volcengine ARK）────────────────────────────────────────
     {
-        "id": "doubao",
+        **_provider_config("doubao", "https://ark.cn-beijing.volces.com/api/v3", "cn-beijing"),
         "name": "豆包",
         "logo": "doubao",
         "description": "字节跳动 · 中文理解出色",
-        "api_url": os.environ.get("DOUBAO_API_URL", "https://ark.cn-beijing.volces.com/api/v3"),
-        "api_key": os.environ.get("DOUBAO_API_KEY", ""),
-        "region": os.environ.get("DOUBAO_REGION", "cn-beijing"),
-        "service_tier": os.environ.get("DOUBAO_SERVICE_TIER", "standard"),
-        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
         "sub_models": [
             {
                 "id": "doubao-seed-2-1-turbo",
@@ -77,15 +88,10 @@ AI_PROVIDERS = [
     },
     # ── 千问（阿里云 DashScope）────────────────────────────────────────────────
     {
-        "id": "qwen",
+        **_provider_config("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "cn-beijing"),
         "name": "千问",
         "logo": "qwen",
         "description": "阿里云 · 长文本处理优秀",
-        "api_url": os.environ.get("QWEN_API_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        "api_key": os.environ.get("QWEN_API_KEY", ""),
-        "region": os.environ.get("QWEN_REGION", "cn-beijing"),
-        "service_tier": os.environ.get("QWEN_SERVICE_TIER", "standard"),
-        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
         "sub_models": [
             {
                 "id": "qwen3-7-flash",
@@ -133,15 +139,10 @@ AI_PROVIDERS = [
         ],
     },
     {
-        "id": "glm",
+        **_provider_config("glm", "https://open.bigmodel.cn/api/paas/v4", "cn"),
         "name": "智谱 GLM",
         "logo": "glm",
         "description": "智谱开放平台",
-        "api_url": os.environ.get("GLM_API_URL") or "https://open.bigmodel.cn/api/paas/v4",
-        "api_key": os.environ.get("GLM_API_KEY", "").strip(),
-        "region": "cn",
-        "service_tier": "standard",
-        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
         "sub_models": [
             {
                 "id": "glm-5-3-flash",
@@ -162,15 +163,10 @@ AI_PROVIDERS = [
         ],
     },
     {
-        "id": "kimi",
+        **_provider_config("kimi", "https://api.moonshot.cn/v1", "cn"),
         "name": "Kimi",
         "logo": "kimi",
         "description": "月之暗面开放平台",
-        "api_url": os.environ.get("KIMI_API_URL") or "https://api.moonshot.cn/v1",
-        "api_key": os.environ.get("KIMI_API_KEY", "").strip(),
-        "region": "cn",
-        "service_tier": "standard",
-        "timeout": int(os.environ.get("AI_TIMEOUT", "120")),
         "sub_models": [
             {
                 "id": "kimi-k3-1-pro",
@@ -188,6 +184,8 @@ AI_PROVIDERS = [
 # 已保存的筛选/质量评价任务可能仍引用旧 ID。旧 ID 仅用于兼容读取，
 # 不再出现在前端模型列表中，实际请求统一路由到当前的 Qwen/豆包模型。
 MODEL_ID_ALIASES = {
+    # 历史任务可能仅保存厂商 ID，调用与计费均解析为该厂商的默认子模型。
+    **{p["id"]: m["id"] for p in AI_PROVIDERS for m in p["sub_models"] if m["is_default"]},
     "doubao-seed-2-1-pro-260915": "doubao-seed-2-1-pro",
     "doubao-seed-2-1-turbo-260628": "doubao-seed-2-1-turbo",
     "deepseek-flash": "deepseek-v4-flash",

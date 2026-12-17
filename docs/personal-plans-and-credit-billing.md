@@ -140,6 +140,10 @@ Codex 和 Claude 的商业产品也没有把“一个原始 Token”直接承诺
 
 升级时先运行 `python manage.py migrate` 追加 0066、0067 费率，再将 Web 和 Worker 的 `MODEL_WEIGHTED_BILLING_PRICING_VERSION` 设为 `credit-v2-2026-12-15-r1` 并重启。旧任务沿用冻结的费率。无需初始化已有积分账本。
 
+五家服务商配置集中在 `.env.example` 第 15、16 节。每家使用独立的 `API_KEY`、`API_URL`、`REGION` 和 `SERVICE_TIER`，变量前缀分别为 `DEEPSEEK_`、`DOUBAO_`、`QWEN_`、`GLM_`、`KIMI_`。默认超时共用 `AI_TIMEOUT`。留空密钥会禁用该厂商。地域和服务等级需与已发布费率匹配。
+
+升级时，若原来仅使用 `AI_API_KEY`、`AI_API_URL`，先把凭据和地址迁入对应厂商的配置。通用 `AI_PROVIDER`、`AI_MODEL` 和厂商 `*_MODEL` 不再用于选型。各功能按模型 ID 调用，旧任务中的厂商名解析到该厂商默认子模型。修改配置后重启 Web、Worker 和 Beat。
+
 [智谱](https://docs.bigmodel.cn/cn/guide/start/pricing)使用 `GLM_API_KEY`，[Kimi](https://platform.kimi.com/) 使用 `KIMI_API_KEY`。二者均接入国内标准 API。所选 GLM、Kimi 型号始终思考，初筛开关在低、高强度间切换，其他流程默认低强度。倍率按每篇 3700 输入、60 输出的初筛样本展示，实际输出包含推理用量，可能明显高于该样本。
 
 新增模型的缓存命中单价（元/百万 Token）为 [Qwen3.8-Flash](https://platform.qianwenai.com/docs/models/qwen3-8-flash) 0.1、[Qwen4-Max](https://platform.qianwenai.com/docs/developer-guides/run-and-scale/explicit-cache-qwen4) 0.5、GLM-5.3-Flash 0.23、GLM-5.4 2、Kimi K3.1 Pro 1.3。[豆包 Seed 2.1 Turbo](https://docs.volcengine.com/docs/ark/model-pricing) 缓存命中价调整为 0.6，Pro 为 1.2。两个型号共用 `DOUBAO_API_KEY`。Qwen3.7-Plus 和 Max 仅保留历史兼容。

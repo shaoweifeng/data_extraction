@@ -18,14 +18,13 @@ class ScreeningModelRunner:
             单模型时行为与废弃的 _call_ai_api 完全一致。
             多模型时依次调用各模型，汇总结果并计算 consensus。
             """
-            import os
-            from core.ai.providers import get_provider, provider_is_configured
+            from core.ai.providers import DEFAULT_PROVIDER, get_provider, provider_is_configured
             from core.services.consensus_service import resolve_consensus, build_summary_reason, get_model_display_name
 
             # 读取多模型列表，向后兼容单模型配置
             model_ids = self.config.get('ai_models') or []
             if not model_ids:
-                single = self.config.get('ai_model') or os.environ.get('AI_PROVIDER', 'deepseek')
+                single = self.config.get('ai_model') or DEFAULT_PROVIDER
                 model_ids = [single]
 
             prompt_template = self._get_prompt_template()

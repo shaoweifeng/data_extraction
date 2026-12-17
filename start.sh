@@ -232,9 +232,6 @@ export DB_PASSWORD=${DB_PASSWORD:-}
 export DB_HOST=${DB_HOST:-127.0.0.1}
 export DB_PORT=${DB_PORT:-3306}
 
-# AI 筛选配置
-export AI_TIMEOUT=${AI_TIMEOUT:-120}
-
 # ── 阶段四：全局并发控制 ──────────────────────────────────────
 # 全局最大线程槽数（所有 ai_screen 任务占用线程数之和上限）
 export AI_SCREEN_MAX_GLOBAL_THREADS=${AI_SCREEN_MAX_GLOBAL_THREADS:-64}
@@ -255,26 +252,7 @@ export REGISTER_IP_WINDOW_HOURS=${REGISTER_IP_WINDOW_HOURS:-24}
 # 邮箱验证开关（false=关闭，注册时邮箱选填；true=开启，需配置 SMTP）
 export REQUIRE_EMAIL_VERIFICATION=${REQUIRE_EMAIL_VERIFICATION:-false}
 
-# DeepSeek 配置
-export DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-export DEEPSEEK_API_URL=${DEEPSEEK_API_URL:-https://api.deepseek.com/v1}
-export DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
-
-# 豆包（字节跳动 Doubao / Ark）配置
-export DOUBAO_API_KEY=${DOUBAO_API_KEY:-}
-export DOUBAO_API_URL=${DOUBAO_API_URL:-https://ark.cn-beijing.volces.com/api/v3}
-export DOUBAO_MODEL=${DOUBAO_MODEL:-ep-20260509162819-bvjfj}
-
-# 千问（阿里云 DashScope）配置
-export QWEN_API_KEY=${QWEN_API_KEY:-}
-export QWEN_API_URL=${QWEN_API_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
-export QWEN_MODEL=${QWEN_MODEL:-qwen3.8-flash}
-
-# 兼容旧环境变量（保留，优先级低于上方）
-export AI_API_KEY=${AI_API_KEY:-$DEEPSEEK_API_KEY}
-export AI_API_URL=${AI_API_URL:-$DEEPSEEK_API_URL}
-export AI_MODEL=${AI_MODEL:-$DEEPSEEK_MODEL}
-
+# AI 服务商参数随 .env 导出，默认值统一由 core/services/ai_models_config.py 管理。
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1 || ! command -v "$CELERY_BIN" >/dev/null 2>&1; then
     echo "❌ 当前环境缺少 python 或 celery，请先激活项目虚拟环境"
     exit 1

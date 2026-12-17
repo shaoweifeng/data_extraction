@@ -135,3 +135,41 @@ class AIModelCatalogTests(SimpleTestCase):
                     self.assertEqual(payload['reasoning_effort'], 'high' if thinking else 'low')
                     self.assertEqual(payload.get('thinking'), {'type': 'enabled'} if mid.startswith('glm') else None)
                     self.assertEqual(post.call_args.args[0], config['api_url'].rstrip('/') + '/chat/completions')
+
+
+class ProviderConfigurationTests(SimpleTestCase):
+    def test_all_providers_share_env_schema_and_resolve_their_own_default(self):
+        from dotenv import dotenv_values
+        from django.conf import settings
+        from core.services.ai_models_config import AI_PROVIDERS, _provider_config
+        from unittest.mock import patch
+
+        template = dotenv_values(settings.BASE_DIR / '.env.example', interpolate=False)
+        self.assertEqual({p['id'] for p in AI_PROVIDERS}, {'deepseek', 'doubao', 'qwen', 'glm', 'kimi'})
+        for provider in AI_PROVIDERS:
+            name = provider['id']
+            prefix = name.upper() + '_'
+            with self.subTest(name=name):
+                values = {prefix + 'API_KEY': ' key ', prefix + 'API_URL': 'https://example.invalid/v1/',
+                          prefix + 'REGION': 'test-region', prefix + 'SERVICE_TIER': 'test-tier'}
+                self.assertEqual({key for key in template if key.startswith(prefix)}, set(values))
+                with patch.dict('os.environ', values, clear=True):
+                    config = _provider_config(name, 'unused', 'unused')
+                self.assertEqual(config['api_key'], 'key')
+                self.assertEqual(config['api_url'], 'https://example.invalid/v1')
+                self.assertEqual((config['region'], config['service_tier']), ('test-region', 'test-tier'))
+                defaults = [m['id'] for m in provider['sub_models'] if m['is_default']]
+                self.assertEqual(defaults, [get_provider(name).platform_model_id])
+                self.assertEqual(get_provider(name).provider_id, name)
+
+    def test_empty_keys_and_unknown_models_cannot_borrow_credentials(self):
+        from unittest.mock import patch
+        from core.services.ai_models_config import AI_PROVIDERS, _provider_config
+
+        with patch.dict('os.environ', {'AI_API_KEY': 'legacy', 'AI_API_URL': 'https://example.invalid'}, clear=True):
+            for provider in AI_PROVIDERS:
+                config = _provider_config(provider['id'], 'default-url', 'default-region')
+                self.assertEqual(config['api_key'], '')
+                self.assertEqual(config['api_url'], 'default-url')
+            with self.assertRaises(ValueError):
+                get_provider('unknown-model')
