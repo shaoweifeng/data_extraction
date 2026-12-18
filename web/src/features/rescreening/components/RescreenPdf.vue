@@ -10,7 +10,7 @@
     <iframe
       v-else-if="preview.state.url"
       :key="`${preview.state.url}:${page}`"
-      :src="`${preview.state.url}#page=${Math.max(1, page)}&view=FitH`"
+      :src="`${preview.state.url}#page=${Math.max(1, page)}&view=${fitPage ? 'Fit' : 'FitH'}`"
       title="复筛全文 PDF 阅读器"
     />
   </div>
@@ -22,6 +22,7 @@ import { safePdfUrl } from '../state'
 const props = defineProps({
   url: { type: String, required: true },
   page: { type: Number, default: 1 },
+  fitPage: Boolean,
 })
 const preview = createPdfPreview()
 onMounted(() => {

@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 from core.screening.services.decision_service import ScreeningDecisionService
-from core.screening.exporters.common import _lookup_criteria_id, format_conflict_detail
+from core.screening.exporters.common import (
+    SCREENING_RESULT_COLUMNS, SCREENING_BIBLIOGRAPHY_COLUMNS, _lookup_criteria_id, format_conflict_detail,
+)
 
 
 class ScreeningExcelExporter:
@@ -43,13 +45,7 @@ class ScreeningExcelExporter:
         try:
             from openpyxl import Workbook
 
-            headers = [
-                "id", "include_or_not", "manual_override", "exclusion_reason_id", "exclusion_reason",
-                "ReferenceType", "Title", "Author", "Year", "Journal",
-                "Volume", "Issue", "Page", "Date", "Doi", "PMID", "PMCID", "ISBN", "ISSN",
-                "Abstract", "URL", "Address", "Keywords", "Language", "Publisher", "Database", "Organization",
-                "SourceIdentifier", "reference_id",
-            ]
+            headers = [*SCREENING_RESULT_COLUMNS, *(name for name, _ in SCREENING_BIBLIOGRAPHY_COLUMNS), 'reference_id']
             # 追加自定义提取字段
             extraction_field_names = self._load_extraction_field_names()
             headers.extend(extraction_field_names)

@@ -35,6 +35,7 @@ export function createRescreenWorkspace(api = defaultApi) {
     models: [],
     estimate: null,
     uploadProgress: null,
+    uploadSession: null,
     filters: { q: '', status: '' },
     step: 1,
   })
@@ -102,6 +103,7 @@ export function createRescreenWorkspace(api = defaultApi) {
       estimate: null,
       working: false,
       uploadProgress: null,
+      uploadSession: null,
       filters: { q: '', status: '' },
       step: 1,
       dirty: false,
@@ -298,6 +300,7 @@ export function createRescreenWorkspace(api = defaultApi) {
     // Read this batch before the workspace/list, so completion is followed by
     // a fresh published count even if it finished between two polling reads.
     await refreshScreeningImport()
+    await refreshUpload()
     if (stamp !== generation || disposed) return
     await resource('info', () => api.workspace(projectId))
     if (stamp !== generation || disposed) return
@@ -325,7 +328,7 @@ export function createRescreenWorkspace(api = defaultApi) {
   function schedule() {
     stopPolling()
     const stamp = generation
-    if (!disposed && (state.info?.poll_required || screeningImportPending()))
+    if (!disposed && (state.info?.poll_required || screeningImportPending() || state.uploadSession?.phase === 'processing'))
       timer = setTimeout(async () => {
         try {
           await refresh()
@@ -371,27 +374,64 @@ export function createRescreenWorkspace(api = defaultApi) {
     return result
   }
   async function upload(files, pdf, createReferences) {
+    if (state.working || !files.length) return null
     const projectId = state.projectId
-    return action(
-      () =>
-        keyed(
-          'upload',
-          files.map((file) => [file.name, file.size, file.lastModified]),
-          (key) =>
-            api.upload(
-              projectId,
-              files,
-              pdf,
-              createReferences,
-              key,
-              (value) => {
-                if (state.projectId === projectId) state.uploadProgress = value
-              },
-              state.info.revision,
-            ),
-        ),
-      '上传已接收，正在后台处理。',
-    )
+    const stamp = generation
+    const session = {
+      phase: 'transferring', pdf, files: files.map(file => ({ name: file.name, size: file.size })),
+      bytes: files.reduce((sum, file) => sum + file.size, 0), assets: [], batchId: null, message: '',
+    }
+    state.uploadProgress = 0
+    state.uploadSession = session
+    const result = await action(async () => {
+      const response = await keyed('upload', [pdf, createReferences, files.map(file => [file.name, file.size, file.lastModified])], key =>
+        api.upload(projectId, files, pdf, createReferences, key, value => {
+          if (stamp === generation && state.projectId === projectId) state.uploadProgress = value
+        }, state.info.revision),
+      )
+      if (stamp !== generation || disposed) return response
+      state.uploadProgress = 100
+      Object.assign(state.uploadSession, { phase: 'processing', assets: response.assets || [],
+        batchId: pdf ? null : response.id, message: pdf ? '正在校验并提取 PDF 全文' : '正在解析题录，完成后更新文献列表' })
+      return response
+    })
+    if (stamp !== generation || disposed) return result
+    if (!result && state.uploadSession.phase === 'transferring') Object.assign(state.uploadSession, { phase: 'failed', message: state.error || '上传未完成，请重试。' })
+    if (result && state.step !== 1) showNotice('上传已接收，正在后台处理。')
+    schedule()
+    return result
+  }
+  async function refreshUpload() {
+    const session = state.uploadSession
+    if (session?.phase !== 'processing') return
+    const stamp = generation
+    if (session.pdf) {
+      // One bounded page normally covers a request (at most 20 PDFs). Fetch
+      // older missing assets individually instead of silently dropping them.
+      const listed = await api.assets(state.projectId, { page: 1, page_size: 200 })
+      const byId = new Map(listed.items.map(asset => [asset.id, asset]))
+      const rows = []
+      for (const original of session.assets) {
+        if (['ready', 'failed', 'rejected'].includes(original.status)) rows.push(original)
+        else rows.push(byId.get(original.id) || await api.assetDetail(original.id))
+      }
+      if (stamp !== generation || disposed || state.uploadSession !== session) return
+      session.assets = rows
+      const done = rows.filter(asset => ['ready', 'failed', 'rejected'].includes(asset.status)).length
+      const failed = rows.filter(asset => ['failed', 'rejected'].includes(asset.status)).length
+      session.message = `已处理 ${done} / ${rows.length} 个 PDF${failed ? `，${failed} 个未通过，请查看文件详情` : ''}`
+      if (rows.length && done === rows.length) session.phase = failed ? 'failed' : 'completed'
+    } else if (session.batchId) {
+      const batch = await api.importDetail(session.batchId)
+      if (stamp !== generation || disposed || state.uploadSession !== session) return
+      if (batch.status === 'completed') {
+        session.phase = 'completed'
+        session.message = `成功导入 ${batch.accepted_count} 篇文献`
+      } else if (['failed', 'cancelled'].includes(batch.status)) {
+        session.phase = 'failed'
+        session.message = batch.error || '本批导入未完成，请查看导入记录。'
+      }
+    }
   }
   async function estimate(payload) {
     state.estimate = null

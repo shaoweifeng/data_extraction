@@ -19,6 +19,7 @@ urlpatterns = [
     path('initial-criteria/', workspace.initial_criteria),
     path('configuration/', workspace.configuration),
     path('workspace/references/', workspace.references),
+    path('references/<int:reference_id>/notes/', workspace.notes),
     path('references/<int:reference_id>/review/', workspace.review),
     path('references/<int:reference_id>/review/history/', workspace.history),
     path('ai/estimate/', ai.estimate),

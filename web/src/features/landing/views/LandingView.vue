@@ -183,6 +183,9 @@
       </section>
     </main>
 
+    <section id="contact" class="landing-contact-section">
+      <div class="landing-container"><ServiceContact inline email-only /></div>
+    </section>
     <footer class="landing-footer">
       <div class="landing-container footer-main">
         <div class="footer-brand">
@@ -193,6 +196,7 @@
           <a href="#capabilities">核心能力</a>
           <a href="#workflow">工作流程</a>
           <a href="#reliability">可靠性</a>
+          <a href="#contact">联系我们</a>
           <RouterLink :to="auth.user ? { name: 'Home' } : { name: 'Login' }">
             {{ auth.user ? '工作台' : '登录' }}
           </RouterLink>
@@ -208,6 +212,7 @@
 
 <script setup>
 import SiteFiling from '@/shared/components/SiteFiling.vue'
+import ServiceContact from '@/shared/components/ServiceContact.vue'
 import { computed, nextTick, ref } from 'vue'
 import AiProviderLogo from '@/shared/components/AiProviderLogo.vue'
 import { useAuthStore } from '@/features/account/store'
@@ -387,6 +392,7 @@ async function handleLogout() {
 .cta-orbit { position: absolute; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 50%; }
 .cta-orbit-one { width: 260px; height: 260px; right: -70px; top: -150px; }
 .cta-orbit-two { width: 170px; height: 170px; left: 46%; bottom: -130px; }
+.landing-contact-section { padding: 32px 0 56px; background: #f8fafc; scroll-margin-top: 88px; }
 .landing-footer { padding: 46px 0 24px; background: #fff; }
 .footer-main { display: flex; align-items: center; justify-content: space-between; padding-bottom: 30px; border-bottom: 1px solid #e2e8f0; }
 .footer-brand { display: flex; align-items: center; gap: 11px; }

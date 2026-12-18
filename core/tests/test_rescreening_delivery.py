@@ -58,6 +58,50 @@ class RescreenDeliveryFixture(SharedFulltextFixture):
 
 
 class RescreenExportTests(RescreenDeliveryFixture):
+    def test_notes_append_independently_and_mark_list_without_changing_review(self):
+        url = f'/api/rescreening/references/{self.ref.pk}/notes/'
+        payload = {'input_version': self.ref.input_version, 'text': '第一条独立备注'}
+        before = fingerprint(self.project)
+        result = self.client.post(url, payload, format='json', HTTP_IDEMPOTENCY_KEY='note-one')
+        self.assertEqual(result.status_code, 201)
+        again = self.client.post(url, payload, format='json', HTTP_IDEMPOTENCY_KEY='note-one')
+        self.assertEqual(result.data['data']['id'], again.data['data']['id'])
+        self.ref.refresh_from_db()
+        self.assertIsNone(self.ref.current_review_id)
+        self.assertNotEqual(before, fingerprint(self.project))
+        rows = self.client.get('/api/rescreening/workspace/references/', {'project_id': self.project.pk}).data['data']['items']
+        self.assertTrue(rows[0]['has_notes'])
+        review = self.review()
+        version = review.version
+        payload['text'] = '第二条备注'
+        self.assertEqual(self.client.post(url, payload, format='json', HTTP_IDEMPOTENCY_KEY='note-two').status_code, 201)
+        review.refresh_from_db()
+        self.assertEqual(review.version, version)
+        self.assertTrue(reference_query(self.project).get(pk=self.ref.pk).review_valid)
+        history = self.client.get(url).data['data']
+        self.assertEqual(history['total'], 2)
+        self.assertEqual(history['items'][0]['text'], '第二条备注')
+        job = self.generate()
+        book = load_workbook(job.output.path, read_only=True)
+        rows = list(book['复筛结果'].values)
+        self.assertEqual(dict(zip(rows[0], rows[1]))['review_note'], '第一条独立备注\n第二条备注')
+        book.close()
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 404)
+
+    def test_legacy_notes_migrate_without_duplicate_decision_snapshots(self):
+        self.review(note='保留旧备注')
+        self.review(note='保留旧备注')
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        from types import SimpleNamespace
+        import_module('core.migrations.0074_rescreen_reference_notes').migrate_notes(apps, SimpleNamespace(connection=connection))
+        notes = self.ref.notes.all()
+        self.assertEqual(notes.count(), 1)
+        self.assertEqual(notes.get().text, '保留旧备注')
+
     def test_explicit_skip_is_durable_idempotent_and_requires_final_reviews(self):
         from core.rescreening.services.exports import skip_export
         data = dict(project=self.project, user=self.user, idempotency_key='skip', expected_fingerprint=fingerprint(self.project))
@@ -187,7 +231,8 @@ class RescreenExportTests(RescreenDeliveryFixture):
         self.assertEqual(job.status, 'completed')
         self.assertFalse(workspace_state(self.project,self.user)['steps'][5]['completed'])
         book = load_workbook(job.output.path, read_only=True)
-        self.assertEqual(list(book['复筛结果'].values)[1][24], 'pending')
+        rows = list(book['复筛结果'].values)
+        self.assertEqual(dict(zip(rows[0], rows[1]))['include_or_not'], 'pending')
         book.close()
 
     def test_final_completion_survives_refresh_and_changes_invalidate_it(self):
@@ -230,7 +275,7 @@ class RescreenExportTests(RescreenDeliveryFixture):
                 if format == 'xlsx':
                     book = load_workbook(job.output.path, read_only=True)
                     cells = list(book['复筛结果'].rows)
-                    title_index = list(c.value for c in cells[0]).index('title')
+                    title_index = list(c.value for c in cells[0]).index('Title')
                     self.assertEqual(cells[1][title_index].value, self.ref.title)
                     self.assertEqual(cells[1][title_index].data_type, 's')
                     raw = list(book['长字段与原始元数据'].values)[1][3]
@@ -252,15 +297,63 @@ class RescreenExportTests(RescreenDeliveryFixture):
                         self.assertIn('TI  - ' + self.ref.title, text)
                         self.assertLess(text.index('N1  - MetaFlow'), text.index('ER  -'))
 
+    def test_excel_uses_screening_order_and_keeps_internal_sources_only_in_appendix(self):
+        from core.screening.exporters.common import SCREENING_RESULT_COLUMNS, SCREENING_BIBLIOGRAPHY_COLUMNS
+        self.ref.database = 'old-project-library.enl'
+        self.ref.source_identifier = 'internal-source-123'
+        self.ref.authors = ['Alice', 'Bob']
+        self.ref.save(update_fields=['database', 'source_identifier', 'authors'])
+        self.ref.raw_metadata_versions.update(
+            source_extracted_fields={'Sample size': 120, 'Title': 'extracted-title', '=1+1': 'safe-header'},
+            source_field_definitions={'metadata': {'fields': [{'name': 'Sample size'}, {'name': 'Title'}]}},
+        )
+        self.review(note='复筛备注')
+        job = self.generate()
+        book = load_workbook(job.output.path, read_only=True)
+        rows = list(book['复筛结果'].values)
+        headers = list(rows[0])
+        expected = [*SCREENING_RESULT_COLUMNS, *(name for name, key in SCREENING_BIBLIOGRAPHY_COLUMNS
+                    if key not in ('database', 'source_identifier'))]
+        self.assertEqual(headers[:len(expected)], expected)
+        row = dict(zip(headers, rows[1]))
+        self.assertEqual(row['include_or_not'], 'yes')
+        self.assertEqual(row['Author'], 'Alice; Bob')
+        self.assertEqual(row['Sample size'], '120')
+        self.assertEqual(row['extracted:Title'], 'extracted-title')
+        self.assertEqual(row['=1+1'], 'safe-header')
+        header_cells = list(book['复筛结果'].rows)[0]
+        self.assertEqual(header_cells[headers.index('=1+1')].data_type, 's')
+        self.assertEqual(row['review_note'], '复筛备注')
+        self.assertEqual(row['fulltext_status'], '已获取')
+        self.assertNotIn('Database', headers)
+        self.assertNotIn('SourceIdentifier', headers)
+        self.assertNotIn('reference_id', headers)
+        self.assertNotIn('input_version', headers)
+        raw = list(book['长字段与原始元数据'].values)[1][3]
+        self.assertIn('old-project-library.enl', raw)
+        self.assertIn('internal-source-123', raw)
+        book.close()
+
     def test_excel_long_fields_are_split_not_truncated(self):
         self.ref.abstract = '中文 abstract ' * 6000
         self.ref.save(update_fields=['abstract'])
         self.review()
         job = self.generate()
         book = load_workbook(job.output.path, read_only=True)
-        parts = [r for r in list(book['长字段与原始元数据'].values)[1:] if r[1] == 'abstract']
+        parts = [r for r in list(book['长字段与原始元数据'].values)[1:] if r[1] == 'Abstract']
         self.assertEqual(''.join(r[3] for r in sorted(parts,key=lambda r:r[2])), self.ref.abstract)
         book.close()
+
+    def test_pdf_export_rejects_an_empty_bundle(self):
+        self.review()
+        job = self.start(format='pdf')
+        job.items.update(asset=None)
+        with self.assertRaisesMessage(RescreenError, '没有可打包的 PDF'):
+            process_export(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'failed')
+        self.assertEqual(job.error_code, 'no_fulltext_files')
+        self.assertFalse(job.output)
 
     def test_pdf_zip_contains_safe_ids_manifest_and_checksums(self):
         self.review()
@@ -268,7 +361,12 @@ class RescreenExportTests(RescreenDeliveryFixture):
         with ZipFile(job.output.path) as archive:
             manifest = json.loads(archive.read('manifest.json'))
             name = manifest['files'][0]['file']
-            self.assertEqual(name, f'pdf/reference_{self.ref.pk}.pdf')
+            self.assertTrue(name.startswith('0001_'))
+            self.assertNotIn('/', name)
+            self.assertTrue(name.endswith('.pdf'))
+            self.assertIn('文件清单.csv', archive.namelist())
+            self.assertIn('阅读说明.txt', archive.namelist())
+            self.assertIn(self.ref.title, archive.read('文件清单.csv').decode('utf-8-sig'))
             self.assertTrue(archive.read(name).startswith(b'%PDF'))
             self.assertEqual(manifest['files'][0]['sha256'], self.asset.sha256)
         self.assertFalse(workspace_state(self.project,self.user)['steps'][5]['completed'])

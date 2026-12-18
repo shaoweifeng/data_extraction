@@ -119,9 +119,9 @@
             返回活动任务
           </button>
         </div>
-        <div class="rs-run-summary">
+        <div class="rs-run-summary run-progress-heading">
           <strong>运行 #{{ ws.state.run.id }} ·
-            {{ label(ws.state.run.status) }}</strong><span>{{ ws.state.run.processed_count }} /
+            {{ label(ws.state.run.status) }}</strong><span><b>{{ Math.min(100, Math.round(ws.state.run.processed_count / (ws.state.run.total_count || 1) * 100)) }}%</b> · {{ ws.state.run.processed_count }} /
             {{ ws.state.run.total_count }} 篇</span>
         </div>
         <div
@@ -139,7 +139,7 @@
             }"
           ></div>
         </div>
-        <div class="rs-toolbar">
+        <div class="rs-toolbar run-progress-actions">
           <span
             v-for="(count, status) in ws.state.run.counts"
             :key="status"
@@ -665,4 +665,12 @@ h3 {
   margin-bottom: 4px;
   font-size: 1rem;
 }
+
+.run-progress-heading { margin: 18px 0 12px; align-items: center; gap: 12px; font-size: .82rem; color: #64748b; }
+.run-progress-heading strong { font-weight: 600; color: #475569; }
+.run-progress-heading b { color: #6366f1; font-variant-numeric: tabular-nums; }
+.run-panel .progress { margin: 0; height: 7px; }
+.run-progress-actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid #f1f5f9; gap: 8px; }
+.run-progress-actions button { margin-left: auto; padding: 7px 12px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: .76rem; }
+.run-progress-actions .rs-badge { background: #f8fafc; border: 1px solid #eef2f7; font-size: .73rem; padding: 5px 9px; }
 </style>

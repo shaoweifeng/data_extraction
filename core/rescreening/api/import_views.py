@@ -1,6 +1,7 @@
 """Import commands and private source inspection; no public file URLs."""
 from uuid import uuid4
 from django.http import Http404
+from django.db.models import Count, OuterRef, Subquery
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -15,12 +16,24 @@ from core.rescreening.services.source import source_preview
 from core.services.access_policy import ProjectAccessPolicy
 
 
+def _number_batches(queryset):
+    # Public ordinal belongs to this project's import history. Internal primary
+    # keys remain unchanged for routes, tasks and foreign-key relationships.
+    previous = (RescreenImportBatch.objects.filter(
+        project_id=OuterRef('project_id'), pk__lte=OuterRef('pk'))
+        .order_by().values('project_id').annotate(number=Count('pk')).values('number'))
+    return queryset.annotate(project_number=Subquery(previous))
+
+
 def _batch(batch, user):
     diagnostics = ProjectAccessPolicy.can_view_research_diagnostics(user)
     data = {key: getattr(batch, key) for key in (
         'id', 'project_id', 'source_type', 'status', 'base_revision', 'target_revision',
         'accepted_count', 'task_id', 'created_at', 'finished_at',
     )}
+    number = getattr(batch, 'project_number', None)
+    data['project_number'] = number if number is not None else RescreenImportBatch.objects.filter(
+        project_id=batch.project_id, pk__lte=batch.pk).count()
     data['retryable'] = batch.status in ('failed', 'cancelled') and (
         batch.source_type == 'screening' or batch.files.exists())
     data['error'] = (batch.error_message if diagnostics else '导入未完成，请重试或联系管理员。') if batch.error_code else ''
@@ -81,7 +94,7 @@ def from_screening(request):
 @permission_classes([IsAuthenticated])
 @boundary
 def batches(request):
-    queryset = RescreenImportBatch.objects.filter(project=project_for(request)).order_by('-pk')
+    queryset = _number_batches(RescreenImportBatch.objects.filter(project=project_for(request))).order_by('-pk')
     return Response({'ok': True, 'data': paginated(queryset, request, lambda row: _batch(row, request.user))})
 
 
@@ -89,7 +102,7 @@ def batches(request):
 @permission_classes([IsAuthenticated])
 @boundary
 def detail(request, batch_id):
-    batch = visible(RescreenImportBatch.objects.all(), request.user).get(pk=batch_id)
+    batch = visible(_number_batches(RescreenImportBatch.objects.all()), request.user).get(pk=batch_id)
     data = _batch(batch, request.user)
     diagnostics = ProjectAccessPolicy.can_view_research_diagnostics(request.user)
     data['files'] = [dict(id=row.pk, filename=row.original_filename, size_bytes=row.size_bytes,
@@ -121,7 +134,7 @@ def detail(request, batch_id):
 @boundary
 def retry(request, batch_id):
     _accepting_work()
-    batch = visible(RescreenImportBatch.objects.all(), request.user).get(pk=batch_id)
+    batch = visible(_number_batches(RescreenImportBatch.objects.all()), request.user).get(pk=batch_id)
     batch = retry_import(batch_id=batch.pk, user=request.user)
     return Response({'ok': True, 'data': _batch(batch, request.user)}, status=202)
 

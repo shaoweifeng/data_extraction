@@ -392,6 +392,13 @@ function fulltextTagClass(s) {
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-link { background: none; border: none; color: #6366f1; cursor: pointer; font-size: 0.78rem; padding: 0; text-decoration: underline; }
 .text-success { color: #10b981; font-size: 0.78rem; }
-.qa-select { padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.82rem; background: #fff; }
+.qa-select {
+  appearance: none;
+  padding: 7px 36px 7px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+}
 .bib-msg { font-size: 0.82rem; color: #f59e0b; margin-top: 12px; }
 </style>

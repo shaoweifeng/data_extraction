@@ -2,11 +2,11 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, F, OuterRef, Q, Subquery, BooleanField, Case, When, Value
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery, BooleanField, Case, When, Value
 from core.models import ActivityLog, Project
 from core.rescreening.errors import RescreenError
 from core.rescreening.models import (RescreenCorpus, RescreenSettings, RescreenCriteriaRevision,
-    RescreenReference, RescreenRunItem, RescreenReview, RescreenReviewEvent)
+    RescreenReference, RescreenReferenceNote, RescreenRunItem, RescreenReview, RescreenReviewEvent)
 from core.rescreening.services.ai_protocol import PROMPT, normalize_criteria, limits_snapshot
 from core.rescreening.services.ai_runs import _permission, ACTIVE_RUN_STATUSES
 from core.rescreening.services.imports import _require_idle
@@ -78,6 +78,7 @@ def reference_query(project):
         run__criteria_revision=criteria).order_by('-run_id')
     queryset = RescreenReference.objects.active().filter(project=project).annotate(
         source_type=F('import_batch__source_type'),
+        has_notes=Exists(RescreenReferenceNote.objects.filter(reference_id=OuterRef('pk'))),
         suggestion_id=Subquery(latest.values('pk')[:1]),
         suggestion_revision=Subquery(latest.values('result_revision')[:1]),
         suggestion_status=Subquery(latest.values('status')[:1]),
@@ -96,7 +97,7 @@ def reference_payload(ref):
     asset = ref.current_binding.asset if ref.current_binding_id else None
     ready = bool(asset and asset.status == 'ready' and asset.extraction_status == 'completed' and not asset.extraction_truncated)
     review = ref.current_review
-    return {'id': ref.pk, 'title': ref.title, 'authors': ref.authors, 'publication_year': ref.publication_year,
+    return {'id': ref.pk, 'has_notes': bool(getattr(ref, 'has_notes', False) or (ref.current_review and ref.current_review.note)), 'title': ref.title, 'authors': ref.authors, 'publication_year': ref.publication_year,
             'doi': ref.doi, 'journal': ref.journal, 'input_version': ref.input_version,
             'source_type': ref.source_type,
             'asset_id': asset.pk if asset else None, 'fulltext_status': asset.status if asset else 'missing',
@@ -215,3 +216,29 @@ def save_review(*, project, user, reference_id, input_version, expected_version,
         ActivityLog.objects.create(project=project, created_by=user, operation_type='rescreen_review_saved',
             operation_detail={'reference_id': ref.pk, 'review_version': review.version, 'decision': decision})
         return review
+
+
+def append_note(*, project, user, reference_id, input_version, text, request_key):
+    _permission(project, user)
+    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+        raise RescreenError('invalid_note', '备注不能为空，最多 4000 字。')
+    text = text.strip()
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=project.owner_id)
+        Project.objects.select_for_update().get(pk=project.pk)
+        ref = RescreenReference.objects.active().select_for_update().get(pk=reference_id, project=project)
+        previous = RescreenReferenceNote.objects.filter(reference=ref, request_key=request_key).first()
+        if previous:
+            if previous.text != text or previous.input_version != input_version:
+                raise RescreenError('note_key_conflict', '该请求已用于保存其他备注。', status=409)
+            return previous
+        if ref.input_version != input_version:
+            raise RescreenError('note_input_changed', '文献已更新，请刷新后添加备注。', status=409)
+        size = len(text.encode('utf-8'))
+        from core.services.storage_quota_service import enforce_user_storage_quota
+        enforce_user_storage_quota(project.owner, size)
+        note = RescreenReferenceNote.objects.create(reference=ref, input_version=input_version,
+            text=text, request_key=request_key, storage_bytes=size, created_by=user)
+        ActivityLog.objects.create(project=project, created_by=user, operation_type='rescreen_review_saved',
+            operation_detail={'reference_id': ref.pk, 'action': 'note_added', 'note_id': note.pk})
+        return note

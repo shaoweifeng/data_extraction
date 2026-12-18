@@ -3,6 +3,19 @@
 from typing import List
 
 
+# Stable public column order shared by initial screening and full-text rescreening.
+SCREENING_RESULT_COLUMNS = ('id', 'include_or_not', 'manual_override', 'exclusion_reason_id', 'exclusion_reason')
+SCREENING_BIBLIOGRAPHY_COLUMNS = (
+    ('ReferenceType', 'publication_type'), ('Title', 'title'), ('Author', 'authors'),
+    ('Year', 'publication_year'), ('Journal', 'journal'), ('Volume', 'volume'),
+    ('Issue', 'issue'), ('Page', 'pages'), ('Date', 'publication_date'), ('Doi', 'doi'),
+    ('PMID', 'pmid'), ('PMCID', 'pmcid'), ('ISBN', 'isbn'), ('ISSN', 'issn'),
+    ('Abstract', 'abstract'), ('URL', 'url'), ('Address', 'address'), ('Keywords', 'keywords'),
+    ('Language', 'language'), ('Publisher', 'publisher'), ('Database', 'database'),
+    ('Organization', 'organization'), ('SourceIdentifier', 'source_identifier'),
+)
+
+
 def format_conflict_detail(result: dict) -> str:
     """使用已有模型子结果生成可审计的分歧说明。"""
     lines = ['AI模型存在分歧，最终结论未经人工裁定（已豁免导出）']

@@ -68,7 +68,7 @@ def user_storage_usage_bytes(user) -> int:
     from core.feedback.models import FeedbackAttachment
     from core.models import DataFile, QAFulltextAsset
     from core.screening.models import ReferenceImportFile
-    from core.rescreening.models import RescreenImportFile, RescreenExport
+    from core.rescreening.models import RescreenImportFile, RescreenExport, RescreenReferenceNote
     from core.fulltext.models import FulltextAsset
 
     # DataFile rows for screening source imports deliberately have an empty
@@ -106,7 +106,8 @@ def user_storage_usage_bytes(user) -> int:
     search_ai = _sum(ResearchAICall.objects.filter(project__owner=user), 'storage_bytes')
     search_config = _sum(SearchStrategy.objects.filter(project__owner=user), 'storage_bytes') + _sum(
         ResearchPromptVersion.objects.filter(project__owner=user), 'storage_bytes')
-    return data_files + screening_imports + qa_raw + qa_derived + feedback + rescreen_imports + shared_bytes + exports + searches + search_ai + search_config
+    rescreen_notes = _sum(RescreenReferenceNote.objects.filter(reference__project__owner=user), 'storage_bytes')
+    return rescreen_notes + data_files + screening_imports + qa_raw + qa_derived + feedback + rescreen_imports + shared_bytes + exports + searches + search_ai + search_config
 
 
 def storage_quota_snapshot(user) -> StorageQuotaSnapshot:

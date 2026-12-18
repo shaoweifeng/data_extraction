@@ -78,7 +78,7 @@
             </button>
           </div>
           <div class="pdf-preview-real">
-            <RescreenPdf :url="ws.state.detail.pdf_url" />
+            <RescreenPdf :url="ws.state.detail.pdf_url" fit-page />
           </div>
         </template>
         <div v-else class="manual-upload-box">
@@ -183,75 +183,79 @@
           <template v-if="ws.state.lookupId">
             <div class="lookup-column-head"><span>文献</span><span>原文入口</span><span>状态</span><span>候选数</span></div>
             <div class="lookup-document-list" :aria-busy="lookupLoading">
-            <details
-              v-for="item in ws.state.lookupItems.items"
-              :key="item.id"
-              class="lookup-item"
-            >
-              <summary class="lookup-item-summary">
-                <i class="fas fa-chevron-right lookup-chevron" aria-hidden="true"></i>
-                <strong :title="item.title">{{ item.title || `文献 #${item.reference_id}` }}</strong>
-                <a v-if="firstLink(item)" class="lookup-link" :href="safeLink(firstLink(item)[1])"
-                  target="_blank" rel="noopener noreferrer" @click.stop>
-                  {{ item.resolver_notes?.title === 'title_match' ? '题名匹配' : firstLink(item)[0] }}
-                  <i class="fas fa-external-link-alt" aria-hidden="true"></i>
-                </a>
-                <span v-else class="lookup-no-link">—</span>
-                <span class="lookup-status" :class="'lookup-status--' + item.status">{{ lookupOutcome(item) }}</span>
-                <span class="lookup-candidate-count">{{ item.candidates.length }}</span>
-              </summary>
-              <div class="lookup-item-body">
-                <p v-if="item.resolver_notes?.title === 'title_match'" class="rs-warning">题名匹配，请核对作者、年份及来源。</p>
-                <div v-if="firstLink(item)" class="lookup-links">
-                  <a v-for="(url, name) in item.article_links" :key="name" :href="safeLink(url)"
-                    target="_blank" rel="noopener noreferrer">{{ name }} ↗</a>
-                </div>
-                <p v-if="item.error_message" class="rs-warning">{{ item.error_message }}</p>
-                <details v-if="Object.keys(item.resolver_messages || {}).length">
-                  <summary>查看来源查找情况</summary>
-                  <p v-for="(message, source) in item.resolver_messages" :key="source" class="rs-muted">
-                    {{ sourceName(source) }}：{{ message }}
-                  </p>
-                </details>
-              <p v-if="!item.candidates.length" class="rs-muted">
-                {{ firstLink(item) ? '暂无 PDF 候选，可打开上方链接查看并手动上传。' : '暂无候选，可手工上传全文。' }}
-              </p>
-              <div
-                v-for="candidate in item.candidates"
-                :key="candidate.id"
-                class="rs-candidate"
+              <details
+                v-for="item in ws.state.lookupItems.items"
+                :key="item.id"
+                class="lookup-item"
               >
-                <div>
-                  <strong>{{ candidate.title || candidate.source }}</strong><small>{{ sourceName(candidate.source) }} ·
-                    {{ candidate.license || '未标注许可' }} ·
-                    {{ candidate.downloading ? '下载中' : candidate.error_code === 'license_not_allowed' ? '仅供查看' : label(candidate.status) }}</small><a
-                    v-if="candidate.url"
-                    :href="safeLink(candidate.url)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >查看来源页面</a>
-                </div>
-                <div class="rs-actions">
-                  <p v-if="candidate.error_message" class="rs-warning">{{ candidate.error_message }}</p>
-                  <button
-                    v-if="candidate.asset_id && candidate.status !== 'bound'"
-                    :disabled="blocked"
-                    @click="confirm(candidate, item)"
+                <summary class="lookup-item-summary">
+                  <i class="fas fa-chevron-right lookup-chevron" aria-hidden="true"></i>
+                  <strong :title="item.title">{{ item.title || `文献 #${item.reference_id}` }}</strong>
+                  <a
+                    v-if="firstLink(item)" class="lookup-link" :href="safeLink(firstLink(item)[1])"
+                    target="_blank" rel="noopener noreferrer" @click.stop
                   >
-                    确认绑定
-                  </button><button
-                    v-if="
-                      !candidate.asset_id && candidate.can_download
-                    "
-                    :disabled="blocked"
-                    @click="download(candidate, item)"
+                    {{ item.resolver_notes?.title === 'title_match' ? '题名匹配' : firstLink(item)[0] }}
+                    <i class="fas fa-external-link-alt" aria-hidden="true"></i>
+                  </a>
+                  <span v-else class="lookup-no-link">—</span>
+                  <span class="lookup-status" :class="'lookup-status--' + item.status">{{ lookupOutcome(item) }}</span>
+                  <span class="lookup-candidate-count">{{ item.candidates.length }}</span>
+                </summary>
+                <div class="lookup-item-body">
+                  <p v-if="item.resolver_notes?.title === 'title_match'" class="rs-warning">题名匹配，请核对作者、年份及来源。</p>
+                  <div v-if="firstLink(item)" class="lookup-links">
+                    <a
+                      v-for="(url, name) in item.article_links" :key="name" :href="safeLink(url)"
+                      target="_blank" rel="noopener noreferrer"
+                    >{{ name }} ↗</a>
+                  </div>
+                  <p v-if="item.error_message" class="rs-warning">{{ item.error_message }}</p>
+                  <details v-if="Object.keys(item.resolver_messages || {}).length">
+                    <summary>查看来源查找情况</summary>
+                    <p v-for="(message, source) in item.resolver_messages" :key="source" class="rs-muted">
+                      {{ sourceName(source) }}：{{ message }}
+                    </p>
+                  </details>
+                  <p v-if="!item.candidates.length" class="rs-muted">
+                    {{ firstLink(item) ? '暂无 PDF 候选，可打开上方链接查看并手动上传。' : '暂无候选，可手工上传全文。' }}
+                  </p>
+                  <div
+                    v-for="candidate in item.candidates"
+                    :key="candidate.id"
+                    class="rs-candidate"
                   >
-                    下载 PDF 到项目
-                  </button>
+                    <div>
+                      <strong>{{ candidate.title || candidate.source }}</strong><small>{{ sourceName(candidate.source) }} ·
+                        {{ candidate.license || '未标注许可' }} ·
+                        {{ candidate.downloading ? '下载中' : candidate.error_code === 'license_not_allowed' ? '仅供查看' : label(candidate.status) }}</small><a
+                        v-if="candidate.url"
+                        :href="safeLink(candidate.url)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >查看来源页面</a>
+                    </div>
+                    <div class="rs-actions">
+                      <p v-if="candidate.error_message" class="rs-warning">{{ candidate.error_message }}</p>
+                      <button
+                        v-if="candidate.asset_id && candidate.status !== 'bound'"
+                        :disabled="blocked"
+                        @click="confirm(candidate, item)"
+                      >
+                        确认绑定
+                      </button><button
+                        v-if="
+                          !candidate.asset_id && candidate.can_download
+                        "
+                        :disabled="blocked"
+                        @click="download(candidate, item)"
+                      >
+                        下载 PDF 到项目
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              </div>
-            </details>
+              </details>
             </div>
             <RescreenPagination
               :page="ws.state.lookupItems"
@@ -875,4 +879,8 @@ function safeLink(url) {
 .lookup-item-body .rs-candidate strong { font-size: 12px; }
 .lookup-results :deep(.rs-pagination) { padding-top: 10px; }
 @media (max-width: 600px) { .lookup-toolbar { flex-wrap: wrap; } .lookup-selector { flex-basis: 100%; } .lookup-selector select { flex: 1; max-width: none; } .lookup-expand-hint { display: none; } .lookup-column-head { grid-template-columns: minmax(0,1fr) 78px 76px 38px; } .lookup-item-summary { grid-template-columns: 8px minmax(0,1fr) 78px 76px 38px; gap: 6px; } }
+
+.pdf-preview-real { height: max(900px, 100vh); }
+.pdf-preview-real :deep(.rs-pdf-viewer), .pdf-preview-real :deep(iframe) { height: 100%; }
+@media(max-width:700px) { .pdf-preview-real { height: 80vh; min-height: 560px; } }
 </style>

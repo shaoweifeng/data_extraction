@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files import File
 from django.db import transaction
-from django.db.models import Count, Max, Sum
+from django.db.models import Count, Max, Sum, OuterRef, Subquery
 from django.utils import timezone
 
 from core.bibliography import BIBLIOGRAPHY_FIELDS, bibliography_snapshot
@@ -30,15 +30,17 @@ FINAL = ('included', 'excluded', 'not_retrieved')
 
 
 def fingerprint(project):
-    corpus = RescreenCorpus.objects.filter(project=project).first()
-    from core.rescreening.models import RescreenReviewEvent
+    from core.rescreening.models import RescreenReviewEvent, RescreenReferenceNote
+    corpus = RescreenCorpus.objects.filter(project=project).annotate(last_note=Subquery(
+        RescreenReferenceNote.objects.filter(reference__project_id=OuterRef('project_id')).order_by('-pk').values('pk')[:1]
+    )).first()
     # Append-only event ID and monotonic input/run revisions avoid reading 100k rows into Python on each poll.
     state = reference_query(project).aggregate(total=Count('pk'), last=Max('pk'), inputs=Sum('input_version'),
         last_suggestion=Max('suggestion_id'), suggestion_revisions=Sum('suggestion_revision'),
         asset_updated=Max('current_binding__asset__updated_at'))
     event = RescreenReviewEvent.objects.filter(review__reference__project=project).aggregate(last=Max('pk'))['last']
     return digest({'revision': corpus.revision if corpus else 0, 'criteria': configuration(project)['criteria_revision_id'],
-                   'state': state, 'last_review_event': event})
+                   'state': state, 'last_review_event': event, 'last_note': corpus.last_note if corpus else None})
 
 
 def current_final_export(project, current_fingerprint=None):
@@ -64,6 +66,10 @@ def snapshot_rows(project, scope='all', *, offset=0, limit=None):
         for r in rows:
             versions |= Q(reference_id=r.pk, input_version=r.input_version)
         raw = {(r.reference_id, r.input_version): r for r in RescreenReferenceRawMetadata.objects.filter(versions)}
+        from core.rescreening.models import RescreenReferenceNote
+        notes = {}
+        for note in RescreenReferenceNote.objects.filter(reference_id__in=[row.pk for row in rows]).order_by('pk').iterator(chunk_size=500):
+            notes.setdefault(note.reference_id, []).append({'text': note.text, 'created_at': note.created_at.isoformat(), 'input_version': note.input_version})
         models = {}
         for result in RescreenModelResult.objects.filter(item_id__in=[r.suggestion_id for r in rows if r.suggestion_id]).values(
                 'item_id', 'model_id', 'status', 'decision', 'reason', 'evidence', 'criteria_results'):
@@ -90,7 +96,7 @@ def snapshot_rows(project, scope='all', *, offset=0, limit=None):
                 'review': {'id': review.pk, 'version': review.version, 'decision': review.decision,
                     'exclusion_reason': review.exclusion_reason, 'note': review.note,
                     'reviewed_by_id': review.reviewed_by_id, 'updated_at': review.updated_at.isoformat()} if review else None,
-                'ai_suggestion': ref.suggestion_decision, 'model_results': models.get(ref.suggestion_id, [])}
+                'notes': notes.get(ref.pk, []), 'ai_suggestion': ref.suggestion_decision, 'model_results': models.get(ref.suggestion_id, [])}
 
 
 def start_export(*, project, user, format, scope, mode, idempotency_key, expected_fingerprint, offset=0, limit=None):

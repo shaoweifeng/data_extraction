@@ -25,6 +25,7 @@
           <a href="#capabilities" @click="closeMenu">核心能力</a>
           <a href="#workflow" @click="closeMenu">工作流程</a>
           <a href="#reliability" @click="closeMenu">可靠性</a>
+          <a href="#contact" @click="closeMenu">联系我们</a>
         </nav>
         <div class="landing-actions">
           <RouterLink v-if="!user" class="landing-login" to="/login" @click="closeMenu">

@@ -13,17 +13,7 @@
           从初筛导入、上传 PDF 全文或上传题录，建立复筛文献列表
         </p>
       </div>
-      <button
-        v-if="ws.state.info.import_mode || ws.state.info.counts.total"
-        class="clear-corpus-button"
-        :disabled="blocked || ws.state.info.poll_required"
-        @click="resetOpen = true"
-      >
-        清空当前文献
-      </button>
-    </div>
-    <div class="import-switcher">
-      <div class="upload-tabs" aria-label="选择导入方式">
+      <div class="upload-tabs" aria-label="选择导入方式" title="可切换方式追加导入，已导入文献和审核记录会保留">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -36,9 +26,14 @@
           <i :class="tab.icon"></i>{{ tab.label }}
         </button>
       </div>
-      <p class="import-mode-hint">
-        可切换方式追加导入，已导入的文献和审核记录会保留。
-      </p>
+      <button
+        v-if="ws.state.info.import_mode || ws.state.info.counts.total"
+        class="clear-corpus-button"
+        :disabled="blocked || ws.state.info.poll_required"
+        @click="resetOpen = true"
+      >
+        清空当前文献
+      </button>
     </div>
     <div class="upload-panel">
       <template v-if="activeTab === 'screening'">
@@ -57,6 +52,7 @@
               {{ previewing ? '正在预览…' : importPending ? '正在导入…' : '预览导入' }}
             </button>
           </div>
+          <progress v-if="importPending" class="upload-status-progress" aria-label="从初筛导入进度"></progress>
           <p v-if="importPending" class="upload-hint" role="status">
             {{ ws.state.screeningImport.status === 'uploaded' ? '已提交，等待后台导入。' : ws.state.screeningImport.status === 'cancelling' ? '正在停止导入…' : '正在从初筛导入文献…' }}
             完成后会自动更新下方文献列表。
@@ -134,11 +130,16 @@
             @change="upload"
           />
         </div>
-        <p v-if="ws.state.uploadProgress !== null" class="upload-hint">
-          上传进度 {{ ws.state.uploadProgress }}% · 接收后由后台处理
-        </p>
       </template>
     </div>
+    <section v-if="ws.state.uploadSession" class="upload-status" :class="ws.state.uploadSession.phase" role="status" aria-live="polite">
+      <div class="upload-status-heading"><span><i :class="ws.state.uploadSession.phase === 'completed' ? 'fas fa-check-circle' : ws.state.uploadSession.phase === 'failed' ? 'fas fa-exclamation-circle' : 'fas fa-spinner fa-spin'"></i>{{ uploadStatusTitle }}</span><b>{{ uploadStatusProgress === null ? '处理中' : `${uploadStatusProgress}%` }}</b></div>
+      <progress class="upload-status-progress" :value="uploadStatusProgress === null ? undefined : uploadStatusProgress" max="100" aria-label="上传与处理进度"></progress>
+      <p>{{ ws.state.uploadSession.files.length }} 个文件 · {{ formatSize(ws.state.uploadSession.bytes) }}<span v-if="ws.state.uploadSession.phase === 'transferring'"> · 正在上传至服务器</span><span v-else> · {{ ws.state.uploadSession.message }}</span></p>
+      <ul class="upload-file-list"><li v-for="file in ws.state.uploadSession.files" :key="file.name"><i :class="ws.state.uploadSession.pdf ? 'fas fa-file-pdf' : 'fas fa-file-alt'"></i><span>{{ file.name }}</span><small>{{ formatSize(file.size) }}</small></li></ul>
+    </section>
+    <div v-if="ws.state.notice" class="upload-feedback success" role="status">{{ ws.state.notice }}<button aria-label="关闭提示" @click="ws.clearNotice()">×</button></div>
+    <div v-if="ws.state.error" class="upload-feedback error" role="alert">{{ ws.state.error }}</div>
     <RescreenDialog
       :open="resetOpen"
       title="清空当前复筛文献"
@@ -214,7 +215,7 @@
             </thead>
             <tbody>
               <tr v-for="batch in ws.state.imports.items" :key="batch.id">
-                <td>#{{ batch.id }}</td>
+                <td>第 {{ batch.project_number ?? '—' }} 批</td>
                 <td>{{ sources[batch.source_type] || batch.source_type }}</td>
                 <td>
                   {{ label(batch.status)
@@ -264,7 +265,7 @@
       </div>
       <template v-else-if="batchDetail">
         <div class="batch-heading">
-          <strong>{{ sources[batchDetail.source_type] || '文献导入' }}</strong><span class="rs-badge">{{ label(batchDetail.status) }}</span><small>批次 #{{ batchDetail.id }}</small>
+          <strong>{{ sources[batchDetail.source_type] || '文献导入' }}</strong><span class="rs-badge">{{ label(batchDetail.status) }}</span><small>第 {{ batchDetail.project_number ?? '—' }} 批</small>
         </div>
         <dl class="batch-summary">
           <div>
@@ -403,6 +404,18 @@ const previewing = ref(false)
 const importPending = computed(() =>
   ['uploaded', 'importing', 'cancelling', 'ready'].includes(ws.state.screeningImport?.status),
 )
+const uploadStatusTitle = computed(() => ({ transferring: '正在上传文件', processing: '上传完成，正在处理', completed: '文件处理完成', failed: '本次处理未完成' })[ws.state.uploadSession?.phase] || '文件处理')
+const uploadStatusProgress = computed(() => {
+  const session = ws.state.uploadSession
+  if (!session) return null
+  if (session.phase === 'transferring') return ws.state.uploadProgress ?? 0
+  if (session.phase === 'completed') return 100
+  if (session.pdf && session.assets?.length) {
+    const done = session.assets.filter(asset => ['ready', 'failed', 'rejected'].includes(asset.status)).length
+    return Math.round(done / session.assets.length * 100)
+  }
+  return null
+})
 const tabs = [
   { key: 'screening', label: '从初筛导入', icon: 'fas fa-database' },
   { key: 'pdf', label: '上传 PDF 全文', icon: 'fas fa-file-pdf' },
@@ -865,4 +878,33 @@ async function removeSelected() {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+.step-header { flex-wrap: wrap; gap: 12px; }
+.step-header > div:nth-child(2) { flex: 1; min-width: 220px; }
+.step-header .upload-tabs { margin-left: auto; padding: 4px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; gap: 2px; flex-wrap: wrap; }
+.step-header .upload-tab { padding: 7px 10px; font-size: .76rem; white-space: nowrap; border-color: transparent; background: transparent; }
+.step-header .upload-tab.active { background: #fff; border-color: #c7d2fe; box-shadow: 0 2px 5px #6366f10a; }
+.upload-status { border: 1px solid #c7d2fe; border-radius: 12px; padding: 16px 18px; background: #f8faff; }
+.upload-status.completed { border-color: #a7f3d0; background: #f0fdf9; }
+.upload-status.failed { border-color: #fecaca; background: #fff7f7; }
+.upload-status-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .83rem; color: #475569; }
+.upload-status-heading i { color: #6366f1; margin-right: 8px; }
+.upload-status-progress { display: block; width: 100%; height: 7px; margin: 12px 0; accent-color: #6366f1; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: #e0e7ff; }
+.upload-status-progress::-webkit-progress-bar { background: #e0e7ff; border-radius: 999px; }
+.upload-status-progress::-webkit-progress-value { background: linear-gradient(90deg,#6366f1,#8b5cf6); border-radius: 999px; }
+.upload-status-progress::-moz-progress-bar { background: #6366f1; }
+.upload-status-progress:indeterminate { background: linear-gradient(90deg,#e0e7ff,#818cf8,#e0e7ff); background-size: 200% 100%; animation: processing-slide 1.4s linear infinite; }
+.upload-status-progress:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes processing-slide { to { background-position: -200% 0; } }
+@media(prefers-reduced-motion: reduce) { .upload-status-progress:indeterminate { animation: none; } }
+.upload-status p { margin: 0; color: #64748b; font-size: .75rem; }
+.upload-file-list { display: grid; gap: 6px; list-style: none; padding: 0; margin: 12px 0 0; max-height: 140px; overflow: auto; }
+.upload-file-list li { display: flex; align-items: center; gap: 8px; font-size: .74rem; color: #64748b; }
+.upload-file-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-file-list small { margin-left: auto; flex: none; }
+.upload-feedback { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 10px; font-size: .8rem; }
+.upload-feedback.success { color: #047857; background: #ecfdf5; }
+.upload-feedback.error { color: #b91c1c; background: #fef2f2; }
+.upload-feedback button { border: 0; background: none; color: inherit; cursor: pointer; }
+@media(max-width: 700px) { .step-header .upload-tabs { margin-left: 0; width: 100%; } .upload-tab { flex: 1; justify-content: center; } }
 </style>

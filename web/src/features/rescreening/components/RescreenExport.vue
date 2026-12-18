@@ -1,20 +1,18 @@
 <template>
   <div class="rs-page rs-step-surface rescreen-export">
-    <section class="rs-head">
-      <div class="rs-head-icon"><i class="fas fa-file-export"></i></div>
-      <div>
-        <h3>结果导出</h3>
-        <p>导出复筛结果、纳入全文或缺失清单，保留人工判断及完整题录。</p>
+    <div class="export-heading">
+      <span class="export-heading-icon"><i
+        class="fas fa-file-export"
+        aria-hidden="true"
+      /></span>
+      <div class="export-heading-copy">
+        <h3>结果导出</h3><p>选择文件内容与文献范围，生成后直接下载。</p>
       </div>
       <span
         v-if="ws.state.info.export_completed_id"
         class="rs-badge rs-badge--success"
-      >{{
-        ws.state.info.export_completion_kind === 'skipped'
-          ? '当前版本已明确跳过导出'
-          : '当前版本已完成导出'
-      }}</span>
-    </section>
+      >{{ ws.state.info.export_completion_kind === 'skipped' ? '本版本已跳过导出' : '本版本已完成导出' }}</span>
+    </div>
     <div class="summary-grid">
       <div>
         <b>{{ counts.total }}</b><span>全部文献</span>
@@ -29,62 +27,74 @@
         <b>{{ counts.missing ?? counts.not_retrieved }}</b><span>未绑定 PDF</span>
       </div>
     </div>
-    <section v-if="counts.remaining" class="block-card">
-      <h4><i class="fas fa-exclamation-circle"></i>导出前需要处理</h4>
-      <p>还有 {{ counts.remaining }} 篇待审核或重新确认，当前仅可导出草稿。</p>
-    </section>
-    <section class="export-main" aria-labelledby="export-main-heading">
-      <div class="export-main-header">
-        <h4 id="export-main-heading">导出筛选结果</h4>
-        <label class="format-control">文件格式<select v-model="format" aria-label="导出文件格式">
-          <option value="xlsx">Excel</option>
-          <option value="xml">XML</option>
-          <option value="ris">EndNote / RIS</option>
-        </select></label>
-      </div>
-      <div class="export-actions">
-        <button v-for="item in exportCards" :key="item.key" :class="item.key" :disabled="exportDisabled" @click="generateCard(item)">
-          <i :class="item.icon"></i>{{ item.title }}
-        </button>
-      </div>
-      <p class="export-main-note">{{ mode === 'draft' ? '当前导出为草稿，保留人工审阅状态，不标记本阶段完成。' : '最终结果生成成功后，本阶段标记为已完成。' }}</p>
-    </section>
-    <details class="export-options">
-      <summary>更多选项：全文附件、元数据与分批导出</summary>
-      <div class="extra-exports">
-        <button :disabled="exportDisabled" @click="generate({ scope: 'included', format: 'pdf' })"><i class="fas fa-file-archive"></i>纳入文献 PDF 包</button>
-        <button :disabled="exportDisabled" @click="generate({ scope: 'not_retrieved' })"><i class="fas fa-list-ul"></i>全文未获取清单</button>
-        <button :disabled="exportDisabled" @click="generate({ scope: 'all', format: 'metadata' })"><i class="fas fa-database"></i>原始元数据 JSONL</button>
-      </div>
-      <p class="rs-muted">PDF 包附缺失文件清单；PDF 和元数据附件不标记本阶段完成。</p>
-      <div class="advanced-selection">
-        <label>结果类型<select v-model="mode" aria-label="导出结果类型">
-          <option value="final" :disabled="!!counts.remaining">最终结果</option>
-          <option value="draft">草稿</option>
-        </select></label>
-        <label>导出范围<select v-model="scope">
-          <option value="all">所有文献</option>
-          <option value="included">纳入文献</option>
-          <option value="excluded">排除文献</option>
-          <option value="not_retrieved">全文未获取文献</option>
-          <option value="pending">待定 / 未审阅草稿</option>
-        </select></label>
-      </div>
-      <div class="batch-controls">
-        <label class="rs-checkbox"><input v-model="batched" type="checkbox" />分批导出所选范围</label>
-        <template v-if="batched">
-          <label>起始序号<input v-model.number="first" type="number" min="1" /></label>
-          <label>文献条数<input v-model.number="size" type="number" min="1" max="100000" /></label>
-        </template>
-        <button class="rs-btn" :disabled="exportDisabled || invalidBatch" @click="generate({}, true)">生成所选范围</button>
-      </div>
-      <p class="rs-muted">分批设置仅作用于“生成所选范围”；修改文献或审核结果后，已有文件将标记为历史版本。</p>
-      <div class="skip-export">
-        <button :disabled="blocked || !!counts.remaining || ws.state.info.export_busy" @click="skip">跳过本版本导出</button>
-        <span class="rs-muted">全部文献确认后可跳过，不生成文件，保留操作记录。</span>
-      </div>
-    </details>
-    <section class="history-card rs-stack">
+    <p
+      v-if="counts.remaining"
+      class="export-warning"
+    >
+      <i class="fas fa-info-circle" />还有 {{ counts.remaining }} 篇未确认，当前仅可导出草稿。
+    </p>
+    <div class="export-selection">
+      <label>文件内容<select
+        v-model="format"
+        aria-label="导出文件格式"
+      >
+        <option value="xlsx">Excel 筛选结果</option>
+        <option value="xml">XML 题录与筛选结果</option>
+        <option value="ris">EndNote / RIS 题录</option>
+        <option value="pdf">全文 PDF 包（ZIP）</option>
+        <option value="metadata">完整原始记录（JSONL）</option>
+      </select></label>
+      <label>文献范围<select
+        v-model="scope"
+        aria-label="导出文献范围"
+      >
+        <option value="all">全部文献</option>
+        <option value="included">人工纳入</option>
+        <option value="excluded">人工排除</option>
+        <option value="not_retrieved">全文未获取</option>
+        <option
+          v-if="mode === 'draft'"
+          value="pending"
+        >待定 / 未审阅</option>
+      </select></label>
+      <label>结果版本<select
+        v-model="mode"
+        aria-label="导出结果类型"
+      >
+        <option
+          value="final"
+          :disabled="!!counts.remaining"
+        >最终结果</option>
+        <option value="draft">草稿</option>
+      </select></label>
+      <button
+        class="generate-export"
+        :disabled="exportDisabled || invalidBatch"
+        @click="generate()"
+      >
+        <i class="fas fa-file-export" />{{ ws.state.info.export_busy ? '正在生成…' : '生成文件' }}
+      </button>
+    </div>
+    <div class="export-batch">
+      <label class="rs-checkbox"><input
+        v-model="batched"
+        type="checkbox"
+      >按文献序号分批导出</label>
+      <template v-if="batched">
+        <label>从第 <input
+          v-model.number="first"
+          type="number"
+          min="1"
+        > 篇开始</label>
+        <label>导出 <input
+          v-model.number="size"
+          type="number"
+          min="1"
+          max="100000"
+        > 篇</label>
+      </template>
+    </div>
+    <div class="export-history">
       <div class="rs-section-title">
         <h3>生成记录</h3>
         <button
@@ -96,77 +106,105 @@
         </button>
       </div>
       <div
-        v-for="row in exportPage.items"
-        :key="row.id"
-        class="export-record"
+        v-if="exportPage.total"
+        class="export-table-scroll"
       >
-        <div class="rs-section-title">
-          <strong>{{
-            row.format === 'skip'
-              ? '明确跳过导出'
-              : `${scopeLabels[row.scope]} · ${row.format.toUpperCase()} · ${row.mode === 'final' ? '最终结果' : '草稿'}`
-          }}</strong><span class="rs-badge">{{
-            row.current ? '当前版本' : '历史版本'
-          }}</span>
-        </div>
-        <p v-if="row.format === 'skip'">已明确跳过本版本导出，未生成文件。</p>
-        <p v-else>
-          {{ statusLabels[row.status] || row.status }} ·
-          {{ row.processed_count }} / {{ row.total_count }} 篇<span
-            v-if="row.selection?.limit"
-          >
-            · 范围内第 {{ row.selection.offset + 1 }}～{{
-              row.selection.offset + row.total_count
-            }}
-            篇</span>
-        </p>
-        <progress
-          v-if="['pending', 'running', 'cancelling'].includes(row.status)"
-          class="rs-progress"
-          :value="row.processed_count"
-          :max="row.total_count || 1"
-        ></progress>
-        <div class="rs-toolbar">
-          <a
-            v-if="downloadUrl(row)"
-            class="rs-btn rs-btn--primary"
-            :href="downloadUrl(row)"
-          >下载文件</a>
-          <span v-if="row.expired" class="rs-muted">文件已清理，请重新生成。</span>
-          <button
-            v-if="
-              row.retained_bytes &&
-                ['completed', 'failed', 'cancelled'].includes(row.status)
-            "
-            class="rs-btn"
-            :disabled="ws.state.working"
-            @click="purge(row)"
-          >
-            清理生成文件
-          </button>
-          <button
-            v-if="['pending', 'running'].includes(row.status)"
-            class="rs-btn"
-            :disabled="ws.state.working"
-            @click="
-              ws.action(() => ws.api.cancelExport(row.id), '已请求停止导出。')
-            "
-          >
-            停止导出
-          </button>
-          <span v-if="row.error_code" class="rs-warning">{{
-            errorLabels[row.error_code] ||
-              '文件未生成，请重试；持续失败请联系管理员。'
-          }}</span>
-        </div>
+        <table class="export-record-table">
+          <thead>
+            <tr>
+              <th>导出内容</th><th>状态 / 篇数</th><th>版本</th><th>生成时间</th><th class="export-actions-heading">
+                操作
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="row in exportPage.items"
+              :key="row.id"
+            >
+              <td>
+                <span class="export-record-title">{{ row.format === 'skip' ? '跳过导出' : `${scopeLabels[row.scope]} · ${formatLabels[row.format] || row.format.toUpperCase()} · ${row.mode === 'final' ? '最终结果' : '草稿'}` }}</span><span
+                  v-if="row.selection?.limit"
+                  class="record-range"
+                >第 {{ row.selection.offset + 1 }}～{{ row.selection.offset + row.total_count }} 篇</span>
+              </td>
+              <td>
+                <span
+                  :class="['record-status', row.status]"
+                  :title="row.error_code ? errorLabels[row.error_code] || '文件生成失败，请重试' : ''"
+                >{{ statusLabels[row.status] || row.status }}</span><span
+                  v-if="row.format !== 'skip'"
+                  class="record-count"
+                >{{ row.processed_count }} / {{ row.total_count }}</span><progress
+                  v-if="['pending','running','cancelling'].includes(row.status)"
+                  :value="row.processed_count"
+                  :max="row.total_count || 1"
+                  aria-label="文件生成进度"
+                />
+              </td>
+              <td>
+                <span
+                  class="record-version"
+                  :class="{ current: row.current }"
+                >{{ row.current ? '当前版本' : '历史版本' }}</span>
+              </td>
+              <td class="record-time">
+                {{ formatTime(row.created_at) }}
+              </td>
+              <td>
+                <div class="record-actions">
+                  <a
+                    v-if="downloadUrl(row)"
+                    :href="downloadUrl(row)"
+                    class="record-download"
+                  ><i class="fas fa-download" />下载</a>
+                  <span
+                    v-if="row.expired"
+                    class="rs-muted"
+                  >文件已清理，请重新生成。</span>
+                  <button
+                    v-if="row.retained_bytes && ['completed','failed','cancelled'].includes(row.status)"
+                    :disabled="ws.state.working"
+                    @click="purge(row)"
+                  >
+                    清理
+                  </button>
+                  <button
+                    v-if="['pending','running'].includes(row.status)"
+                    :disabled="ws.state.working"
+                    @click="ws.action(() => ws.api.cancelExport(row.id), '已请求停止导出。')"
+                  >
+                    停止
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-      <p v-if="!exportPage.total" class="rs-muted">尚未生成导出文件。</p>
+      <p
+        v-if="!exportPage.total"
+        class="rs-muted"
+      >
+        尚未生成导出文件。
+      </p>
       <RescreenPagination
         :page="exportPage"
         :disabled="ws.state.working"
         @change="(page, size) => ws.read(() => ws.loadExports(page, size))"
       />
-    </section>
+    </div>
+    <div
+      v-if="!counts.remaining && !ws.state.info.export_completed_id"
+      class="export-skip"
+    >
+      <button
+        :disabled="blocked || ws.state.info.export_busy"
+        @click="skip"
+      >
+        暂不导出，标记本步完成
+      </button><span>只记录跳过，不生成文件。</span>
+    </div>
   </div>
 </template>
 <script setup>
@@ -202,6 +240,7 @@ const statusLabels = {
 }
 const errorLabels = {
   export_too_large: '文件超过导出上限，请缩小范围。',
+  no_fulltext_files: '所选范围没有可打包的 PDF，请先获取全文或调整范围。',
   storage_quota_exceeded: '账户存储空间不足，请清理后重试。',
   asset_checksum_mismatch: 'PDF 完整性校验失败，请联系管理员。',
   dispatch_failed: '后台任务未成功派发，请重试。',
@@ -213,20 +252,21 @@ watch(
   },
 )
 onMounted(() => ws.read(() => ws.loadExports(1)))
+const formatLabels = { xlsx: 'Excel', xml: 'XML', ris: 'RIS', pdf: 'PDF 全文包', metadata: '原始记录', skip: '跳过' }
+function formatTime(value) { return value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—' }
 function downloadUrl(row) {
   return row.download_url === `/api/rescreening/exports/${row.id}/download/`
     ? row.download_url
     : null
 }
-async function generate(overrides = {}, useBatch = false) {
-  if (exportDisabled.value || (useBatch && invalidBatch.value)) return
+async function generate() {
+  if (exportDisabled.value || invalidBatch.value) return
   const payload = {
     format: format.value,
     scope: scope.value,
     mode: mode.value,
     fingerprint: ws.state.info.fingerprint,
-    ...overrides,
-    ...(useBatch && batched.value ? { offset: first.value - 1, limit: size.value } : {}),
+    ...(batched.value ? { offset: first.value - 1, limit: size.value } : {}),
   }
   await ws.action(
     () =>
@@ -265,126 +305,58 @@ async function skip() {
   )
 }
 
-const exportCards = [
-  { key: 'all', title: '导出所有文献', icon: 'fas fa-layer-group' },
-  { key: 'included', title: '导出纳入文献', icon: 'fas fa-check-circle' },
-  { key: 'excluded', title: '导出排除文献', icon: 'fas fa-times-circle' },
-]
-function generateCard(item) {
-  return generate({ scope: item.key, format: item.format || format.value })
-}
+watch(mode, value => { if (value === 'final' && scope.value === 'pending') scope.value = 'all' })
 </script>
 <style scoped>
-.rs-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.rs-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  background: #fff;
-  border: 1px solid #eef2f7;
-  border-radius: 14px;
-  padding: 18px 20px;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.04);
-}
-.rs-head-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f59e0b, #fb923c);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-h3,
-h4,
-p {
-  margin: 0;
-}
-h3 {
-  font-size: 1.05rem;
-  color: #1e293b;
-}
-.rs-head p {
-  font-size: 0.8rem;
-  color: #64748b;
-  margin-top: 4px;
-}
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-.summary-grid div {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 14px;
-  padding: 15px 16px;
-}
-.summary-grid b {
-  font-size: 1.4rem;
-  color: #1e293b;
-  margin-right: 8px;
-}
-.summary-grid span {
-  font-size: 0.78rem;
-  color: #64748b;
-}
-.block-card {
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  border-radius: 14px;
-  padding: 14px 16px;
-  color: #9a3412;
-}
-.block-card h4 {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.block-card ul {
-  margin: 8px 0 0;
-  padding-left: 22px;
-  font-size: 0.82rem;
-}
-.history-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 14px;
-  padding: 16px;
-}
-@media (max-width: 700px) {
-  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .export-main-header { align-items: flex-start; flex-direction: column; }
-  .rs-head { flex-wrap: wrap; }
-}
-.export-main, .export-options { padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px; background: #fff; }
-.export-main-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
-.export-main h4 { color: #334155; font-size: .9rem; }
-.format-control, .advanced-selection label, .batch-controls label { display: flex; align-items: center; gap: 8px; color: #64748b; font-size: .78rem; }
-.export-actions, .extra-exports { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-.export-actions button { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border: none; border-radius: 9px; color: #fff; background: #0d9488; font-size: .85rem; font-weight: 600; cursor: pointer; }
-.export-actions button.included { background: #16a34a; }
-.export-actions button.excluded { background: #ef4444; }
-.export-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.export-main-note { margin-top: 15px; color: #94a3b8; font-size: .74rem; text-align: center; line-height: 1.6; }
-.export-options summary { color: #64748b; font-size: .8rem; cursor: pointer; }
-.extra-exports { justify-content: flex-start; margin: 18px 0 10px; }
-.extra-exports button, .skip-export button { padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 8px; color: #475569; background: #fff; cursor: pointer; font-size: .77rem; }
-.extra-exports i { margin-right: 6px; color: #818cf8; }
-.advanced-selection, .batch-controls, .skip-export { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
-.advanced-selection { border-top: 1px solid #f1f5f9; padding-top: 16px; }
-.batch-controls input[type=number] { width: 90px; }
-.skip-export { border-top: 1px solid #f1f5f9; padding-top: 16px; }
-.export-options .rs-muted { margin-top: 10px; font-size: .73rem; line-height: 1.7; }
-.export-record { display: grid; gap: 7px; padding: 14px 0; border-top: 1px solid #f1f5f9; font-size: .78rem; }
-.export-record .rs-section-title strong { color: #475569; font-size: .8rem; }
-.export-record p { color: #94a3b8; font-size: .73rem; }
-.export-record .rs-toolbar { gap: 10px; }
-.rs-head > span { margin-left: auto; }
-.block-card p { margin: 8px 0 0; font-size: .8rem; }
+.rescreen-export { display: flex; flex-direction: column; gap: 18px; padding: 24px; }
+.export-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.export-heading h3 { margin: 0; font-size: 1.05rem; color: #1e293b; }
+.export-heading p { margin: 5px 0 0; color: #94a3b8; font-size: .78rem; }
+.summary-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 16px 0; border-block: 1px solid #eef2f7; gap: 16px; }
+.summary-grid > div { display: flex; align-items: baseline; gap: 8px; }
+.summary-grid b { color: #334155; font-size: 1.3rem; }
+.summary-grid span { color: #64748b; font-size: .76rem; }
+.export-warning { margin: 0; color: #b45309; font-size: .78rem; }
+.export-selection { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: end; gap: 14px; }
+.export-selection label { display: flex; flex-direction: column; gap: 7px; color: #64748b; font-size: .76rem; }
+.export-selection select { width: 100%; min-width: 0; }
+.generate-export { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; min-height: 38px; border: none; border-radius: 9px; background: #6366f1; color: #fff; font-size: .8rem; cursor: pointer; }
+.generate-export:disabled { opacity: .45; cursor: not-allowed; }
+.export-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .75rem; color: #64748b; }
+.export-batch label { display: inline-flex; align-items: center; gap: 6px; }
+.export-batch input[type=number] { width: 76px; }
+.export-history { border-top: 1px solid #e2e8f0; padding-top: 18px; }
+.export-history h3 { margin: 0; color: #475569; font-size: .88rem; }
+.export-record { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid #f1f5f9; font-size: .78rem; }
+.export-record strong { font-size: .8rem; }
+.export-record p, .export-history > p { color: #94a3b8; font-size: .75rem; margin: 10px 0; }
+.export-skip { display: flex; align-items: center; gap: 12px; color: #94a3b8; font-size: .73rem; }
+.export-skip button { border: 0; padding: 0; background: none; color: #64748b; text-decoration: underline; cursor: pointer; }
+@media(max-width: 800px) { .export-selection { grid-template-columns: repeat(2,minmax(0,1fr)); } .summary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width: 480px) { .rescreen-export { padding: 16px; } .export-selection { grid-template-columns: 1fr; } }
+.export-heading-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 12px; background: linear-gradient(135deg,#6366f1,#8b5cf6); color: #fff; box-shadow: 0 5px 12px #6366f11a; }
+.export-heading-copy { flex: 1; min-width: 0; }
+.export-selection { padding: 16px; border-radius: 12px; background: #f8faff; }
+.export-selection select { min-height: 40px; padding: 9px 32px 9px 12px; border: 1px solid #dbe2f0; border-radius: 9px; background-color: #fff; color: #334155; font-size: .8rem; box-shadow: 0 1px 2px #0f172a03; }
+.export-selection select:focus-visible { outline: 3px solid #e0e7ff; border-color: #818cf8; }
+.generate-export { min-height: 40px; font-weight: 600; box-shadow: 0 4px 10px #6366f11a; }
+.generate-export:hover:not(:disabled) { background: #4f46e5; }
+.export-table-scroll { margin-top: 10px; overflow-x: auto; }
+.export-record-table { width: 100%; min-width: 740px; border-collapse: collapse; table-layout: auto; text-align: left; font-size: .76rem; }
+.export-record-table th { padding: 9px 12px; color: #94a3b8; background: #f8fafc; font-size: .72rem; font-weight: 500; white-space: nowrap; }
+.export-record-table td { padding: 11px 12px; border-bottom: 1px solid #eef2f7; vertical-align: middle; white-space: nowrap; color: #64748b; }
+.export-record-table tbody tr:hover { background: #fbfcff; }
+.export-record-title { color: #334155; font-weight: 600; }
+.record-range { margin-left: 8px; font-size: .7rem; color: #94a3b8; }
+.record-count { margin-left: 8px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.record-status.completed { color: #059669; }.record-status.failed { color: #dc2626; }.record-status.running { color: #6366f1; }
+.export-record-table progress { width: 55px; height: 4px; margin-left: 8px; accent-color: #6366f1; vertical-align: middle; }
+.record-version { padding: 4px 7px; background: #f1f5f9; border-radius: 6px; color: #94a3b8; font-size: .7rem; }.record-version.current { color: #6366f1; background: #eef2ff; }
+.record-time { font-size: .72rem; color: #94a3b8; }
+.export-actions-heading { text-align: center; }
+.record-actions { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.record-actions a, .record-actions button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: #64748b; font-size: .75rem; cursor: pointer; text-decoration: none; }
+.record-actions .record-download { color: #6366f1; font-weight: 600; }
+.record-actions :is(a,button):hover { color: #4f46e5; }
+.record-actions button:disabled { opacity: .4; cursor: not-allowed; }
 </style>

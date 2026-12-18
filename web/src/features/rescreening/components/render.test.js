@@ -66,6 +66,45 @@ function workspace() {
 const render = (component, ws, props = {}) =>
   renderToString(createSSRApp(component, props).provide('rescreen', ws))
 describe('rescreen component visibility and layout contracts', () => {
+  it('saves a note independently and immediately marks the literature row', async () => {
+    const ws = workspace()
+    ws.state.step = 5
+    ws.state.detail = { id: 12, input_version: 1, title: '备注文献', bibliography: {} }
+    ws.state.refs.items = [{ ...ws.state.detail, has_notes: false }]
+    ws.api.appendNote = vi.fn().mockResolvedValue({ id: 4, has_notes: true })
+    ws.api.saveReview = vi.fn()
+    ws.action = action => action()
+    ws.keyed = (_name, _payload, action) => action('note-key')
+    let bindings
+    const component = { ...RescreenReview, setup(props, context) {
+      bindings = RescreenReview.setup(props, context)
+      return bindings
+    } }
+    await render(component, ws)
+    bindings.note.value = '需要核对样本量'
+    await bindings.saveNote()
+    expect(ws.api.appendNote).toHaveBeenCalledWith(12, { input_version: 1, text: '需要核对样本量' }, 'note-key')
+    expect(ws.api.saveReview).not.toHaveBeenCalled()
+    expect(bindings.decision.value).toBe('')
+    expect(bindings.note.value).toBe('')
+    expect(ws.state.refs.items[0].has_notes).toBe(true)
+    expect(await render(RescreenReview, ws)).toContain('查看备注历史')
+  })
+  it('renders export history as one table row per record with the standard heading icon', async () => {
+    const ws = workspace()
+    ws.state.exports = { ...emptyPage(), total: 2, items: [
+      { id: 1, format: 'pdf', scope: 'included', mode: 'draft', status: 'completed', total_count: 3, processed_count: 3, current: true },
+      { id: 2, format: 'xlsx', scope: 'included', mode: 'draft', status: 'completed', total_count: 3, processed_count: 3 },
+    ] }
+    const html = await render(RescreenExport, ws)
+    expect(html).toContain('export-heading-icon')
+    expect(html).toContain('fas fa-file-export')
+    const body = html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/)[1]
+    expect(body.match(/<tr\b/g)).toHaveLength(2)
+    expect(body).toContain('PDF 全文包')
+    expect(body).toContain('Excel')
+    expect(body).toContain('当前版本')
+  })
   it('shows batch progress while keeping per-reference lookup details collapsed', async () => {
     const ws = workspace()
     ws.state.lookupId = 6
@@ -119,6 +158,13 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('dropzone--import')
     expect(html).toContain('导入记录与文件处理详情')
     expect(html).not.toContain('rs-upload-grid')
+  })
+  it('shows project-local import numbers without displaying database IDs', async () => {
+    const ws = workspace()
+    ws.state.imports.items = [{ id: 907, project_number: 2, source_type: 'bibliography', status: 'completed', accepted_count: 5 }]
+    const html = await render(RescreenUpload, ws)
+    expect(html).toContain('第 2 批')
+    expect(html).not.toContain('#907')
   })
   it('keeps selection actions in one toolbar even after selecting references', async () => {
     const ws = workspace()
@@ -337,16 +383,15 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('rs-review-inspector')
     expect(html).not.toContain('rs-review-grid')
   })
-  it('prioritizes three export actions and collapses advanced options', async () => {
+  it('uses one export panel with formats, scope and generated files together', async () => {
     const html = await render(RescreenExport, workspace())
     expect(html).toContain('summary-grid')
-    expect(html).toContain('export-actions')
-    expect(html).toContain('导出所有文献')
-    expect(html).toContain('导出纳入文献')
-    expect(html).toContain('导出排除文献')
-    expect(html).toMatch(/<details class="export-options"[^>]*>/)
-    expect(html).toContain('原始元数据 JSONL')
-    expect(html).not.toContain('export-card')
+    expect(html).toContain('export-selection')
+    expect(html).toContain('生成文件')
+    expect(html).toContain('全文 PDF 包（ZIP）')
+    expect(html).toContain('完整原始记录（JSONL）')
+    expect(html).not.toContain('export-options')
+    expect(html).not.toContain('history-card')
     expect(html.match(/aria-label="导出文件格式"/g)).toHaveLength(1)
     expect(html).toContain('分批导出')
     expect(html).not.toContain('导入质量评价')
@@ -404,6 +449,15 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('采纳到表单')
     expect(html).not.toContain('保存人工决定')
     expect(html).toContain('保存备注')
+    const modelDisclosure = html.match(/<details[^>]*class="rs-model-result"[^>]*>/)?.[0]
+    expect(modelDisclosure).toBeTruthy()
+    expect(modelDisclosure).not.toMatch(/\bopen(?:\s|=|>)/)
+    const modelSummary = html.match(/<summary class="model-result-summary"[^>]*>[\s\S]*?<\/summary>/)?.[0]
+    expect(modelSummary).toContain('flash')
+    expect(modelSummary).toContain('纳入')
+    expect(modelSummary).not.toContain('研究符合标准')
+    expect(modelSummary).not.toContain('原文证据')
+    expect(html).toMatch(/ai-result-heading[^>]*>[\s\S]*?AI 判断结果[\s\S]*?纳入[\s\S]*?<\/div>/)
     expect(html).toContain('研究符合标准')
     expect(html).toContain('查看 AI 证据')
     const disclosure = html.match(
@@ -413,7 +467,7 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(disclosure).not.toMatch(/\bopen(?:\s|=|>)/)
     expect(html).toContain('第 2 页')
   })
-  it('applies batch bounds only to the advanced export action and preserves the selected format', async () => {
+  it('submits selected format, scope and optional bounds through one export action', async () => {
     const ws = workspace()
     ws.state.info.counts.remaining = 0
     ws.state.info.fingerprint = 'current-version'
@@ -427,18 +481,20 @@ describe('rescreen component visibility and layout contracts', () => {
     } }
     await render(component, ws)
     bindings.format.value = 'ris'
-    bindings.batched.value = true
+    bindings.scope.value = 'included'
+    bindings.batched.value = false
     bindings.first.value = 51
     bindings.size.value = 20
-    await bindings.generateCard({ key: 'included' })
+    await bindings.generate()
     const commonPayload = ws.api.startExport.mock.calls[0][1]
     expect(commonPayload).toMatchObject({ format: 'ris', scope: 'included', mode: 'final' })
     expect(commonPayload).not.toHaveProperty('offset')
     expect(commonPayload).not.toHaveProperty('limit')
-    await bindings.generate({}, true)
+    bindings.batched.value = true
+    await bindings.generate()
     expect(ws.api.startExport.mock.calls[1][1]).toMatchObject({ offset: 50, limit: 20 })
     bindings.first.value = 0
-    await bindings.generate({}, true)
+    await bindings.generate()
     expect(ws.api.startExport).toHaveBeenCalledTimes(2)
   })
   it('exports expose a single format selector and draft restrictions', async () => {
@@ -493,6 +549,6 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('历史版本')
     expect(html).toContain('文件已清理，请重新生成')
     expect(html).not.toContain('https://untrusted.example')
-    expect(html).toContain('当前版本已完成导出')
+    expect(html).toContain('本版本已完成导出')
   })
 })

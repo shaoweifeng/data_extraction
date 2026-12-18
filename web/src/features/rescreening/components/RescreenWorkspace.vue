@@ -44,19 +44,19 @@
             class="rs-workspace-body"
             :class="{ 'rescreen-review-mode': ws.state.step === 5 }"
           >
-            <div v-if="ws.state.error" class="rs-alert danger" role="alert">
+            <div v-if="ws.state.error && ws.state.step !== 1" class="rs-alert danger" role="alert">
               {{ ws.state.error
               }}<button aria-label="关闭错误提示" @click="ws.state.error = ''">
                 ×
               </button>
             </div>
-            <div v-if="ws.state.notice" class="rs-alert success" role="status">
+            <div v-if="ws.state.notice && ws.state.step !== 1" class="rs-alert success" role="status">
               {{ ws.state.notice
               }}<button aria-label="关闭提示" @click="ws.clearNotice()">
                 ×
               </button>
             </div>
-            <div v-if="ws.state.info.busy" class="rs-alert">
+            <div v-if="ws.state.info.busy && ws.state.step !== 1 && ws.state.step !== 4" class="rs-alert">
               后台有复筛任务正在处理，状态会自动更新。审核和输入变更暂时锁定，但可以查看文献与已有结果。
             </div>
             <component

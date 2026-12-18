@@ -51,6 +51,30 @@ class RescreeningTests(TestCase):
     def finish_task(self, batch):
         Task.objects.filter(pk=batch.task_id).update(status='completed')
 
+    def test_import_batch_numbers_are_project_local_and_consistent_across_pages_and_detail(self):
+        another = Project.objects.create(name='Another project', owner=self.user)
+        def batch(project, key):
+            corpus, _ = RescreenCorpus.objects.get_or_create(project=project)
+            return RescreenImportBatch.objects.create(project=project, corpus=corpus,
+                source_type='bibliography', status='completed', base_revision=0, target_revision=1,
+                idempotency_key=key, request_hash=key, limits_snapshot={}, created_by=self.user)
+        first = batch(self.project, 'first')
+        foreign = batch(another, 'foreign')
+        second = batch(self.project, 'second')
+        first_page = self.client.get('/api/rescreening/imports/', {'project_id': self.project.pk, 'page_size': 1}).data['data']
+        second_page = self.client.get('/api/rescreening/imports/', {'project_id': self.project.pk, 'page_size': 1, 'page': 2}).data['data']
+        self.assertEqual(first_page['items'][0]['id'], second.pk)
+        self.assertEqual(first_page['items'][0]['project_number'], 2)
+        self.assertEqual(second_page['items'][0]['id'], first.pk)
+        self.assertEqual(second_page['items'][0]['project_number'], 1)
+        detail = self.client.get(f'/api/rescreening/imports/{second.pk}/').data['data']
+        self.assertEqual(detail['project_number'], 2)
+        other_page = self.client.get('/api/rescreening/imports/', {'project_id': another.pk}).data['data']
+        self.assertEqual(other_page['items'][0]['id'], foreign.pk)
+        self.assertEqual(other_page['items'][0]['project_number'], 1)
+        from core.rescreening.api.import_views import _batch
+        self.assertEqual(_batch(second, self.user)['project_number'], 2)
+
     def test_shared_mapping_round_trip_all_fields(self):
         record = dict(title='完整题名', abstract='摘要', authors=['甲', '乙'], keywords=['词'],
             year='2026', date='2026-10', reference_type='Journal Article', page='1-8',

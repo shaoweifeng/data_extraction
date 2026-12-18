@@ -141,3 +141,22 @@ def history(request, reference_id):
     return Response({'ok': True, 'data': paginated(events, request, lambda row: {
         'id': row.pk, 'version': row.version, 'payload': row.payload, 'created_at': row.created_at,
         'author': row.created_by.username if row.created_by else ''})})
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@boundary
+def notes(request, reference_id):
+    ref = visible(RescreenReference.objects.active().select_related('project'), request.user).get(pk=reference_id)
+    if request.method == 'POST':
+        from core.rescreening.api.import_views import _key, _accepting_work
+        _accepting_work()
+        note = service.append_note(project=ref.project, user=request.user, reference_id=ref.pk,
+            input_version=integer(request.data.get('input_version'), 'input_version'),
+            text=request.data.get('text'), request_key=_key(request))
+        return Response({'ok': True, 'data': {'id': note.pk, 'has_notes': True}}, status=201)
+    queryset = ref.notes.select_related('created_by').order_by('-created_at', '-pk')
+    return Response({'ok': True, 'data': paginated(queryset, request, lambda note: {
+        'id': note.pk, 'text': note.text, 'author': note.created_by.username if note.created_by else '原用户已删除',
+        'created_at': note.created_at, 'input_version': note.input_version,
+    })})

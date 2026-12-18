@@ -27,9 +27,10 @@ class ServiceContactApiTests(TestCase):
         self.user = User.objects.create_user('contact-user', password='pw')
         self.client = Client()
 
-    def test_contact_requires_authentication(self):
+    def test_homepage_contact_is_available_without_login(self):
         response = self.client.get('/api/billing/service-contact/')
-        self.assertIn(response.status_code, {401, 403})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['configured'])
 
     def test_disabled_contact_does_not_leak_fields(self):
         ServiceContactSetting.objects.create(
@@ -37,8 +38,6 @@ class ServiceContactApiTests(TestCase):
             wechat_id='should-not-leak',
             contact_email='private@example.com',
         )
-        self.client.force_login(self.user)
-
         response = self.client.get('/api/billing/service-contact/')
 
         self.assertEqual(response.status_code, 200)
@@ -83,10 +82,13 @@ class ServiceContactApiTests(TestCase):
         self.assertTrue(payload['enabled'])
         self.assertTrue(payload['configured'])
         self.assertEqual(payload['wechat_id'], 'metaflow-test')
+        self.assertEqual(payload['contact_email'], 'service@example.com')
         self.assertFalse(payload['qr_available'])
         self.assertNotIn('updated_by', payload)
+        self.assertEqual(set(payload), {'enabled', 'configured', 'display_name', 'wechat_id',
+            'contact_email', 'service_hours', 'description', 'security_notice', 'qr_available', 'qr_url'})
 
-    def test_qr_is_served_only_to_authenticated_users(self):
+    def test_enabled_public_qr_works_for_homepage_visitors(self):
         with tempfile.TemporaryDirectory() as directory:
             old_location = service_contact_storage._location
             service_contact_storage._location = directory
@@ -97,13 +99,21 @@ class ServiceContactApiTests(TestCase):
                 setting.wechat_qr.save('contact.png', ContentFile(_image_bytes(), name='contact.png'))
 
                 anonymous = self.client.get('/api/billing/service-contact/qr/')
-                self.assertIn(anonymous.status_code, {401, 403})
+                self.assertEqual(anonymous.status_code, 200)
+                self.assertEqual(anonymous['Content-Type'], 'image/png')
+                anonymous.close()
 
                 self.client.force_login(self.user)
                 response = self.client.get('/api/billing/service-contact/qr/')
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
                 self.assertTrue(response['Cache-Control'].startswith('private'))
+                response.close()
+                setting.enabled = False
+                setting.save(update_fields=['enabled'])
+                self.assertEqual(self.client.get('/api/billing/service-contact/qr/').status_code, 404)
+                self.client.logout()
+                self.assertEqual(self.client.get('/api/billing/service-contact/qr/').status_code, 404)
             finally:
                 service_contact_storage._location = old_location
                 service_contact_storage.__dict__.pop('location', None)

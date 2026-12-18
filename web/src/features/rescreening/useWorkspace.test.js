@@ -23,6 +23,57 @@ function fakeApi() {
 afterEach(() => vi.useRealTimers())
 
 describe('rescreen workspace controller', () => {
+  it('tracks transfer separately from bibliography processing and stops only after completion', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api), request = deferred()
+    api.upload = vi.fn(() => request.promise)
+    await ws.initialize(1)
+    const pending = ws.upload([{ name: 'study.ris', size: 1024, lastModified: 1 }], false, true)
+    expect(ws.state.uploadSession.phase).toBe('transferring')
+    api.upload.mock.calls[0][5](45)
+    expect(ws.state.uploadProgress).toBe(45)
+    request.resolve({ id: 9, status: 'uploaded' })
+    await pending
+    expect(ws.state.uploadProgress).toBe(100)
+    expect(ws.state.uploadSession.phase).toBe('processing')
+    expect(ws.state.notice).toBe('')
+    api.importDetail.mockResolvedValue({ id: 9, status: 'completed', accepted_count: 120 })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.uploadSession.phase).toBe('completed')
+    expect(ws.state.uploadSession.message).toContain('120')
+    expect(vi.getTimerCount()).toBe(0)
+    ws.dispose()
+  })
+
+  it('keeps accepted PDF uploads processing through refresh failure and counts ready and rejected files', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(), ws = createRescreenWorkspace(api)
+    await ws.initialize(1)
+    api.upload = vi.fn(async () => ({ assets: [{ id: 1, status: 'pending' }, { id: 2, status: 'pending' }] }))
+    api.assets.mockRejectedValueOnce(new Error('暂时读取失败'))
+    await ws.upload([{ name: 'one.pdf', size: 100 }, { name: 'two.pdf', size: 100 }], true, true)
+    expect(ws.state.uploadSession.phase).toBe('processing')
+    api.assets.mockResolvedValue({ ...emptyPage(), items: [{ id: 1, status: 'ready' }, { id: 2, status: 'rejected' }] })
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(ws.state.uploadSession.phase).toBe('failed')
+    expect(ws.state.uploadSession.message).toContain('已处理 2 / 2')
+    expect(ws.state.uploadSession.message).toContain('1 个未通过')
+    ws.dispose()
+  })
+
+  it('discards a late upload response after switching projects', async () => {
+    const api = fakeApi(), ws = createRescreenWorkspace(api), request = deferred()
+    api.upload = vi.fn(() => request.promise)
+    await ws.initialize(1)
+    const pending = ws.upload([{ name: 'study.ris', size: 10 }], false, true)
+    await ws.initialize(2)
+    request.resolve({ id: 9, status: 'uploaded' })
+    await pending
+    expect(ws.state.projectId).toBe(2)
+    expect(ws.state.uploadSession).toBeNull()
+    expect(ws.state.uploadProgress).toBeNull()
+    ws.dispose()
+  })
   it('selects and deselects all matching identifiers beyond the lookup and page limits', async () => {
     const api = fakeApi(), ws = createRescreenWorkspace(api)
     api.referenceIds = vi.fn(async () => Array.from({ length: 553 }, (_, i) => i + 1))

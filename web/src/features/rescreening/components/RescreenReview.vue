@@ -2,15 +2,21 @@
   <div class="step-review rescreen-review">
     <div class="review-body">
       <div class="list-panel">
-        <form class="search-box" @submit.prevent="search">
-          <i class="fas fa-search"></i><input
+        <form
+          class="search-box"
+          @submit.prevent="search"
+        >
+          <i class="fas fa-search" /><input
             v-model="query"
             type="search"
             maxlength="200"
             placeholder="搜索标题或 DOI…"
             aria-label="搜索待审文献"
-          /><button type="submit" aria-label="搜索">
-            <i class="fas fa-arrow-right"></i>
+          ><button
+            type="submit"
+            aria-label="搜索"
+          >
+            <i class="fas fa-arrow-right" />
           </button>
         </form>
         <div class="tab-bar">
@@ -25,36 +31,64 @@
           </button>
         </div>
         <div class="ref-list">
-          <button
+          <div
             v-for="(row, index) in ws.state.refs.items"
             :key="row.id"
             class="ref-item"
+            role="button"
+            tabindex="0"
             :class="{
               selected: ws.state.detail?.id === row.id,
               override: row.review_valid,
             }"
             @click="open(row)"
+            @keydown.enter.self.prevent="open(row)"
+            @keydown.space.self.prevent="open(row)"
           >
             <span class="ref-num">{{
               (ws.state.refs.page - 1) * ws.state.refs.page_size + index + 1
             }}</span>
-            <span class="ref-main"><span class="ref-title" :title="row.title">{{ row.title }}</span><span class="ref-sub"><span>{{ row.publication_year || '未知年份' }}</span><span class="ref-journal">{{
+            <span class="ref-main"><span
+              class="ref-title"
+              :title="row.title"
+            >{{ row.title }}</span><span class="ref-sub"><span>{{ row.publication_year || '未知年份' }}</span><span class="ref-journal">{{
               row.journal || '未知期刊'
             }}</span></span></span>
-            <span class="ref-status"><span v-if="row.needs_reconfirmation" class="badge conflict">重确认</span><span
-              v-else-if="row.decision"
-              class="badge human"
-              :class="row.decision"
-            >{{ decisionLabel(row.decision) }}</span><span
-              v-else-if="row.suggestion === 'conflict'"
-              class="badge conflict"
-            >分歧</span><span
-              v-else-if="row.suggestion"
-              class="badge ai"
-              :class="row.suggestion"
-            >AI · {{ decisionLabel(row.suggestion) }}</span><span v-else class="badge pending">待审</span></span>
-          </button>
-          <p v-if="!ws.state.refs.items.length" class="list-empty">
+            <span class="ref-status"><span
+                                       v-if="row.needs_reconfirmation"
+                                       class="badge conflict"
+                                     >重确认</span><span
+                                       v-else-if="row.decision"
+                                       class="badge human"
+                                       :class="row.decision"
+                                     >{{ decisionLabel(row.decision) }}</span><span
+                v-else-if="row.suggestion === 'conflict'"
+                class="badge conflict"
+              >分歧</span><span
+                v-else-if="row.suggestion"
+                class="badge ai"
+                :class="row.suggestion"
+              >AI · {{ decisionLabel(row.suggestion) }}</span><span
+                v-else
+                class="badge pending"
+              >待审</span>
+              <button
+                v-if="row.has_notes"
+                type="button"
+                class="ref-note-button"
+                aria-label="查看备注历史"
+                title="查看备注历史"
+                @click.stop="openNotes(row)"
+                @keydown.stop
+              >
+                <i class="fas fa-sticky-note" />
+              </button>
+            </span>
+          </div>
+          <p
+            v-if="!ws.state.refs.items.length"
+            class="list-empty"
+          >
             没有符合条件的文献
           </p>
         </div>
@@ -75,54 +109,90 @@
           </button>
         </div>
       </div>
-      <div v-if="ws.state.detail" class="detail-panel">
+      <div
+        v-if="ws.state.detail"
+        class="detail-panel"
+      >
         <div class="detail-meta">
           <div class="title-row">
-            <h3 class="detail-title">{{ ws.state.detail.title }}</h3>
+            <h3 class="detail-title">
+              {{ ws.state.detail.title }}
+            </h3>
             <span
               class="fulltext-badge"
               :class="pdfUrl ? 'bound' : 'unbound'"
             >{{ fulltextLabel(ws.state.detail.fulltext_status) }}</span>
           </div>
           <div class="detail-info-row">
-            <span class="info-chip"><i class="fas fa-user"></i>{{
+            <span class="info-chip"><i class="fas fa-user" />{{
               ws.state.detail.bibliography.authors?.join('，') || '作者未提供'
-            }}</span><span class="info-chip"><i class="fas fa-calendar"></i>{{ ws.state.detail.publication_year || '年份未提供' }}</span><span class="info-chip"><i class="fas fa-book"></i>{{ ws.state.detail.bibliography.journal || '期刊未提供' }}</span><span v-if="ws.state.detail.doi" class="info-chip"><i class="fas fa-fingerprint"></i>{{ ws.state.detail.doi }}</span>
+            }}</span><span class="info-chip"><i class="fas fa-calendar" />{{ ws.state.detail.publication_year || '年份未提供' }}</span><span class="info-chip"><i class="fas fa-book" />{{ ws.state.detail.bibliography.journal || '期刊未提供' }}</span><span
+              v-if="ws.state.detail.doi"
+              class="info-chip"
+            ><i class="fas fa-fingerprint" />{{ ws.state.detail.doi }}</span>
           </div>
         </div>
         <div class="review-reading-grid">
           <div class="abstract-box">
             <div class="abstract-box-header">
-              <span class="section-label"><i class="fas fa-file-pdf"></i>PDF 全文</span>
+              <span class="section-label"><i class="fas fa-file-pdf" />PDF 全文</span>
               <div class="pdf-actions">
-                <button :disabled="ws.state.working" @click="reload">
-                  <i class="fas fa-sync-alt"></i>刷新
+                <button
+                  :disabled="ws.state.working"
+                  @click="reload"
+                >
+                  <i class="fas fa-sync-alt" />刷新
                 </button><a
                   :href="`/workspace/${ws.state.projectId}?stage=SCREEN_2&rescreen_step=2`"
-                >查看 / 更改全文</a><a v-if="pdfUrl" :href="pdfUrl" target="_blank" rel="noopener">新窗口打开</a>
+                >查看 / 更改全文</a><a
+                  v-if="pdfUrl"
+                  :href="pdfUrl"
+                  target="_blank"
+                  rel="noopener"
+                >新窗口打开</a>
               </div>
             </div>
-            <div v-if="pdfUrl" class="abstract-box-body pdf-body">
-              <RescreenPdf :url="ws.state.detail.pdf_url" :page="page" />
+            <div
+              v-if="pdfUrl"
+              class="abstract-box-body pdf-body"
+            >
+              <RescreenPdf
+                :url="ws.state.detail.pdf_url"
+                :page="page"
+              />
             </div>
-            <div v-else class="fulltext-empty">
-              <i class="fas fa-file-pdf"></i><strong>{{ ws.state.detail.asset_id ? '全文暂不可读' : '没有绑定全文' }}</strong><span>返回“全文查找绑定”上传或绑定
+            <div
+              v-else
+              class="fulltext-empty"
+            >
+              <i class="fas fa-file-pdf" /><strong>{{ ws.state.detail.asset_id ? '全文暂不可读' : '没有绑定全文' }}</strong><span>返回“全文查找绑定”上传或绑定
                 PDF；确实无法获取时，可标记“全文未获取”。</span>
-              <a class="fulltext-upload-link" :href="`/workspace/${ws.state.projectId}?stage=SCREEN_2&rescreen_step=2`">上传 / 绑定全文</a>
+              <a
+                class="fulltext-upload-link"
+                :href="`/workspace/${ws.state.projectId}?stage=SCREEN_2&rescreen_step=2`"
+              >上传 / 绑定全文</a>
             </div>
           </div>
-          <section class="detail-ai" aria-label="AI 判断与审核历史">
+          <section
+            class="detail-ai"
+            aria-label="AI 判断与审核历史"
+          >
             <div class="ai-review-content">
-              <h4 class="ai-section-heading">AI 判断结果</h4>
+              <div class="ai-result-heading">
+                <h4 class="ai-section-heading">
+                  AI 判断结果
+                </h4><span
+                  v-if="ws.state.aiDetail?.consensus"
+                  class="badge ai"
+                  :class="ws.state.aiDetail.consensus"
+                >{{ decisionLabel(ws.state.aiDetail.consensus) }}</span>
+              </div>
               <div
                 v-if="ws.state.detail.needs_reconfirmation"
                 class="conflict-banner"
               >
-                <i class="fas fa-exclamation-triangle"></i>输入、标准或 AI
+                <i class="fas fa-exclamation-triangle" />输入、标准或 AI
                 建议已更新，原决定保留，需要重新确认。
-              </div>
-              <div class="ai-result-row">
-                <span class="badge ai" :class="ws.state.aiDetail?.consensus">AI：{{ decisionLabel(ws.state.aiDetail?.consensus) }}</span>
               </div>
               <RescreenEvidence
                 :key="ws.state.detail.id"
@@ -142,7 +212,10 @@
                   <p v-if="event.payload.exclusion_reason">
                     {{ event.payload.exclusion_reason }}
                   </p>
-                  <p v-if="event.payload.note" class="rs-wrap">
+                  <p
+                    v-if="event.payload.note"
+                    class="rs-wrap"
+                  >
                     {{ event.payload.note }}
                   </p>
                 </article>
@@ -170,12 +243,15 @@
                     "
                     @click="chooseDecision(choice.value)"
                   >
-                    <i :class="choice.icon"></i>{{ choice.text }}
+                    <i :class="choice.icon" />{{ choice.text }}
                   </button>
                 </div>
               </div>
               <div class="note-wrap">
-                <label class="reason-wrap-label" for="rescreen-review-note"><i class="fas fa-sticky-note"></i>备注（可选）<small
+                <label
+                  class="reason-wrap-label"
+                  for="rescreen-review-note"
+                ><i class="fas fa-sticky-note" />备注<span class="note-input-hint">（可选，按回车保存）</span><small
                   v-if="dirty"
                   class="rs-warning"
                 >
@@ -186,23 +262,24 @@
                     v-model="note"
                     maxlength="4000"
                     rows="1"
-                    placeholder="添加人工备注…"
+                    placeholder="添加备注…"
                     :disabled="blocked"
-                    @keydown.enter.exact.prevent="note.trim() && decision && save()"
+                    @keydown.enter.exact.prevent="note.trim() && saveNote()"
                   /><button
                     class="note-save-btn"
                     aria-label="保存备注"
                     :disabled="
-                      blocked ||
-                        !decision ||
-                        (decision === 'excluded' && !reason.trim())
+                      blocked || !note.trim()
                     "
-                    @click="save"
+                    @click="saveNote"
                   >
-                    <i class="fas fa-save"></i>
+                    <i class="fas fa-save" />
                   </button>
                 </div>
-                <small v-if="ws.state.info.busy" class="rs-warning">后台任务处理期间暂不能修改审核。</small>
+                <small
+                  v-if="ws.state.info.busy"
+                  class="rs-warning"
+                >后台任务处理期间暂不能修改审核。</small>
               </div>
             </div>
           </section>
@@ -216,17 +293,19 @@
             @keydown.esc="reasonPanelOpen = false"
           >
             <div class="reason-panel-header">
-              <span><i class="fas fa-ban"></i>排除理由</span><button
+              <span><i class="fas fa-ban" />排除理由</span><button
                 class="reason-panel-close"
                 aria-label="关闭排除理由"
                 @click="reasonPanelOpen = false"
               >
-                <i class="fas fa-times"></i>
+                <i class="fas fa-times" />
               </button>
             </div>
             <div class="reason-panel-body">
               <div class="reason-criteria-list">
-                <div class="reason-criteria-label">快速选择排除标准：</div>
+                <div class="reason-criteria-label">
+                  快速选择排除标准：
+                </div>
                 <button
                   v-for="(criterion, index) in ws.state.info.configuration
                     .criteria"
@@ -238,7 +317,9 @@
                   <span class="rci-num">{{ index + 1 }}</span><span class="rci-text">{{ criterion.text }}</span>
                 </button>
               </div>
-              <div class="reason-panel-divider">或自定义理由</div>
+              <div class="reason-panel-divider">
+                或自定义理由
+              </div>
               <textarea
                 v-model="reason"
                 class="reason-textarea"
@@ -258,19 +339,47 @@
                   :disabled="blocked || !reason.trim()"
                   @click="confirmExclude"
                 >
-                  <i class="fas fa-check"></i>确认排除
+                  <i class="fas fa-check" />确认排除
                 </button>
               </div>
             </div>
           </div>
         </transition>
       </div>
-      <div v-else class="detail-panel">
+      <div
+        v-else
+        class="detail-panel"
+      >
         <div class="detail-empty">
-          <i class="fas fa-file-alt"></i><span>请选择一篇文献</span>
+          <i class="fas fa-file-alt" /><span>请选择一篇文献</span>
         </div>
       </div>
     </div>
+    <RescreenDialog
+      :open="notesOpen"
+      class="review-notes-dialog"
+      title="备注历史"
+      icon="fas fa-sticky-note"
+      @close="closeNotes"
+    >
+      <div v-if="notesLoading" class="notes-loading"><i class="fas fa-spinner fa-spin" />加载中…</div>
+      <div v-else-if="!notesPage.total" class="notes-empty"><i class="fas fa-comment-slash" /><span>暂无备注记录</span></div>
+      <div v-else class="notes-list">
+        <div class="notes-list-summary"><span>历史记录</span><span>{{ notesPage.total }} 条</span></div>
+        <article v-for="entry in notesPage.items" :key="entry.id" class="note-history-item">
+          <span class="note-history-avatar" aria-hidden="true"><i class="fas fa-user" /></span>
+          <div class="note-history-main">
+            <div class="note-history-meta"><span class="note-history-user">{{ entry.author || '未知用户' }}</span><time class="note-history-time" :datetime="entry.created_at">{{ formatNoteTime(entry.created_at) }}</time></div>
+            <div class="note-history-content">{{ entry.text }}</div>
+          </div>
+        </article>
+      </div>
+      <div v-if="notesPage.pages > 1" class="notes-pagination">
+        <button type="button" :disabled="notesLoading || notesPage.page <= 1" aria-label="上一页备注" @click="loadNotes(notesPage.page - 1)"><i class="fas fa-chevron-left" /></button>
+        <span>{{ notesPage.page }} / {{ notesPage.pages }}</span>
+        <button type="button" :disabled="notesLoading || notesPage.page >= notesPage.pages" aria-label="下一页备注" @click="loadNotes(notesPage.page + 1)"><i class="fas fa-chevron-right" /></button>
+      </div>
+    </RescreenDialog>
   </div>
 </template>
 <script setup>
@@ -279,6 +388,8 @@ import { decisionLabel, fulltextLabel, safePdfUrl } from '../state'
 import RescreenPagination from './RescreenPagination.vue'
 import RescreenEvidence from './RescreenEvidence.vue'
 import RescreenPdf from './RescreenPdf.vue'
+import RescreenDialog from './RescreenDialog.vue'
+import { emptyPage } from '../state'
 const ws = inject('rescreen')
 const query = ref(ws.state.filters.q)
 const status = ref(ws.state.filters.status)
@@ -308,7 +419,7 @@ watch(
     if (!detail) return
     decision.value = detail.review?.decision || ''
     reason.value = detail.review?.exclusion_reason || ''
-    note.value = detail.review?.note || ''
+    note.value = ''
     reasonPanelOpen.value = false
     page.value = 1
     original.value = fingerprint.value
@@ -341,6 +452,7 @@ async function search() {
 async function save() {
   const detail = ws.state.detail
   if (!detail || blocked.value) return null
+  if (note.value.trim() && !await saveNote()) return null
   const payload = {
     input_version: detail.input_version,
     expected_version: detail.review_version,
@@ -349,7 +461,7 @@ async function save() {
     suggestion_revision: detail.suggestion_revision,
     decision: decision.value,
     exclusion_reason: decision.value === 'excluded' ? reason.value : '',
-    note: note.value,
+
   }
   const result = await ws.action(
     () => ws.api.saveReview(detail.id, payload),
@@ -359,6 +471,47 @@ async function save() {
     ws.state.detail = result
   return result
 }
+async function saveNote() {
+  const detail = ws.state.detail
+  if (!detail || blocked.value || !note.value.trim()) return null
+  const payload = { input_version: detail.input_version, text: note.value.trim() }
+  const result = await ws.action(() => ws.keyed('reference-note', [detail.id, payload], key => ws.api.appendNote(detail.id, payload, key)), '备注已保存。', false)
+  if (result) {
+    const row = ws.state.refs.items.find(row => row.id === detail.id)
+    if (row) row.has_notes = true
+    if (ws.state.detail?.id === detail.id) { ws.state.detail.has_notes = true; note.value = '' }
+  }
+  return result
+}
+const notesOpen = ref(false)
+const notesTarget = ref(null)
+const notesPage = ref(emptyPage())
+const notesLoading = ref(false)
+let notesEpoch = 0
+async function openNotes(row) {
+  notesTarget.value = row
+  notesPage.value = emptyPage()
+  notesOpen.value = true
+  await loadNotes(1)
+}
+async function loadNotes(page = 1, size = 20) {
+  const epoch = ++notesEpoch
+  const id = notesTarget.value?.id
+  notesLoading.value = true
+  const result = await ws.read(() => ws.api.notes(id, { page, page_size: size }))
+  if (epoch !== notesEpoch || !notesOpen.value) return
+  if (result) notesPage.value = result
+  notesLoading.value = false
+}
+function closeNotes() { notesEpoch++; notesOpen.value = false }
+function formatNoteTime(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = number => String(number).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 function showEvidence(value) {
   page.value = value
 }
@@ -969,27 +1122,22 @@ watch(() => ws.state.refs, (value) => {
 }
 .note-input-row textarea {
   flex: 1;
-  min-height: 34px;
-  max-height: 68px;
-  resize: vertical;
-  border: 1px solid #e2e8f0;
-  border-radius: 7px;
-  padding: 0.42rem 0.55rem;
-  font-size: 0.78rem;
+  border: 1px solid #e2e8f0; border-radius: 6px; padding: .4rem .5rem;
+  font-size: .81rem; color: #334155; resize: none; outline: none; box-sizing: border-box;
+  background: #fafafa;
 }
+.note-input-row textarea:focus { border-color: #6366f1; background: #fff; }
 .note-save-btn {
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: 7px;
-  background: #eef2ff;
-  color: #6366f1;
-  cursor: pointer;
+  flex-shrink: 0;
+  width: 32px; height: 32px;
+  border-radius: 6px; border: 1px solid #6366f1;
+  background: #eef2ff; color: #6366f1; font-size: .82rem; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all .15s; margin-top: 1px;
 }
-.note-save-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+.note-save-btn:hover:not(:disabled) { background: #6366f1; color: #fff; }
+.note-save-btn:disabled { opacity: .5; cursor: not-allowed; }
+
 .reason-side-panel {
   position: absolute;
   top: 0;
@@ -1342,5 +1490,106 @@ watch(() => ws.state.refs, (value) => {
   .action-row {
     flex-wrap: wrap;
   }
+}
+.ai-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.ai-result-heading .ai-section-heading { margin: 0; }
+.ai-result-heading .badge { flex: none; }
+.ref-status { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ref-note-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; flex-shrink: 0;
+  border-radius: 4px; background: #fffbeb; border: 1px solid #fcd34d;
+  color: #d97706; font-size: .62rem; cursor: pointer; transition: all .12s;
+}
+.ref-note-button:hover { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+.note-input-hint { margin-left: 4px; color: #94a3b8; font-size: .72rem; font-weight: 400; }
+.note-wrap .reason-wrap-label > i { margin-right: 4px; color: #9ca3af; }
+.review-notes-dialog { width: min(620px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 64px)); }
+.review-notes-dialog :deep(header) { gap: 16px; padding: 16px 18px; background: #fff; }
+.review-notes-dialog :deep(.dialog-icon) { width: 36px; height: 36px; border-radius: 10px; background: #fffbeb; border: 1px solid #fde68a; color: #d97706; font-size: .9rem; }
+.review-notes-dialog :deep(h3) { color: #172033; font-size: .94rem; font-weight: 700; line-height: 1.25; }
+.review-notes-dialog :deep(header button) { width: 32px; height: 32px; flex: 0 0 32px; padding: 0; border-radius: 8px; }
+.review-notes-dialog :deep(.dialog-body) { padding: 14px 18px 18px; background: #f8fafc; }
+.notes-loading {
+  text-align: center; padding: 2rem 1.5rem;
+  color: #94a3b8; font-size: .82rem;
+}
+.notes-empty {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: .5rem;
+  padding: 2rem; color: #cbd5e1; font-size: .82rem;
+}
+.notes-empty i { font-size: 1.6rem; }
+.notes-list { display: flex; flex-direction: column; gap: 10px; }
+.notes-list-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 2px;
+  color: #94a3b8;
+  font-size: .72rem;
+  font-weight: 600;
+}
+.note-history-item {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-left: 3px solid #fbbf24;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .03);
+}
+.note-history-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: .72rem;
+}
+.note-history-main {
+  min-width: 0;
+}
+.note-history-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  min-height: 20px;
+  margin-bottom: 5px;
+}
+.note-history-user {
+  overflow: hidden;
+  color: #334155;
+  font-size: .78rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-history-time {
+  flex-shrink: 0;
+  color: #94a3b8;
+  font-size: .7rem;
+  font-variant-numeric: tabular-nums;
+}
+.note-history-content {
+  color: #334155;
+  font-size: .82rem;
+  line-height: 1.65;
+  white-space: pre-wrap; word-break: break-word;
+}
+
+
+.notes-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; padding-top: 14px; font-size: .72rem; color: #94a3b8; }
+.notes-pagination button { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; color: #64748b; cursor: pointer; }
+.notes-pagination button:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 560px) {
+  .review-notes-dialog { width: calc(100vw - 20px); max-height: calc(100vh - 32px); }
+  .review-notes-dialog :deep(header) { padding: 13px 14px; }
+  .review-notes-dialog :deep(.dialog-body) { padding: 12px; }
+  .note-history-meta { align-items: flex-start; flex-direction: column; gap: 1px; }
 }
 </style>

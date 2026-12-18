@@ -4,7 +4,7 @@ from django.conf import settings
 from django.http import Http404
 from django.urls import reverse
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from core.models import ServiceContactSetting
@@ -28,9 +28,9 @@ def _active_setting():
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def service_contact(request):
-    """Return only the contact fields intentionally exposed to signed-in users."""
+    """Return only the public service contact fields used on the homepage."""
     if not settings.SERVICE_CONTACT_ENABLED:
         return Response({'enabled': False})
 
@@ -56,9 +56,9 @@ def service_contact(request):
 
 
 @api_view(['GET', 'HEAD'])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def service_contact_qr(request):
-    """Stream the private QR image after session authentication."""
+    """Stream only the enabled public service QR; never expose storage paths."""
     if not settings.SERVICE_CONTACT_ENABLED:
         raise Http404
     contact = _active_setting()

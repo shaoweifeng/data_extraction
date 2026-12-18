@@ -2,6 +2,7 @@
 from uuid import uuid4
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.db.models import F, Q
 
 from .storage import PrivateRescreenStorage, rescreen_upload_path, PrivateRescreenExportStorage, rescreen_export_path
@@ -367,6 +368,23 @@ class RescreenReview(models.Model):
         verbose_name = '复筛人工审核'
         verbose_name_plural = verbose_name
         constraints = [models.UniqueConstraint(fields=['reference', 'input_version'], name='rs_review_input_unique')]
+
+
+class RescreenReferenceNote(models.Model):
+    reference = models.ForeignKey(RescreenReference, on_delete=models.CASCADE, related_name='notes', verbose_name='复筛文献')
+    input_version = models.PositiveBigIntegerField(verbose_name='文献版本')
+    text = models.TextField(verbose_name='备注')
+    request_key = models.CharField(max_length=128, verbose_name='请求幂等键')
+    storage_bytes = models.PositiveIntegerField(default=0, verbose_name='备注字节数')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', verbose_name='创建人')
+    created_at = models.DateTimeField(default=timezone.now, verbose_name='创建时间')
+
+    class Meta:
+        app_label = 'core'
+        db_table = 'plat_rescreen_reference_note'
+        verbose_name = '复筛文献备注'
+        verbose_name_plural = verbose_name
+        constraints = [models.UniqueConstraint(fields=['reference', 'request_key'], name='rs_note_request_unique')]
 
 
 class RescreenReviewEvent(models.Model):

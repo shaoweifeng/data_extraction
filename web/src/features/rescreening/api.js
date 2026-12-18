@@ -48,6 +48,7 @@ export const assets = (projectId, params = {}) =>
       params: { project_id: projectId, ...params },
     }),
   )
+export const assetDetail = id => read(http.get(`/fulltext/assets/${id}/`))
 export const assetAction = (id, action) =>
   read(http.post(`/fulltext/assets/${id}/${action}/`, {}))
 export const binding = (id, payload) =>
@@ -74,6 +75,8 @@ export const runItems = (id, params = {}) => get(`ai/runs/${id}/items/`, params)
 export const runAction = (id, action, payload = {}) =>
   post(`ai/runs/${id}/${action}/`, payload)
 export const item = (id) => get(`ai/items/${id}/`)
+export const notes = (id, params = {}) => get(`references/${id}/notes/`, params)
+export const appendNote = (id, payload, key) => post(`references/${id}/notes/`, payload, key)
 export const review = (id) => get(`references/${id}/review/`)
 export const saveReview = (id, payload) =>
   post(`references/${id}/review/`, payload)
