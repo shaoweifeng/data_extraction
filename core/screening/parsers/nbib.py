@@ -41,17 +41,25 @@ def parse_nbib(file_path: str) -> Iterator[Dict]:
         if isinstance(authors, str):
             authors = [authors]
 
-        # 提取DOI
-        doi = get_first(record, ['AID', 'LID', 'doi'])
-        if doi and '[doi]' in doi:
-            doi = doi.replace('[doi]', '').strip()
-
-        # 提取URL
-        url = get_first(record, ['url', 'URL', 'AID'])
+        # AID/LID can start with PII; only DOI-tagged values are DOI identifiers.
+        identifiers = [value for key in ('AID', 'LID')
+                       for value in (record.get(key) if isinstance(record.get(key), list) else [record.get(key)]) if value]
+        doi = next((value.replace('[doi]', '').strip() for value in identifiers if '[doi]' in value.lower()), None)
+        doi = doi or get_first(record, ['doi'])
+        url = get_first(record, ['url', 'URL'])
         if not url:
             pmid = get_first(record, ['PMID'])
             if pmid:
                 url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid.split()[0]}"
+        corporate = record.get('CN') or []
+        if isinstance(corporate, str):
+            corporate = [corporate]
+        authors = list(authors) + [value for value in corporate if value not in authors]
+        keywords = []
+        for key in ('OT', 'MH'):
+            values = record.get(key) or []
+            keywords.extend(values if isinstance(values, list) else [values])
+        keywords = list(dict.fromkeys(keywords))
 
         # 处理 AD（机构地址）：可能是列表（多个机构），全部用 '; ' 拼接
         ad_val = record.get('AD')
@@ -80,7 +88,7 @@ def parse_nbib(file_path: str) -> Iterator[Dict]:
             'abstract': get_first(record, ['AB']),
             'url': url,
             'address': address,
-            'keywords': record.get('OT') or record.get('MH') or [],
+            'keywords': keywords,
             'language': get_first(record, ['LA']),
             'publisher': get_first(record, ['PB']),
             'database': 'PubMed',

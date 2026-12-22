@@ -13,6 +13,14 @@
 /* =============================================
    全局基础重置
    ============================================= */
+:root {
+  --system-banner-height: 0px;
+  --app-page-height: calc(100vh - var(--system-banner-height));
+}
+@supports (height: 100dvh) {
+  :root { --app-page-height: calc(100dvh - var(--system-banner-height)); }
+}
+
 html, body, #app {
   height: 100%;
   margin: 0;

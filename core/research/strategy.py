@@ -164,8 +164,34 @@ def compile_strategy(data):
             references[group_id] = compiled[-1]
     if not compiled:
         raise ResearchError('至少需要一个参与检索的概念组。')
+    custom_input = data.get('custom_study_types', {})
+    if not isinstance(custom_input, dict) or len(custom_input) > 20:
+        raise ResearchError('自定义研究类型最多 20 个。')
+    custom = {}
+    definitions = dict(FILTERS)
+    for key, definition in custom_input.items():
+        if not isinstance(key, str) or not re.fullmatch(r'custom_[A-Za-z0-9_-]{1,80}', key) or not isinstance(definition, dict):
+            raise ResearchError('自定义研究类型标识无效。')
+        label = definition.get('label')
+        terms = definition.get('terms')
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 60:
+            raise ResearchError('自定义研究类型名称须为 1–60 字符。')
+        if not isinstance(terms, list) or not 1 <= len(terms) <= 50:
+            raise ResearchError('每种自定义研究类型须有 1–50 个检索词。')
+        normalized_terms = []
+        for item in terms:
+            if not isinstance(item, dict) or item.get('field') not in ('tiab', 'ti', 'tw', 'Mesh', 'pt'):
+                raise ResearchError('自定义研究类型的检索字段无效。')
+            if isinstance(item.get('text'), str) and not item['text'].strip():
+                continue
+            normalized_terms.append({'text': term(item.get('text')), 'field': item['field']})
+        if not normalized_terms:
+            raise ResearchError('请至少填写一个自定义研究类型检索词。')
+        custom[key] = {'label': label.strip(), 'terms': normalized_terms}
+        definitions[key] = {'label': label.strip(), 'candidates': list(dict.fromkeys(
+            format_term(item['text'], item['field']) for item in normalized_terms))}
     types = data.get('study_types', [])
-    if not isinstance(types, list) or any(not isinstance(t, str) or t not in FILTERS for t in types):
+    if not isinstance(types, list) or any(not isinstance(t, str) or t not in definitions for t in types):
         raise ResearchError('未知研究类型。')
     types = list(dict.fromkeys(types))
     expression = data.get('expression', '')
@@ -188,12 +214,12 @@ def compile_strategy(data):
         raise ResearchError('研究类型候选词选择无效。')
     filters = []
     for key in types:
-        candidates = FILTERS[key]['candidates']
+        candidates = definitions[key]['candidates']
         selected = choices.get(key, candidates)
         if not isinstance(selected, list) or any(word not in candidates for word in selected):
             raise ResearchError('研究类型候选词选择无效。')
         if not selected:
-            raise ResearchError(f"「{FILTERS[key]['label']}」至少勾选一个候选词，或取消该研究类型。")
+            raise ResearchError(f"「{definitions[key]['label']}」至少勾选一个候选词，或取消该研究类型。")
         filters.append('(' + ' OR '.join(word for word in candidates if word in selected) + ')')
     query = base if not types else f"({base}) {study_operator} ({' OR '.join(filters)})"
     if len(query) > 5000:
@@ -201,8 +227,12 @@ def compile_strategy(data):
     topic = data.get('topic', '')
     if not isinstance(topic, str) or len(topic) > 2000:
         raise ResearchError('主题最多 2000 字符。')
-    return dict(decomposition_mode=mode, topic=topic, groups=normalized, operator=operator, expression=expression, study_types=types,
-                study_operator=study_operator, study_candidates=choices,
+    topic_id = data.get('topic_id')
+    if topic_id is not None and (not isinstance(topic_id, str) or not topic_id or len(topic_id) > 100):
+        raise ResearchError('研究主题标识无效。')
+    from uuid import uuid4
+    return dict(decomposition_mode=mode, topic_id=topic_id or str(uuid4()), topic=topic.strip(), groups=normalized, operator=operator, expression=expression, study_types=types,
+                study_operator=study_operator, study_candidates=choices, custom_study_types=custom,
                 base_query=base, query=query, filter_version=FILTER_VERSION)
 
 

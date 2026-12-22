@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildQuery, migrationTargets, translateQuery } from './strategy'
+import { renumberGroups, buildQuery, migrationTargets, translateQuery } from './strategy'
 describe('concept strategy preview', () => {
   const draft = () => ({operator:'AND', study_types:[], groups:[{enabled:true, terms:[{text:'Exercise',field:'Mesh'},{text:'exercise',field:'tiab'}]}, {enabled:true,terms:[{text:'cognition',field:'tiab'}]}]})
   it('combines Mesh and free terms without requiring Mesh for each concept', () => {
@@ -40,4 +40,27 @@ it('migrates the current term logic to all eight databases and uses only dedicat
   }
   expect(translateQuery(draft, 'cochrane')).toContain('[mh "Exercise"]')
   expect(translateQuery(draft, 'scopus')).toContain('AND NOT (TITLE("mouse"))')
+})
+
+describe('topic-local group numbering', () => {
+  it('renumbers identifiers and Boolean references together without changing the query', () => {
+    const draft = { operator:'AND', expression:'G7 AND (G12 OR G21)', study_types:[], groups:['G7','G12','G21'].map((group_id, i)=>({ group_id, enabled:true, terms:[{text:`term${i}`,field:'tiab'}] })) }
+    const result = renumberGroups(draft)
+    expect(result.groups.map(g=>g.group_id)).toEqual(['G1','G2','G3'])
+    expect(result.expression).toBe('G1 AND (G2 OR G3)')
+    expect(buildQuery(result)).toBe(buildQuery(draft))
+    expect(draft.groups[0].group_id).toBe('G7')
+  })
+  it('keeps invalid local expressions untouched rather than redirecting an unknown reference', () => {
+    const draft = { expression:'G1 OR G2', groups:[{group_id:'G2'}] }
+    expect(renumberGroups(draft)).toBe(draft)
+  })
+})
+
+it('combines selected custom types with presets using OR inside the topic AND group', () => {
+  const d={groups:[{enabled:true,terms:[{text:'asthma',field:'tiab'}]}],operator:'AND',study_types:['cohort','custom_1'],custom_study_types:{custom_1:{label:'回顾性研究',terms:[{text:'retrospective',field:'tiab'},{text:'',field:'tiab'}]}}}
+  expect(buildQuery(d,{cohort:{query:'COHORT'}})).toBe('(("asthma"[tiab])) AND (COHORT OR ("retrospective"[tiab]))')
+  expect(translateQuery(d,'scopus')).toContain('retrospective')
+  d.study_operator='NOT'
+  expect(buildQuery(d,{cohort:{query:'COHORT'}})).toContain(') NOT (')
 })

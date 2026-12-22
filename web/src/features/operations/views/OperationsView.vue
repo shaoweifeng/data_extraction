@@ -179,7 +179,7 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <style scoped>
-.operations-page { min-height: 100vh; background: #f8fafc; }
+.operations-page { min-height: var(--app-page-height, 100vh); background: #f8fafc; }
 .operations-main { width: min(1200px, calc(100% - 40px)); margin: 0 auto; padding: 26px 0 50px; }
 .title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .title-row h1 { margin: 0; font-size: 1.3rem; }.title-row p { margin: 5px 0 0; color: #64748b; font-size: .85rem; }

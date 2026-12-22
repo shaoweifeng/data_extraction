@@ -13,6 +13,67 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function api() { return { getResearch:vi.fn(async path => path === 'searches/' ? page() : detail(run(Number(path.split('/')[1])))), postResearch:vi.fn(), downloadResearch:vi.fn() } }
 
 describe('search workspace state and lifecycle', () => {
+  it('keeps download success and handoff failure inside the affected record', async () => {
+    const a=api(), ws=createSearchWorkspace(1,8,a)
+    await ws.download(7,'nbib')
+    expect(ws.state.feedback[7].kind).toBe('success')
+    expect(ws.state.feedback[7].text).toContain('NBIB')
+    expect(ws.state.notice).toBe('')
+    a.postResearch.mockRejectedValue(new Error('导入失败'))
+    await ws.handoff(run(8))
+    expect(ws.state.feedback[8]).toEqual({kind:'error',text:'导入失败'})
+    expect(ws.state.error).toBe('')
+    expect(ws.state.feedback[7].kind).toBe('success')
+    ws.dismissFeedback(7); expect(ws.state.feedback[7]).toBeUndefined()
+    ws.dispose()
+  })
+  it('fetches the selected historical preview rather than the current form query', async () => {
+    const a=api(), ws=createSearchWorkspace(1,8,a)
+    ws.state.form.query='different query'
+    const preview=run(99,'completed',{limit:50,query:'selected query',provenance:{purpose:'preview'}})
+    await ws.startFull(preview)
+    expect(a.postResearch).toHaveBeenCalledWith('searches/',expect.objectContaining({preview_id:99,query:'selected query',limit:0}))
+    ws.dispose()
+  })
+  it('switches same-name topics using identity and clears the previous results', async () => {
+    const a=api(), ws=createSearchWorkspace(1,8,a)
+    await ws.setTopic({topic:'same name',topic_id:'first'})
+    ws.state.preview=run(9); ws.state.form.query='old query'
+    await ws.setTopic({topic:'same name',topic_id:'second'})
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/',expect.objectContaining({topic_id:'second'}))
+    expect(ws.state.preview).toBeNull()
+    expect(ws.state.form.query).toBe('')
+    ws.dispose()
+  })
+  it('switches topic-local results without deleting history or cancelling another topic task', async () => {
+    const a=api(), old=run(91,'running',{topic:'A',display_number:1})
+    a.getResearch.mockImplementation(async (_path, params) => ({ ...page(params.topic === 'A' ? [old] : [], old), summary:{completed_full:false,running:params.topic === 'A'} }))
+    const ws=createSearchWorkspace(1,8,a)
+    await ws.setTopic('A')
+    ws.state.preview=old; ws.state.detail=detail(old); ws.state.form.query='old query'
+    ws.completeMigration('old-signature')
+    await ws.setTopic('B')
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/',expect.objectContaining({topic:'B',page:1}))
+    expect(ws.state.searches).toEqual([])
+    expect(ws.state.preview).toBeNull(); expect(ws.state.detail).toBeNull()
+    expect(ws.state.form.query).toBe(''); expect(ws.state.migrationSignature).toBe('')
+    expect(ws.state.activeRun.id).toBe(91)
+    expect(a.postResearch).not.toHaveBeenCalled()
+    await ws.setTopic('A')
+    expect(ws.state.searches[0].id).toBe(91)
+    ws.dispose()
+  })
+  it('persists topic and copied-migration completion with the existing workspace session', async () => {
+    const a=api(), ws=createSearchWorkspace(1,8,a)
+    await ws.setTopic('topic B'); ws.completeMigration('topic B/query')
+    await nextTick(); ws.dispose()
+    const restored=createSearchWorkspace(1,8,a)
+    expect(restored.state.topic).toBe('topic B')
+    expect(restored.state.migrationSignature).toBe('topic B/query')
+    await restored.initialize()
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/',expect.objectContaining({topic:'topic B'}))
+    restored.dispose()
+  })
   it('restores step, query and detail per account/project and re-fetches authorized results', async () => {
     const a=api(), ws=createSearchWorkspace(1,8,a)
     await ws.initialize(); ws.state.step=1; ws.state.form.query='a changed query'; await ws.view(9); await nextTick(); ws.dispose()
@@ -47,7 +108,7 @@ describe('search workspace state and lifecycle', () => {
     slow.resolve(run(22,'pending',{limit:50,provenance:{purpose:'preview'}})); await first
     expect(ws.state.preview.id).toBe(22)
     a.postResearch.mockRejectedValue({response:{status:503,data:{error:'broker unavailable'}}})
-    await ws.retry(22); expect(ws.state.error).toBe('broker unavailable'); expect(ws.state.preview.id).toBe(22)
+    await ws.retry(22); expect(ws.state.feedback[22].text).toBe('broker unavailable'); expect(ws.state.preview.id).toBe(22)
     ws.dispose()
   })
   it('does not replace detail with late requests after close, a newer selection or unmount', async () => {
@@ -66,7 +127,7 @@ describe('search workspace state and lifecycle', () => {
     a.postResearch.mockRejectedValue({response:{status:503,data:{error:'parse failed',batch_id:32,batch_status:'failed'}}})
     await ws.handoff(partial,()=>true)
     expect(a.postResearch).toHaveBeenCalledWith('searches/4/export/',{acknowledge_partial:true})
-    expect(ws.state.searches[0].screening_batch_id).toBe(32); expect(ws.state.error).toBe('parse failed')
+    expect(ws.state.searches[0].screening_batch_id).toBe(32); expect(ws.state.feedback[4].text).toBe('parse failed')
     ws.dispose()
   })
   it('dismisses success messages, preserves errors and stops timers on disposal', async () => {

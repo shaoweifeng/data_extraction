@@ -49,10 +49,13 @@ export function buildQuery(draft, filters = {}) {
       left ? `(${left} ${enabled[index].connector || draft.operator} ${right})` : right, '')
   } else base = parts.join(` ${draft.operator} `)
   const types = draft.study_types.map(type => {
-    const filter = filters[type]
+    const custom = draft.custom_study_types?.[type]
+    const filter = custom ? { label: custom.label, candidates: [...new Set(custom.terms.filter(term => term.text.trim()).map(term => formatTerm(term.text.trim(), term.field)))] } : filters[type]
     if (!filter) return ''
     const selected = draft.study_candidates?.[type]
-    if (!selected) return filter.query
+    if (custom && (custom.label.length > 60 || custom.terms.filter(term => term.text.trim()).length > 50 || custom.terms.some(term => term.text.trim().length > 200 || [...term.text].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 92 || '"[]()'.includes(char)) || !['tiab','ti','tw','Mesh','pt'].includes(term.field)))) throw Error('自定义类型名称最多60字、检索词最多50个，每词最多200字；词条请勿包含引号、括号或字段标签。')
+    if (custom && (!custom.label.trim() || !custom.terms.some(term => term.text.trim()))) throw Error('请填写自定义研究类型名称和检索词。')
+    if (!selected) return filter.query || '(' + filter.candidates.join(' OR ') + ')'
     if (!selected.length) throw Error(`「${filter.label}」至少勾选一个候选词，或取消该研究类型。`)
     const candidates = filter.candidates || filter.query.slice(1, -1).split(' OR ')
     return '(' + candidates.filter(word => selected.includes(word)).join(' OR ') + ')'
@@ -65,7 +68,7 @@ export const migrationTargets = [
   { key: 'wos', label: 'Web of Science', entry: 'Advanced Search', searchUrl: 'https://www.webofscience.com/wos/woscc/advanced-search', help: 'https://browse.welch.jhmi.edu/searching/field-tags' },
   { key: 'embase', label: 'Embase', entry: 'Embase.com Advanced Search', searchUrl: 'https://www.embase.com/search/advanced', help: 'https://www.elsevier.support/embase/answer/embase-study-type-filters' },
   { key: 'scopus', label: 'Scopus', entry: 'Advanced document search', searchUrl: 'https://www.scopus.com/search/form.uri?display=advanced', help: 'https://www.elsevier.support/scopus/answer/how-can-i-best-use-the-advanced-search' },
-  { key: 'cnki', label: '中国知网', entry: '专业检索', chinese: true, searchUrl: 'https://kns.cnki.net/kns8s/AdvSearch', help: 'https://kns.cnki.net/kns8s/AdvSearch' },
+  { key: 'cnki', label: '中国知网', entry: '专业检索', chinese: true, searchUrl: 'https://kns.cnki.net/kns8s/AdvSearch', help: 'https://piccache.cnki.net/index/helper/manuals.html#frame2-1-2' },
   { key: 'wanfang', label: '万方', entry: '专业检索', chinese: true, searchUrl: 'https://s.wanfangdata.com.cn/advanced-search/paper', help: 'https://lib.jsut.edu.cn/_upload/article/files/67/aa/6dcdf6264ce8a1f2ccd79f0f6828/f0005fa2-55fb-43a6-bc19-662396486c74.pdf' },
   { key: 'sinomed', label: 'SinoMed', entry: '高级检索 · 检索表达式', chinese: true, searchUrl: 'https://www.sinomed.ac.cn/', help: 'https://www.sinomed.ac.cn/help/content/2.1.3.html' },
   { key: 'vip', label: '维普', entry: '专业检索', chinese: true, searchUrl: 'https://www.cqvip.com/advancesearch', help: 'https://www.cqvip.com/helpcenter/advancesearch' },
@@ -120,9 +123,25 @@ export function translateQuery(draft, target, translations = {}) {
     combined = combined ? `(${combined} ${operator} ${value})` : value
   })
   const query = draft.expression?.trim() ? compileLogic(draft.expression, references, target) : combined
-  const study = (draft.study_types || []).flatMap(type => studyTerms[type] || [])
+  const study = (draft.study_types || []).flatMap(type => {
+    const custom = draft.custom_study_types?.[type]
+    if (!custom) return studyTerms[type] || []
+    const terms = custom.terms.filter(term => term.text.trim() && (!draft.study_candidates?.[type] || draft.study_candidates[type].includes(formatTerm(term.text.trim(), term.field)))).map(term => term.text.trim()).filter(text => usesChinese === /[\u3400-\u9fff]/.test(text))
+    if (!terms.length) throw Error(`自定义研究类型「${custom.label}」需在目标数据库补充对应语言检索词。`)
+    return terms
+  })
     .filter(text => usesChinese === /[\u3400-\u9fff]/.test(text))
     .map(text => field(`"${text}"`, false))
   const operator = draft.study_operator === 'NOT' && target === 'scopus' ? 'AND NOT' : draft.study_operator || 'AND'
   return query && study.length ? `(${query}) ${operator} (${study.join(' OR ')})` : query
+}
+
+// Rename references together so loading legacy G7/G12 drafts never changes Boolean meaning.
+export function renumberGroups(draft) {
+  const ids = draft.groups.map((group, index) => group.group_id || `G${index + 1}`)
+  const mapping = new Map(ids.map((id, index) => [id, `G${index + 1}`]))
+  const expression = draft.expression || ''
+  if (mapping.size !== ids.length || (expression.match(/\bG[1-9]\d*\b/gi) || []).some(id => !mapping.has(id.toUpperCase()))) return draft
+  return { ...draft, groups: draft.groups.map((group, index) => ({ ...group, group_id: `G${index + 1}` })),
+    expression: expression.replace(/\bG[1-9]\d*\b/gi, id => mapping.get(id.toUpperCase())) }
 }

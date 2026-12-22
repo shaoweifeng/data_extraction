@@ -77,7 +77,7 @@ onBeforeUnmount(() => {
 <style>
 * { box-sizing: border-box; }
 .maintenance-overlay {
-  position: fixed; inset: 38px 0 0; z-index: 999; background: rgba(248,250,252,.96);
+  position: fixed; inset: var(--system-banner-height, 0px) 0 0; z-index: 999; background: rgba(248,250,252,.96);
   display: flex; align-items: center; justify-content: center; padding: 24px;
 }
 .maintenance-card {

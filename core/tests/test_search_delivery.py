@@ -196,7 +196,7 @@ class SearchDeliveryTests(SharedFulltextFixture):
             for item in job.items.all():
                 original = RescreenReference.objects.get(pk=item.reference_id_snapshot)
                 self.assertEqual(item.payload['bibliography'],bibliography_snapshot(original))
-                self.assertIn('source_response',item.payload['raw_metadata']['raw_fields'])
+                self.assertIn('source_sha256',item.payload['raw_metadata']['raw_fields'])
         info = preview(self.project)
         result = handoff(project=self.project,user=self.user,confirmation_token=info['confirmation_token'])
         self.assertEqual(result['imported'],2)
@@ -206,9 +206,10 @@ class SearchDeliveryTests(SharedFulltextFixture):
             self.assertEqual(source.bibliography,bibliography_snapshot(ref.source_rescreen_reference))
             raw = source.raw_metadata['raw_fields']
             record = pubmed.records.get(pk=raw['search']['record_id']) if raw['search']['source']=='pubmed' else europe.records.get(pk=raw['search']['record_id'])
-            self.assertEqual(raw['source_response'],record.raw)
+            self.assertNotIn('source_response',raw)
+            self.assertEqual(raw['search']['record_id'],record.pk)
             self.assertEqual(raw['source_sha256'],record.raw_sha256)
-            self.assertEqual(raw['search']['strategy_snapshot'],record.search.strategy_snapshot)
+            self.assertNotIn('strategy_snapshot',raw['search'])
             ref.quality_method='QUADAS2';ref.save(update_fields=['quality_method'])
             def answers(model, prompt, package, evidence_snapshot):
                 items=[]
@@ -233,7 +234,7 @@ class SearchDeliveryTests(SharedFulltextFixture):
         for ref_id, values in parts.items():
             source=json.loads(''.join(value for _,value in sorted(values)))
             self.assertEqual(source['bibliography'],QASourceBibliographySnapshot.objects.get(qa_reference_id=ref_id).bibliography)
-            self.assertIn('source_response',source['raw_metadata']['raw_fields'])
+            self.assertIn('source_sha256',source['raw_metadata']['raw_fields'])
         book.close()
         xml=next(job for job in jobs if job.format=='xml')
         records=ET.parse(xml.output.path).getroot().findall('Reference')

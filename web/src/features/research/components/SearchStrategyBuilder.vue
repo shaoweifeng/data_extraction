@@ -16,44 +16,50 @@
       <section class="topic-card">
         <div class="section-title"><h2>研究主题</h2><button class="quiet" @click="resetDraft">重置草稿</button></div>
         <div class="topic-bar">
-          <input v-model="draft.topic" aria-label="研究主题" maxlength="2000" placeholder="例如：运动干预对老年人认知功能的影响" />
+          <input v-model="draft.topic" aria-label="研究主题" maxlength="2000" placeholder="例如：运动干预对老年人认知功能的影响" @change="commitTopic" />
           <button class="primary" :disabled="!canUseAi" @click="openDecomposition">✦ AI 生成建议</button>
         </div>
       </section>
-      <dialog ref="groupWizard" class="strategy-dialog group-wizard" aria-labelledby="wizard-title" @cancel="cancelWizard">
+      <dialog ref="groupWizard" class="strategy-dialog group-wizard" :class="{ 'reviewing-concepts': wizardStep === 'review' }" aria-labelledby="wizard-title" @cancel="cancelWizard">
         <form @submit.prevent="advanceWizard">
           <div class="wizard-header">
-            <div><p class="wizard-step">{{ wizardStepLabel }}</p><h3 id="wizard-title">{{ wizardTitle }}</h3></div>
+            <div><p class="wizard-step">{{ wizardStepLabel }}</p><h3 id="wizard-title">{{ wizardTitle }}<span v-if="wizardStep === 'review'" class="wizard-concept-count">{{ reviewRows.length }} 个概念</span></h3></div>
             <button type="button" aria-label="关闭" :disabled="wizardBusy" @click="groupWizard.close()">×</button>
           </div>
-          <p v-if="wizardError" class="error" role="alert">{{ wizardError }}</p>
-          <fieldset :disabled="wizardBusy">
-            <div class="wizard-body">
-            <div v-if="wizardStep === 'mode'" class="mode-choices">
-              <label v-for="choice in decompositionChoices" :key="choice.value" :class="{chosen: pendingMode === choice.value}">
-                <input v-model="pendingMode" type="radio" :value="choice.value" />
-                <strong>{{ choice.title }}</strong>
-                <span class="hint">{{ choice.description }}</span>
-              </label>
-            </div>
-            <template v-else-if="wizardStep === 'review'">
-              <p class="hint">请确认概念名称和检索范围。留空的 PICOs 维度会跳过，S 在检索式最后限定。</p>
-              <p v-if="!addingGroup && draft.groups.length" class="hint">确认生成会替换当前草稿的分组和组间逻辑。已保存的版本仍可载入。</p>
-              <div v-for="(row, index) in reviewRows" :key="row.key" class="review-row">
-                <strong>{{ row.role ? row.role + ' · ' + roles[row.role] : 'G' + (index + 1) }}</strong>
-                <label class="grow">概念名称<input v-model.trim="row.name" maxlength="200" /></label>
-                <label>概念含义<textarea v-model.trim="row.definition" rows="2" maxlength="1000" /></label>
-                <button v-if="!row.role && !addingGroup" type="button" aria-label="移除概念" @click="reviewRows.splice(index, 1)">×</button>
+          <div class="wizard-scroll-region" role="region" aria-label="概念配置内容" tabindex="0">
+            <p v-if="wizardError" class="error" role="alert">{{ wizardError }}</p>
+            <fieldset :disabled="wizardBusy">
+              <div class="wizard-body">
+                <div v-if="wizardStep === 'mode'" class="mode-choices">
+                  <label v-for="choice in decompositionChoices" :key="choice.value" :class="{chosen: pendingMode === choice.value}">
+                    <input v-model="pendingMode" type="radio" :value="choice.value" />
+                    <strong>{{ choice.title }}</strong>
+                    <span class="hint">{{ choice.description }}</span>
+                  </label>
+                </div>
+                <template v-else-if="wizardStep === 'review'">
+                  <p class="hint">请确认概念名称和检索范围。留空的 PICOs 维度会跳过，S 在检索式最后限定。</p>
+                  <p v-if="!addingGroup && draft.groups.length" class="hint">确认生成会替换当前草稿的分组和组间逻辑。已保存的版本仍可载入。</p>
+                  <div class="review-concepts">
+                    <article v-for="(row, index) in reviewRows" :key="row.key" class="review-concept-card">
+                      <div class="review-concept-heading">
+                        <span class="review-concept-badge">{{ row.role ? row.role + ' · ' + roles[row.role] : 'G' + (index + 1) }}</span>
+                        <label :for="`review-name-${row.key}`" class="review-name"><span>概念名称</span><input :id="`review-name-${row.key}`" v-model.trim="row.name" maxlength="200" placeholder="输入概念名称" /></label>
+                        <button v-if="!row.role && !addingGroup" type="button" class="remove-concept" :aria-label="`移除概念 ${index + 1}`" @click="reviewRows.splice(index, 1)"><i class="fas fa-times" /></button>
+                      </div>
+                      <label :for="`review-definition-${row.key}`" class="review-definition"><span>检索范围与含义</span><textarea :id="`review-definition-${row.key}`" v-model.trim="row.definition" v-auto-size rows="3" maxlength="1000" placeholder="描述这个概念包含的内容与检索边界" @input="fitDefinition($event.target)" /></label>
+                    </article>
+                  </div>
+                  <button v-if="!addingGroup && pendingMode === 'concept' && reviewRows.length < 20" type="button" @click="reviewRows.push(reviewRow())">＋ 增加概念</button>
+                </template>
               </div>
-              <button v-if="!addingGroup && pendingMode === 'concept' && reviewRows.length < 20" type="button" @click="reviewRows.push(reviewRow())">＋ 增加概念</button>
-            </template>
-            </div>
-            <div class="dialog-actions wizard-footer">
-              <button type="button" @click="backWizard">{{ canGoBack ? '上一步' : '取消' }}</button>
-              <button v-if="addingGroup && wizardStep === 'review'" type="button" @click="createManualGroup">仅创建空组</button>
-              <button class="primary" type="submit">{{ wizardBusy ? '处理中…' : wizardAction }}</button>
-            </div>
-          </fieldset>
+            </fieldset>
+          </div>
+          <div class="dialog-actions wizard-footer">
+            <button type="button" :disabled="wizardBusy" @click="backWizard">{{ canGoBack ? '上一步' : '取消' }}</button>
+            <button v-if="addingGroup && wizardStep === 'review'" type="button" :disabled="wizardBusy" @click="createManualGroup">仅创建空组</button>
+            <button class="primary" type="submit" :disabled="wizardBusy">{{ wizardBusy ? '处理中…' : wizardAction }}</button>
+          </div>
         </form>
       </dialog>
       <dialog ref="termDialog" class="strategy-dialog term-dialog" aria-labelledby="term-title">
@@ -78,74 +84,81 @@
       <div class="editor-layout">
         <section class="concept-column">
           <div class="section-title">
-            <div><h2>{{ isPicos ? '按 PICOs 拆解后的关键词组' : '概念组' }} <span v-if="draft.groups.length">· {{ draft.groups.length }} 组</span></h2>
-              <p class="hint">组内词条以 OR 连接，组间关系可调整</p></div>
-            <button @click="addGroup">＋ {{ isPicos ? '新增关键词组' : '新增概念组' }}</button>
+            <div>
+              <h2>{{ isPicos ? '按 PICOs 拆解后的关键词组' : '概念组' }} <span v-if="draft.groups.length">· {{ draft.groups.length }} 组</span></h2>
+              <p class="hint">组内词条以 OR 连接，组间关系可调整</p>
+            </div>
+            <div class="concept-list-actions">
+              <template v-if="draft.groups.length"><button class="quiet" :disabled="allGroupsOpen" @click="setAllGroupsOpen(true)">全部展开</button><button class="quiet" :disabled="allGroupsClosed" @click="setAllGroupsOpen(false)">全部收起</button></template>
+              <button @click="addGroup">＋ {{ isPicos ? '新增关键词组' : '新增概念组' }}</button>
+            </div>
           </div>
           <div v-if="!draft.groups.length" class="empty">
             <div class="empty-symbol" aria-hidden="true">＋</div><h3>暂无概念组</h3>
             <p class="hint">根据研究主题生成建议，或点击上方按钮手动添加。</p>
           </div>
           <template v-for="(g, index) in draft.groups" :key="g.key">
-            <div v-if="index > 0" class="group-connector">
-              <select v-model="g.connector" :disabled="!!draft.expression.trim()" :aria-label="`连接 ${g.group_id}`"><option>AND</option><option>OR</option><option>NOT</option></select>
-            </div>
             <article class="concept" :class="{ muted: !g.enabled }">
               <div class="concept-head">
+                <button class="group-fold" :aria-expanded="groupIsOpen(g)" :aria-controls="`group-body-${g.key}`" :aria-label="`${groupIsOpen(g) ? '收起' : '展开'}概念组 ${g.group_id}`" @click="toggleGroupBody(g)"><i class="fas" :class="groupIsOpen(g) ? 'fa-chevron-down' : 'fa-chevron-right'" /></button>
                 <b class="group-id">{{ g.group_id }}</b>
                 <strong>{{ groupTitle(g) }}</strong>
+                <span class="group-term-count">MeSH {{ g.terms.filter(term => term.field === 'Mesh').length }} · 自由词 {{ g.terms.filter(term => term.field !== 'Mesh').length }}</span>
                 <button class="quiet definition-toggle" :aria-controls="`concept-editor-${g.key}`" :aria-expanded="expanded === g.key" @click="toggleGroup(g)">定义 / 编辑</button>
                 <label class="inline"><input v-model="g.enabled" type="checkbox" /> 参与</label>
                 <button class="quiet" aria-label="删除组" @click="removeGroup(index)">×</button>
               </div>
-              <div v-if="expanded === g.key" :id="`concept-editor-${g.key}`" class="definition-editor">
-                <label class="grow">概念名称<input v-model.trim="g.name" maxlength="200" /></label>
-                <label>概念含义<textarea v-model.trim="g.definition" rows="2" maxlength="1000" /></label>
-                <button :disabled="!canUseAi || regenerating === g.key || !g.name.trim() || !g.definition?.trim()" @click="regenerateGroup(g)">
-                  {{ regenerating === g.key ? '正在重新生成…' : '重新生成检索词' }}
-                </button>
-                <button v-if="g.terms.some(term => !term.annotation_zh)" :disabled="!canUseAi || annotating !== null" @click="annotateGroup(g)">
-                  {{ annotating === g.key ? '正在补充注释…' : '补充中文注释' }}
-                </button>
-                <p class="hint">按当前定义重新生成，保留手动添加及来源未标记的词条。</p>
-              </div>
-              <div class="group-field">
-                <label :for="`group-field-${g.key}`">本组自由词字段</label>
-                <select :id="`group-field-${g.key}`" :value="g.free_field || ''" @change="setGroupField(g, $event.target.value)">
-                  <option v-if="!g.free_field" value="" disabled>旧策略使用多个字段，请选择统一字段</option>
-                  <option v-for="field in pubmedFields" :key="field.tag" :value="field.tag">{{ field.label }} [{{ field.tag }}]</option>
-                </select>
-              </div>
-              <div v-for="category in termCategories" :key="category.key" class="term-row">
-                <span class="row-label">{{ category.label }}</span>
-                <div class="chips">
-                  <span v-for="{ t, ti } in termsFor(g, category.key)" :key="ti" class="chip" :class="{ mesh: t.field === 'Mesh' }">
-                    <button class="chip-main" :title="t.field" @click="openTermEntry(g, category.key, ti)">{{ t.text }}<small v-if="t.annotation_zh" class="term-annotation">{{ t.annotation_zh }}</small></button>
-                    <a v-if="t.mesh_uri" class="mesh-status" :href="t.mesh_uri" target="_blank" rel="noopener noreferrer" :aria-label="`已核验：${t.text} 官方记录`">✓ 已核验</a>
-                    <span v-else-if="t.field === 'Mesh'" class="mesh-status unverified">待核验</span>
-                    <button class="chip-remove" :aria-label="`移除 ${t.text} ${t.field}`" @click="removeTerm(g, ti)">×</button>
-                  </span>
-                  <button class="chip-add" :aria-label="`新增${category.label}`" @click="openTermEntry(g, category.key)">＋ 新增</button>
+              <div v-show="groupIsOpen(g)" :id="`group-body-${g.key}`" class="group-body">
+                <div v-if="expanded === g.key" :id="`concept-editor-${g.key}`" class="definition-editor">
+                  <label v-if="index > 0">与上一组的关系<select v-model="g.connector" :disabled="!!draft.expression.trim()" :aria-label="`连接 ${g.group_id}`"><option>AND</option><option>OR</option><option>NOT</option></select></label>
+                  <label class="grow">概念名称<input v-model.trim="g.name" maxlength="200" /></label>
+                  <label>概念含义<textarea v-model.trim="g.definition" rows="2" maxlength="1000" /></label>
+                  <button :disabled="!canUseAi || regenerating === g.key || !g.name.trim() || !g.definition?.trim()" @click="regenerateGroup(g)">
+                    {{ regenerating === g.key ? '正在重新生成…' : '重新生成检索词' }}
+                  </button>
+                  <button v-if="g.terms.some(term => !term.annotation_zh)" :disabled="!canUseAi || annotating !== null" @click="annotateGroup(g)">
+                    {{ annotating === g.key ? '正在补充注释…' : '补充中文注释' }}
+                  </button>
+                  <p class="hint">按当前定义重新生成，保留手动添加及来源未标记的词条。</p>
                 </div>
-              </div>
-              <div class="group-tools">
-                <button class="chip-add" :aria-expanded="activePanel?.key === g.key && activePanel.mode === 'ai'" @click="toggleAiPanel(g)">✦ AI 词条建议</button>
-              </div>
-              <div v-if="activePanel?.key === g.key" class="concept-editor">
-                <div class="section-title">
-                  <h3>{{ activePanel.mode === 'mesh' ? '官方 MeSH 查找' : 'AI 词条建议' }}</h3>
-                  <button class="quiet" @click="activePanel = null">收起</button>
+                <div class="group-field">
+                  <label :for="`group-field-${g.key}`">本组自由词字段</label>
+                  <select :id="`group-field-${g.key}`" :value="g.free_field || ''" @change="setGroupField(g, $event.target.value)">
+                    <option v-if="!g.free_field" value="" disabled>旧策略使用多个字段，请选择统一字段</option>
+                    <option v-for="field in pubmedFields" :key="field.tag" :value="field.tag">{{ field.label }} [{{ field.tag }}]</option>
+                  </select>
                 </div>
-                <OfficialMeshLookup v-if="activePanel.mode === 'mesh'" :key="activePanel.lookupId" :project-id="projectId" :terms="g.terms" :initial-query="activePanel.initialQuery" @add="item => addOfficialMesh(g, item)" />
-                <template v-else>
-                  <p class="hint">已加入的词条会保留。名称或含义修改后，请重新生成建议。</p>
-                  <button :disabled="!canUseAi || activePanel.loading || !g.name.trim()" @click="generateForGroup(g)">{{ activePanel.loading ? '正在生成并核验…' : '生成本组词条建议' }}</button>
-                  <p v-if="activePanel.error" class="error" role="alert">{{ activePanel.error }}</p>
-                  <template v-if="activePanel.row">
-                    <SearchTermSuggestions :row="activePanel.row" />
-                    <div class="dialog-actions"><button class="primary" @click="appendGroupSuggestions(g)">添加选中词条</button></div>
+                <div v-for="category in termCategories" :key="category.key" class="term-row">
+                  <span class="row-label">{{ category.label }}</span>
+                  <div class="chips">
+                    <span v-for="{ t, ti } in termsFor(g, category.key)" :key="ti" class="chip" :class="{ mesh: t.field === 'Mesh' }">
+                      <button class="chip-main" :title="t.field" @click="openTermEntry(g, category.key, ti)">{{ t.text }}<small v-if="t.annotation_zh" class="term-annotation">{{ t.annotation_zh }}</small></button>
+                      <a v-if="t.mesh_uri" class="mesh-status" :href="t.mesh_uri" target="_blank" rel="noopener noreferrer" :aria-label="`已核验：${t.text} 官方记录`">✓ 已核验</a>
+                      <span v-else-if="t.field === 'Mesh'" class="mesh-status unverified">待核验</span>
+                      <button class="chip-remove" :aria-label="`移除 ${t.text} ${t.field}`" @click="removeTerm(g, ti)">×</button>
+                    </span>
+                    <button class="chip-add" :aria-label="`新增${category.label}`" @click="openTermEntry(g, category.key)">＋ 新增</button>
+                  </div>
+                </div>
+                <div class="group-tools">
+                  <button class="chip-add" :aria-expanded="activePanel?.key === g.key && activePanel.mode === 'ai'" @click="toggleAiPanel(g)">✦ AI 词条建议</button>
+                </div>
+                <div v-if="activePanel?.key === g.key" class="concept-editor">
+                  <div class="section-title">
+                    <h3>{{ activePanel.mode === 'mesh' ? '官方 MeSH 查找' : 'AI 词条建议' }}</h3>
+                    <button class="quiet" @click="activePanel = null">收起</button>
+                  </div>
+                  <OfficialMeshLookup v-if="activePanel.mode === 'mesh'" :key="activePanel.lookupId" :project-id="projectId" :terms="g.terms" :initial-query="activePanel.initialQuery" @add="item => addOfficialMesh(g, item)" />
+                  <template v-else>
+                    <p class="hint">已加入的词条会保留。名称或含义修改后，请重新生成建议。</p>
+                    <button :disabled="!canUseAi || activePanel.loading || !g.name.trim()" @click="generateForGroup(g)">{{ activePanel.loading ? '正在生成并核验…' : '生成本组词条建议' }}</button>
+                    <p v-if="activePanel.error" class="error" role="alert">{{ activePanel.error }}</p>
+                    <template v-if="activePanel.row">
+                      <SearchTermSuggestions :row="activePanel.row" />
+                      <div class="dialog-actions"><button class="primary" @click="appendGroupSuggestions(g)">添加选中词条</button></div>
+                    </template>
                   </template>
-                </template>
+                </div>
               </div>
             </article>
           </template>
@@ -155,24 +168,32 @@
           <div class="query-logic">
             <label for="group-expression">自定义逻辑表达式</label>
             <input id="group-expression" v-model="draft.expression" class="full-width" placeholder="例如：(G1 OR G2) AND G3" maxlength="1000" />
-            <p class="hint">留空使用组间连接词。支持 AND、OR、NOT 和括号。</p>
+            <p class="hint">支持 AND、OR、NOT 和括号。</p>
             <p v-if="logicError" role="alert" class="error">{{ logicError }}</p>
           </div>
-          <label class="hint" for="study-type">研究类型 · 最后限定</label>
-          <select id="study-type" v-model="studyType" class="full-width">
-            <option value="">不限研究类型</option>
-            <option v-for="(filter, key) in filters" :key="key" :value="key">{{ filter.label }}</option>
-            <option v-if="draft.study_types.length > 1" value="multiple">已保存的多选研究类型</option>
-          </select>
+          <div class="section-title"><span class="hint">研究类型 · 可多选</span><button class="quiet" @click="addStudyType">＋ 自定义类型</button></div>
+          <div class="study-type-options">
+            <label v-for="(filter, key) in studyDefinitions" :key="key" class="study-type-option">
+              <input type="checkbox" :checked="draft.study_types.includes(key)" @change="toggleStudyType(key, $event.target.checked)" />{{ filter.label || '未命名类型' }}
+            </label>
+          </div>
+          <p class="hint">{{ draft.study_types.length ? '所选类型之间使用 OR，满足任意一种即可。' : '未选择时，不限定研究类型。' }}</p>
+          <details v-for="(custom, key) in draft.custom_study_types" :key="key" class="custom-study-editor" open>
+            <summary>编辑自定义类型：{{ custom.label || '未命名' }}</summary>
+            <label class="custom-study-field"><span>类型名称</span><input v-model="custom.label" maxlength="60" placeholder="例如：回顾性研究" /></label>
+            <label class="custom-study-field"><span>检索字段</span><select :value="custom.terms[0]?.field || 'tiab'" @change="changeStudyField(key, $event.target.value)"><option value="tiab">标题 / 摘要 [tiab]</option><option value="Mesh">MeSH 主题词 [Mesh]</option><option value="pt">文献类型 [pt]</option><option value="ti">标题 [ti]</option><option value="tw">文本词 [tw]</option></select></label>
+            <label class="custom-study-field"><span>检索词 · 每行一个，组内 OR</span><textarea :value="custom.terms.map(term => term.text).join('\n')" rows="3" placeholder="retrospective&#10;retrospectively" @input="changeStudyTerms(key, $event.target.value)" /></label>
+            <button class="quiet" @click="removeStudyType(key)">删除此自定义类型</button>
+          </details>
           <div v-if="draft.study_types.length" class="rule">
             <label for="study-operator">主体检索式与研究类型的关系</label>
             <select id="study-operator" class="full-width" :value="draft.study_operator || 'AND'" @change="draft.study_operator = $event.target.value">
-              <option value="AND">AND · 同时满足</option>
+              <option value="AND">AND · 仅检索所选类型</option>
               <option value="OR">OR · 任一满足</option>
-              <option value="NOT">NOT · 排除研究类型</option>
+              <option value="NOT">NOT · 排除所选类型</option>
             </select>
             <fieldset v-for="type in draft.study_types" :key="type" class="study-candidates">
-              <legend>{{ filters[type]?.label }}候选词（组内 OR）</legend>
+              <legend>{{ studyDefinitions[type]?.label }}候选词（组内 OR）</legend>
               <label v-for="word in filterCandidates(type)" :key="word">
                 <input type="checkbox" :checked="candidateSelected(type, word)" @change="setCandidate(type, word, $event.target.checked)" />
                 {{ word }}
@@ -187,21 +208,27 @@
             <button class="primary" :disabled="!!logicError || !localQuery" @click="apply">一键检索</button>
           </div>
           <div v-if="preflight && preflight.sourceQuery === localQuery" class="preflight-result" aria-live="polite">
-            <strong>{{ preflight.count === null ? 'PubMed 未返回命中数量' : `PubMed 命中 ${preflight.count.toLocaleString()} 条` }}</strong>
-            <p class="hint">{{ new Date(preflight.checked_at).toLocaleString('zh-CN') }}</p>
+            <div class="preflight-summary">
+              <div class="preflight-copy"><strong>{{ preflight.count === null ? 'PubMed 未返回命中数量' : `PubMed 命中 ${preflight.count.toLocaleString()} 条` }}</strong><p class="hint">{{ new Date(preflight.checked_at).toLocaleString('zh-CN') }}</p></div>
+              <button v-if="preflight.count > 0 && !diagnostics(preflight.errors).length" class="primary" @click="enterPreview">进入题录预览</button>
+            </div>
             <div v-if="diagnostics(preflight.errors).length" class="error" role="alert">
               <strong>PubMed 返回的错误</strong><ul><li v-for="text in diagnostics(preflight.errors)" :key="text">{{ text }}</li></ul>
             </div>
             <div v-if="diagnostics(preflight.warnings).length" class="hint">
               <strong>PubMed 返回的警告</strong><ul><li v-for="text in diagnostics(preflight.warnings)" :key="text">{{ text }}</li></ul>
             </div>
-            <details v-if="preflight.translation"><summary>查看 PubMed 实际解释</summary><pre>{{ preflight.translation }}</pre></details>
-            <button v-if="preflight.count > 0 && !diagnostics(preflight.errors).length" class="primary" @click="enterPreview">进入题录预览</button>
           </div>
-          <details v-if="versions.length"><summary>历史版本 · {{ versions.length }}</summary>
-            <div v-for="v in versions" :key="v.id" class="version"><span>#{{ v.id }} {{ v.snapshot.topic || '手动方案' }}</span><button @click="restore(v)">载入</button></div>
+          <details v-if="currentVersions.length">
+            <summary>历史版本 · {{ currentVersions.length }}</summary>
+            <div v-for="v in currentVersions" :key="v.id" class="version"><div class="version-copy"><span class="version-name" :title="v.snapshot.topic || '手动方案'">#{{ versionNumber(v) }} {{ v.snapshot.topic || '手动方案' }}</span><small>{{ versionRecordLabel(v) }}</small></div><div class="version-actions"><button @click="restore(v)">载入</button><button class="version-delete" @click="deleteTopic(v)">删除</button></div></div>
           </details>
-          <details><summary>更多检索工具</summary>
+          <details v-if="otherVersions.length">
+            <summary>其他主题历史 · {{ otherVersions.length }}</summary>
+            <div v-for="v in otherVersions" :key="v.id" class="version"><div class="version-copy"><span class="version-name" :title="v.snapshot.topic || '手动方案'">#{{ historyNumber(v) }} {{ v.snapshot.topic || '手动方案' }}</span><small>{{ versionRecordLabel(v) }}</small></div><div class="version-actions"><button @click="restore(v)">载入</button><button class="version-delete" @click="deleteTopic(v)">删除</button></div></div>
+          </details>
+          <details>
+            <summary>更多检索工具</summary>
             <p class="hint">MeSH 按需查询 NLM 官方词表，完整词库统计暂不可用。</p>
           </details>
         </aside>
@@ -213,14 +240,14 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getResearch, postResearch } from '../api'
 import { readSession, writeSession } from '../searchState'
-import { buildQuery, dateFields, formatTerm } from '../strategy'
+import { formatTerm, renumberGroups, buildQuery, dateFields } from '../strategy'
 import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
 import OfficialMeshLookup from './OfficialMeshLookup.vue'
 import SearchTermSuggestions from './SearchTermSuggestions.vue'
 import PromptSettings from './PromptSettings.vue'
 import SearchModelSelect from './SearchModelSelect.vue'
-const props = defineProps({ projectId: { type: Number, required: true }, userId: { type: Number, default: 0 }, canConfigurePrompt: Boolean, disabled: Boolean })
-const emit = defineEmits(['apply', 'strategy-change'])
+const props = defineProps({ historyRefreshKey: { type: String, default: '' }, projectId: { type: Number, required: true }, userId: { type: Number, default: 0 }, canConfigurePrompt: Boolean, disabled: Boolean })
+const emit = defineEmits(['apply', 'strategy-change', 'topic-change', 'strategy-status'])
 const assistance = inject('researchAssistance', null)
 const canUseAi = computed(() => assistance?.ready.value && !assistance.pending.value && !assistance.busy.value)
 const aiPost = (path, payload) => {
@@ -231,8 +258,11 @@ let disposed = false, noticeTimer
 onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
 let nextKey = 0
 let nextGroupNumber = 0
-const emptyDraft = () => ({ topic: '', groups: [], operator: 'AND', expression: '', study_types: [] })
+const emptyDraft = () => ({ topic_id: globalThis.crypto.randomUUID(), topic: '', groups: [], operator: 'AND', expression: '', study_types: [], custom_study_types: {} })
 const draft = ref(emptyDraft())
+const committedTopic = ref('')
+let topicDraft = emptyDraft()
+watch(draft, value => { if (value.topic.trim() === committedTopic.value) topicDraft = JSON.parse(JSON.stringify(value)) }, { deep: true, flush: 'sync' })
 const preflight = ref(null), regenerating = ref(null), annotating = ref(null)
 const groupWizard = ref(null)
 const pendingMode = ref('concept'), wizardStep = ref('mode'), addingGroup = ref(false)
@@ -264,16 +294,50 @@ const canGoBack = computed(() => wizardStep.value === 'review' && !addingGroup.v
 const roles = { P: '人群', I: '干预', C: '对照', O: '结局' }
 const isPicos = computed(() => draft.value.decomposition_mode === 'picos')
 const expanded = ref(null), activePanel = ref(null), promptOpen = ref(false)
+const groupExpansion = ref({})
+function groupIsOpen(item) { return groupExpansion.value[item.key] ?? (draft.value.groups.length <= 3 || draft.value.groups[0]?.key === item.key) }
+const allGroupsOpen = computed(() => draft.value.groups.every(groupIsOpen))
+const allGroupsClosed = computed(() => draft.value.groups.every(item => !groupIsOpen(item)))
+function setAllGroupsOpen(value) { groupExpansion.value = Object.fromEntries(draft.value.groups.map(item => [item.key, value])) }
+function toggleGroupBody(item) { groupExpansion.value[item.key] = !groupIsOpen(item) }
+function fitDefinition(element) {
+  element.style.height = 'auto'
+  element.style.height = `${Math.min(220, Math.max(84, element.scrollHeight))}px`
+}
+const vAutoSize = { mounted: fitDefinition, updated: fitDefinition }
 const participatingCount = computed(() => draft.value.groups.filter(group => group.enabled).length)
-const studyType = computed({
-  get: () => draft.value.study_types.length > 1 ? 'multiple' : draft.value.study_types[0] || '',
-  set: value => { if (value !== 'multiple') { draft.value.study_types = value ? [value] : []; draft.value.study_candidates = {} } },
-})
 const busy = ref(false), loading = ref(true), error = ref(''), notice = ref(''), versions = ref([]), filters = ref({})
 const pubmedFields = ref([{ tag: 'tiab', label: 'Title/Abstract' }, { tag: 'ti', label: 'Title' }, { tag: 'tw', label: 'Text Word' }])
 const allowedFields = computed(() => ['Mesh', ...pubmedFields.value.map(field => field.tag)])
+const studyDefinitions = computed(() => ({ ...filters.value, ...Object.fromEntries(
+  Object.entries(draft.value.custom_study_types || {}).map(([key, value]) => [key, {
+    label: value.label, candidates: [...new Set(value.terms.filter(term => term.text.trim()).map(term => formatTerm(term.text.trim(), term.field)))],
+  }])) }))
+function toggleStudyType(key, checked) {
+  draft.value.study_types = checked ? [...new Set([...draft.value.study_types, key])] : draft.value.study_types.filter(type => type !== key)
+  if (!checked && draft.value.study_candidates) delete draft.value.study_candidates[key]
+}
+function addStudyType() {
+  if (Object.keys(draft.value.custom_study_types || {}).length >= 20) { error.value = '自定义研究类型最多20个。'; return }
+  const key = `custom_${globalThis.crypto.randomUUID()}`
+  draft.value.custom_study_types = { ...draft.value.custom_study_types, [key]: { label: '', terms: [{text:'',field:'tiab'}] } }
+  toggleStudyType(key, true)
+}
+function changeStudyTerms(key, value) {
+  const field = draft.value.custom_study_types[key].terms[0]?.field || 'tiab'
+  draft.value.custom_study_types[key].terms = value.split('\n').map(text => ({ text, field }))
+  if (draft.value.study_candidates) delete draft.value.study_candidates[key]
+}
+function changeStudyField(key, field) {
+  draft.value.custom_study_types[key].terms.forEach(term => { term.field = field })
+  if (draft.value.study_candidates) delete draft.value.study_candidates[key]
+}
+function removeStudyType(key) {
+  toggleStudyType(key, false)
+  delete draft.value.custom_study_types[key]
+}
 function filterCandidates(type) {
-  const filter = filters.value[type]
+  const filter = studyDefinitions.value[type]
   return filter?.candidates || filter?.query.slice(1, -1).split(' OR ') || []
 }
 function candidateSelected(type, word) {
@@ -333,6 +397,7 @@ function createManualGroup() {
     const item = group({ name: row.name, definition: row.definition, enabled: false, terms: [] })
     draft.value.groups.push(item)
     expanded.value = item.key
+    groupExpansion.value[item.key] = true
     groupWizard.value.close()
   } catch (cause) {
     wizardError.value = cause.message
@@ -460,7 +525,10 @@ function appendGroupSuggestions(item) {
 }
 function resetDraft() {
   if (!window.confirm('清空当前草稿？已保存的版本仍可载入。')) return
+  rememberTopicDraft(topicDraft)
+  committedTopic.value = ''; nextGroupNumber = 0; lastSaved = null
   draft.value = emptyDraft()
+  emit('topic-change', '')
   adoptedTopic.value = ''
   reviewRows.value = []
   activePanel.value = null
@@ -476,7 +544,7 @@ async function copyQuery() {
   }
 }
 function closeEditor() { expanded.value = null }
-function toggleGroup(item) { expanded.value = expanded.value === item.key ? null : item.key }
+function toggleGroup(item) { groupExpansion.value[item.key] = true; expanded.value = expanded.value === item.key ? null : item.key }
 function removeTerm(item, index) { item.terms.splice(index, 1) }
 function removeGroup(index) {
   if (window.confirm('删除这个组？引用该组的自定义表达式需要重新编辑。')) {
@@ -575,6 +643,8 @@ function applyGeneratedGroups(review) {
     throw Error('每个策略最多 20 组。')
   }
   if (!review.single) {
+    nextGroupNumber = 0
+    groupExpansion.value = {}
     if (adoptedTopic.value !== draft.value.topic) { draft.value.study_types = []; draft.value.study_candidates = {} }
     draft.value.groups = []
     draft.value.expression = ''
@@ -622,17 +692,18 @@ let lastSaved = null
 async function saveVersion() {
   const body = payload(), fingerprint = JSON.stringify(body)
   if (lastSaved?.fingerprint === fingerprint) return lastSaved.version
+  ++historyGeneration
   const version = await postResearch('strategies/', body)
   if (disposed) return null
   versions.value.unshift(version)
   lastSaved = { fingerprint, version }
   return version
 }
-function save() { return run(async () => { const version = await saveVersion(); if (version) notice.value = `已保存版本 #${version.id}` }) }
+function save() { return run(async () => { const version = await saveVersion(); if (version) notice.value = `已保存版本 #${versionNumber(version)}` }) }
 function enterPreview() { return run(async () => {
   if (!preflight.value || preflight.value.sourceQuery !== localQuery.value) throw Error('策略已修改，请重新预检。')
   const version = await saveVersion()
-  if (version && !disposed) emit('apply', { query: version.snapshot.query, strategyId: version.id })
+  if (version && !disposed) emit('apply', { topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: version.snapshot.query, strategyId: version.id })
 }) }
 function apply() {
   return run(async () => {
@@ -689,7 +760,76 @@ async function annotateGroup(item) {
     annotating.value = null
   }
 }
-function restore(v, initial = false) { if (!initial && !window.confirm('载入版本将替换当前未保存的编辑，是否继续？')) return; nextGroupNumber = Math.max(nextGroupNumber, ...v.snapshot.groups.map(g => Number(g.group_id?.slice(1)) || 0)); draft.value = { ...v.snapshot, groups: v.snapshot.groups.map(g => group(JSON.parse(JSON.stringify(g)))) }; adoptedTopic.value = v.snapshot.topic; activePanel.value = null; closeEditor(); notice.value = initial ? '' : `已载入版本 #${v.id}` }
+function historyNumber(version) {
+  return version.history_number || versions.value.filter(v => v.id <= version.id).length || 1
+}
+function topicKey(version) { return version.snapshot.topic_id || `legacy:${version.id}` }
+function versionNumber(version) {
+  return version.display_number || versions.value.filter(v => topicKey(v) === topicKey(version) && v.id <= version.id).length || 1
+}
+async function deleteTopic(version) {
+  if (!window.confirm(`删除历史主题「${version.snapshot.topic || '手动方案'}」及其全部历史版本？检索记录和已转入初筛的数据会保留。`)) return
+  await run(async () => {
+    ++historyGeneration
+    const response = await postResearch(`strategies/${version.id}/delete-topic/`, { project_id: props.projectId })
+    if (disposed) return
+    ++historyGeneration
+    versions.value = response.versions
+    writeSession(`${draftKey()}:topic:${response.topic_id}`, null)
+    if (draft.value.topic_id === response.topic_id) {
+      committedTopic.value = ''; nextGroupNumber = 0; lastSaved = null
+      draft.value = emptyDraft(); topicDraft = JSON.parse(JSON.stringify(draft.value))
+      adoptedTopic.value = ''; reviewRows.value = []; activePanel.value = null; groupExpansion.value = {}; closeEditor()
+      emit('topic-change', { topic: '', topic_id: draft.value.topic_id })
+    }
+    notice.value = response.message
+  })
+}
+function versionRecordLabel(version) {
+  const records = version.records
+  if (!records) return '尚未获取题录'
+  return `${records.preview ? '预览题录' : '完整获取'} ${Number(records.retrieved || 0).toLocaleString('zh-CN')} 篇${['pending', 'running'].includes(records.status) ? ' · 获取中' : records.status === 'partial' ? ' · 部分结果' : records.status === 'expired' ? ' · 题录已清理' : ''}`
+}
+function rememberTopicDraft(value) {
+  if (value.topic.trim()) writeSession(`${draftKey()}:topic:${value.topic_id}`, value)
+}
+function commitTopic() {
+  const topic = draft.value.topic.trim()
+  if (topic === committedTopic.value) return
+  rememberTopicDraft(topicDraft)
+  restore({ snapshot: { ...emptyDraft(), topic } }, true)
+  lastSaved = null; reviewRows.value = []; groupExpansion.value = {}
+  notice.value = topic ? '已切换研究主题；原主题的历史版本保留。' : ''
+}
+function restore(v, initial = false) {
+  if (!initial && !window.confirm('载入版本将替换当前未保存的编辑，是否继续？')) return
+  if (!initial) rememberTopicDraft(topicDraft)
+  lastSaved = null
+  const snapshot = renumberGroups({ custom_study_types: {}, ...v.snapshot, topic_id: v.snapshot.topic_id || (v.id ? `legacy:${v.id}` : globalThis.crypto.randomUUID()) })
+  committedTopic.value = (snapshot.topic || '').trim()
+  nextGroupNumber = Math.max(0, ...snapshot.groups.map(g => Number(g.group_id?.slice(1)) || 0))
+  draft.value = { ...snapshot, topic: committedTopic.value, groups: snapshot.groups.map(g => group(JSON.parse(JSON.stringify(g)))) }
+  topicDraft = JSON.parse(JSON.stringify(draft.value))
+  adoptedTopic.value = v.snapshot.topic; activePanel.value = null; groupExpansion.value = {}; closeEditor()
+  emit('topic-change', { topic: committedTopic.value, topic_id: draft.value.topic_id })
+  notice.value = initial ? '' : `已载入版本 #${versionNumber(v)}`
+}
+watch([draft, versions, localQuery, logicError], () => {
+  const version = !logicError.value && localQuery.value && versions.value.find(v => topicKey(v) === draft.value.topic_id && v.snapshot.query === localQuery.value)
+  emit('strategy-status', { topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: localQuery.value, completed: !!version, versionId: version?.id })
+}, { deep: true, immediate: true })
+const currentVersions = computed(() => versions.value.filter(v => topicKey(v) === draft.value.topic_id))
+const otherVersions = computed(() => {
+  const seen = new Set()
+  return versions.value.filter(v => { const key = topicKey(v); if (key === draft.value.topic_id || seen.has(key)) return false; seen.add(key); return true })
+})
+let historyGeneration = 0
+watch(() => props.historyRefreshKey, async () => {
+  const token = ++historyGeneration
+  try { const response = await getResearch('strategies/', { project_id: props.projectId }); if (!disposed && token === historyGeneration) versions.value = response.versions }
+  catch { /* Existing versions remain available when refreshing acquisition counts fails. */ }
+})
+
 onMounted(async () => {
   await run(async () => {
     const response = await getResearch('strategies/', { project_id: props.projectId })
@@ -734,6 +874,15 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .design-steps { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 0; list-style: none; color: var(--design-muted); font-size: 12px; }
 .design-steps li + li::before { content: '—'; color: #a3a9b9; margin-right: 20px; }
 .design-steps .current { color: var(--design-accent); font-weight: 650; }
+.study-type-options { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }.study-type-option { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border:1px solid #e2e8f0; border-radius:8px; font-size:.8rem; }.study-type-option:has(input:checked) { background:#eef2ff; border-color:#a5b4fc; color:#4338ca; }.custom-study-editor { padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-top:8px; }.custom-study-editor { min-width:0; overflow-wrap:anywhere; }
+.custom-study-editor summary { line-height:1.6; }
+.custom-study-editor .custom-study-field { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; min-width:0; margin:12px 0 0; font-size:.78rem; }
+.custom-study-field > span { display:block; line-height:1.5; }
+.custom-study-editor .custom-study-field > input,
+.custom-study-editor .custom-study-field > select,
+.custom-study-editor .custom-study-field > textarea { display:block; box-sizing:border-box; width:100%; max-width:100%; min-width:0; margin:0; }
+.custom-study-field > textarea { min-height:96px; resize:vertical; }
+.custom-study-editor > button { margin-top:12px; }
 .topic-card, .query-panel { background: white; border: 1px solid var(--design-border); border-radius: 14px; padding: 20px; }
 .topic-bar { display: flex; gap: 10px; margin-top: 12px; }
 .topic-bar input { flex: 1; }
@@ -760,6 +909,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .empty > span { font-size: 28px; color: #8b74db; }
 .empty p { margin-top: 6px; }
 .concept { background: white; border: 1px solid #e2e5ee; border-radius: 12px; overflow: hidden; }
+.concept + .concept { margin-top: 14px; }
 .concept.muted { background: #fafbff; }
 .concept-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fcfcff; padding: 10px 14px; border-bottom: 1px solid #eff0f6; }
 .concept-head strong { overflow-wrap: anywhere; }
@@ -775,9 +925,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .chip-main, .chip-remove { border: 0; background: transparent; color: inherit; padding: 3px 6px; font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
 .chip-remove { color: #68748b; padding-inline: 4px 7px; }
 .chip-add { padding: 3px 8px; border-style: dashed; font-size: 12px; }
-.group-connector { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
-.group-connector::before, .group-connector::after { content: ''; height: 1px; flex: 1; background: #e3e6f0; }
-.group-connector select { background: #f1eefb; color: #6d55b9; padding: 2px 10px; border: 0; font-size: 11px; }
 .definition-editor { padding: 10px 14px 4px; background: #fafbfe; }
 .definition-editor label { display: block; margin-bottom: 6px; }
 .group-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 14px; }
@@ -799,30 +946,83 @@ pre { margin: 5px 0 8px; padding: 12px; max-height: 270px; overflow: auto; white
 .query-logic { padding-bottom: 12px; margin-bottom: 11px; border-bottom: 1px solid #edf0f6; }
 .query-logic .hint { margin-top: 5px; }
 .preflight-result { margin-top: 12px; padding: 10px; background: #f6f7fb; border-radius: 8px; overflow-wrap: anywhere; }
-.preflight-result button { margin-top: 8px; }
+.preflight-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.preflight-copy { flex: 1; min-width: 140px; }
+.preflight-copy .hint { margin: 4px 0 0; }
+.preflight-summary button { flex-shrink: 0; margin-left: auto; }
 .term-annotation { margin-left: 5px; color: var(--design-muted); font-size: 11px; }
 .query-actions, .dialog-actions { display: flex; gap: 8px; margin-top: 16px; }
 .query-actions > button { flex: 1; }
 .dialog-actions { justify-content: flex-end; }
 details { margin-top: 11px; font-size: 12px; color: var(--design-muted); }
 summary { cursor: pointer; }
+.version-copy { display:flex; flex:1; flex-direction:column; gap:3px; min-width:0; }
+.version-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.version-actions { display:flex; align-items:center; gap:2px; flex:0 0 auto; }
+.version .version-actions > button { display:inline-flex; align-items:center; justify-content:center; width:auto; min-width:0; min-height:26px; margin:0; padding:3px 6px; border:0; border-radius:5px; background:transparent; color:#6366f1; font-size:12px; font-weight:500; line-height:20px; box-shadow:none; }
+.version .version-actions > button:hover:not(:disabled) { background:#eef2ff; color:#4f46e5; }
+.version .version-actions > .version-delete { color:#94a3b8; }
+.version .version-actions > .version-delete:hover:not(:disabled) { background:#fff1f2; color:#dc2626; }
+.version .version-actions > button:focus-visible { outline:2px solid #c7d2fe; outline-offset:1px; }
+.version-copy small { color:#94a3b8; font-size:.7rem; }
 .version { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
 .strategy-dialog { position: fixed; inset: 0; margin: auto; background: #fff; color: var(--design-ink); width: min(520px,94vw); max-height: 88vh; padding: 20px; border: 0; border-radius: 18px; box-shadow: 0 24px 90px #20214b35; }
-.group-wizard { width: min(760px,94vw); }
+.group-wizard {
+  --design-ink: #334155;
+  width: min(760px, calc(100vw - 24px));
+  height: min(440px, calc(100vh - 32px));
+  height: min(440px, calc(100dvh - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+.group-wizard.reviewing-concepts {
+  height: min(820px, calc(100vh - 32px));
+  height: min(820px, calc(100dvh - 32px));
+}
+.group-wizard > form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.group-wizard .wizard-scroll-region {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.group-wizard .wizard-scroll-region > fieldset { display: block; min-width: 0; margin: 0; }
+.group-wizard .wizard-footer { position: static; z-index: auto; }
+.wizard-concept-count { display: inline-block; margin-left: 10px; color: #94a3b8; font-size: .72rem; font-weight: 500; white-space: nowrap; }
+.group-wizard .wizard-header > button { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; padding:0; border:0; border-radius:8px; background:#f1f5f9; color:#64748b; font-size:20px; }
 .group-wizard, .term-dialog { padding: 0; }
 .strategy-dialog::backdrop { background: #1e264255; backdrop-filter: blur(3px); }
 .wizard-header { padding: 18px 24px; border-bottom: 1px solid #edf0f6; }
 .wizard-step { font-size: 11px; letter-spacing: .08em; color: #7566a1; }
 .wizard-body { padding: 16px 24px; }
 .wizard-footer { justify-content: space-between; align-items: center; margin: 0; padding: 14px 24px; border-top: 1px solid #edf0f6; background: #fafbfe; }
-.group-wizard > form > .error { margin: 9px 24px 0; }
+.group-wizard .wizard-scroll-region > .error { margin: 9px 24px 0; }
 .mode-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .mode-choices label { padding: 16px; border: 1px solid #dce1ee; border-radius: 10px; cursor: pointer; }
 .mode-choices label.chosen { border-color: var(--design-accent); background: #f5f6ff; }
 .mode-choices span { display: block; margin-top: 5px; }
-.review-row { display: grid; grid-template-columns: 72px minmax(100px,1fr) minmax(0,2fr) auto; gap: 10px; align-items: start; margin: 10px 0; }
-.review-row strong { padding-top: 8px; color: #6752ba; font-size: 12px; }
-.review-row textarea { margin-bottom: 0; }
+.review-concepts { display:grid; gap:12px; margin:16px 0; }
+.review-concept-card { padding:14px 16px; border:1px solid #e2e8f0; border-radius:12px; background:#fafbff; }
+.review-concept-heading { display:flex; align-items:flex-end; gap:12px; margin-bottom:12px; }
+.review-concept-badge { align-self:center; display:inline-flex; align-items:center; flex-shrink:0; padding:5px 8px; border-radius:7px; background:#eef2ff; color:#6366f1; font-size:.75rem; font-weight:700; }
+.review-name { flex:1; min-width:0; }
+.review-name,.review-definition { display:flex; flex-direction:column; gap:6px; margin:0; color:#64748b; font-size:.75rem; }
+.review-name input { width:100%; height:38px; padding:8px 11px; border-radius:8px; background:#fff; font-size:.85rem; font-weight:600; }
+.review-definition textarea { width:100%; min-height:84px; max-height:220px; margin:0; padding:10px 12px; border-radius:8px; background:#fff; color:#475569; font-size:.82rem; line-height:1.7; resize:vertical; }
+.review-concept-heading .remove-concept { width:32px; height:38px; flex-shrink:0; display:grid; place-items:center; padding:0; border:0; background:transparent; color:#94a3b8; }
+.review-concept-heading .remove-concept:hover { color:#dc2626; background:#fef2f2; }
+.concept-list-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.concept-head .group-fold { display:grid; place-items:center; width:24px; height:26px; padding:0; flex-shrink:0; border:0; background:transparent; color:#94a3b8; font-size:.68rem; }
+.group-term-count { color:#94a3b8; font-size:.68rem; white-space:nowrap; }
+@media(max-width:600px) { .review-concept-card { padding:12px; }.review-concept-heading { gap:8px; }.review-concept-badge { max-width:100px; }.group-term-count { width:100%; padding-left:32px; }.concept-list-actions { width:100%; } }
 .feedback { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: #eeebff; color: #5240b7; }
 .error, .feedback.error { color: #a42643; }
 @media (max-width: 1050px) { .editor-layout { grid-template-columns: minmax(0,1fr); } .query-panel { position: static; } }
@@ -831,7 +1031,7 @@ summary { cursor: pointer; }
   h1 { font-size: 20px; }
   .design-steps { gap: 6px; }
   .design-steps li + li::before { margin-right: 6px; }
-  .topic-bar, .mode-choices, .review-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .topic-bar, .mode-choices { display: grid; grid-template-columns: minmax(0, 1fr); }
   .dialog-actions { flex-wrap: wrap; }
   .wizard-header, .wizard-body, .wizard-footer { padding-inline: 14px; }
 }

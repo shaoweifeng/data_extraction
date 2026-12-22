@@ -242,7 +242,7 @@ function navigateStage(event, index) {
 const auth = useAuthStore()
 const currentYear = new Date().getFullYear()
 const primaryTarget = computed(() => (
-  auth.user ? { name: 'Home' } : { name: 'Login', query: { mode: 'register' } }
+  auth.user ? { name: 'Home' } : { name: 'Login' }
 ))
 
 async function handleLogout() {

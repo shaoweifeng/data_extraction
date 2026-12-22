@@ -9,11 +9,13 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.models import Project
 from core.services.access_policy import ProjectAccessPolicy
 from core.services.file_response import private_response_headers
 from core.screening.services.import_errors import ScreeningImportError
 from .errors import ResearchError
 from .models import LiteratureSearch
+from .presentation import searches_for, strategy_versions, full_runs
 
 
 def boundary(func):
@@ -70,6 +72,12 @@ def search_payload(row):
     from django.conf import settings
     result = {k: getattr(row, k) for k in ('id', 'source', 'query', 'limit', 'status', 'total', 'retrieved',
         'error', 'provenance', 'strategy_snapshot', 'limits_snapshot', 'screening_batch_id', 'task_id', 'started_at', 'heartbeat_at', 'storage_bytes', 'created_at', 'finished_at')}
+    if not hasattr(row, 'display_number'):
+        display = searches_for(row.project_id).filter(pk=row.pk).values('display_number', 'topic_name', 'topic_key').first() or {}
+        row.display_number, row.topic_name = display.get('display_number', 1), display.get('topic_name', '')
+        row.topic_key = display.get('topic_key', '')
+    result['topic_id'] = row.topic_key
+    result['display_number'], result['topic'] = row.display_number, row.topic_name
     result['screening_batch_status'] = row.screening_batch.status if row.screening_batch_id else None
     result['retention_expires_at'] = (row.finished_at + timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
         if row.finished_at and not row.screening_batch_id else None)
@@ -94,9 +102,19 @@ def dispatch(row):
 def searches(request):
     project = project_for(request)
     if request.method == 'GET':
-        rows = LiteratureSearch.objects.filter(project=project).select_related('screening_batch').order_by('-pk')
-        data = paginate(rows, request, search_payload)
-        running = rows.filter(status__in=('pending', 'running')).first()
+        all_rows = searches_for(project).select_related('screening_batch')
+        rows = all_rows
+        if 'topic_id' in request.query_params:
+            rows = rows.filter(topic_key=request.query_params['topic_id'])
+        elif 'topic' in request.query_params:
+            topic = request.query_params['topic'].strip()
+            if len(topic) > 2000:
+                raise ResearchError('研究主题不能超过 2000 字。')
+            rows = rows.filter(topic_name=topic)
+        data = paginate(rows.order_by('-pk'), request, search_payload)
+        data['summary'] = {'completed_full': full_runs(rows).filter(status='completed', retrieved__gt=0).exists(),
+                           'running': rows.filter(status__in=('pending', 'running')).exists()}
+        running = all_rows.filter(status__in=('pending', 'running')).order_by('-pk').first()
         data['active_run'] = search_payload(running) if running else None
         return Response(data)
     source, query = request.data.get('source'), request.data.get('query')
@@ -109,13 +127,28 @@ def searches(request):
                     minimum=1 if preview_mode else 0, maximum=200 if preview_mode else budget()['max_records'])
     preview_id = request.data.get('preview_id')
     provenance = {'purpose': 'preview'} if preview_mode else {}
-    strategy_snapshot = {'source': source, 'query': query.strip()}
+    topic = request.data.get('topic', '')
+    if not isinstance(topic, str) or len(topic.strip()) > 2000:
+        raise ResearchError('研究主题须为不超过 2000 字的文本。')
+    strategy_snapshot = {'source': source, 'query': query.strip(), 'topic': topic.strip()}
+    topic_id = request.data.get('topic_id')
+    if topic_id is not None:
+        if not isinstance(topic_id, str) or len(topic_id) > 100:
+            raise ResearchError('研究主题标识无效。')
+        strategy_snapshot['topic_id'] = topic_id
     strategy_id = request.data.get('strategy_id')
     if strategy_id is not None:
         from .models import SearchStrategy
         strategy = visible(SearchStrategy, request, integer(strategy_id))
         if strategy.project_id != project.pk or source != 'pubmed' or strategy.snapshot.get('query') != query.strip():
             raise ResearchError('检索策略与当前项目、数据库或检索式不匹配。')
+        if 'topic' in request.data and topic.strip() != strategy.snapshot.get('topic', '').strip():
+            raise ResearchError('研究主题与已保存策略不一致，请重新保存策略。')
+        strategy_topic_id = strategy.snapshot.get('topic_id') or f'legacy:{strategy.pk}'
+        if topic_id is not None and topic_id != strategy_topic_id:
+            raise ResearchError('研究主题与已保存策略不一致。')
+        strategy_snapshot['topic_id'] = strategy_topic_id
+        strategy_snapshot['topic'] = strategy.snapshot.get('topic', '').strip()
         strategy_snapshot['strategy_id'] = strategy.pk
         strategy_snapshot['snapshot'] = strategy.snapshot
     if preview_id is not None:
@@ -208,8 +241,7 @@ def strategies(request):
     from .strategy import compile_strategy, FILTERS, FILTER_VERSION, PUBMED_FIELDS, SOURCE
     project = project_for(request)
     if request.method == 'GET':
-        return Response({'versions': [{'id': s.pk, 'snapshot': s.snapshot, 'created_at': s.created_at}
-            for s in SearchStrategy.objects.filter(project=project).order_by('-pk')[:30]],
+        return Response({'versions': strategy_versions(project),
             'filters': FILTERS, 'filter_version': FILTER_VERSION, 'source': SOURCE,
             'pubmed_fields': [{'tag': tag, 'label': label} for tag, label in PUBMED_FIELDS.items()]})
     snapshot = compile_strategy(request.data)
@@ -217,7 +249,7 @@ def strategies(request):
     throttle(request.user)
     row = save_configuration(SearchStrategy, project=project, user=request.user, field='snapshot', value=snapshot)
     audit(request, project, 'search_strategy_save', {'version_id': row.pk})
-    return Response({'id': row.pk, 'snapshot': snapshot, 'created_at': row.created_at}, status=201)
+    return Response(next(item for item in strategy_versions(project) if item['id'] == row.pk), status=201)
 
 
 @api_view(['POST'])
@@ -345,3 +377,33 @@ def audit(request, project, operation, detail):
     from core.models import ActivityLog
     ActivityLog.objects.create(project=project, created_by=request.user,
         operation_type=operation, operation_detail=detail)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@boundary
+def delete_strategy_topic(request, version_id):
+    """Remove a topic from history while preserving downstream source provenance."""
+    from django.db import transaction
+    from django.db.models import Q
+    from django.contrib.auth import get_user_model
+    from .models import SearchStrategy
+    project = project_for(request)
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        Project.objects.select_for_update().get(pk=project.pk)
+        version = SearchStrategy.objects.get(pk=version_id, project=project)
+        topic_id = version.snapshot.get('topic_id') or f'legacy:{version.pk}'
+        condition = Q(snapshot__topic_id=topic_id)
+        if topic_id.startswith('legacy:') and topic_id[7:].isdigit():
+            condition |= Q(pk=int(topic_id[7:]), snapshot__topic_id__isnull=True)
+        rows = SearchStrategy.objects.select_for_update().filter(project=project).filter(condition)
+        count = 0
+        for row in rows:
+            if not row.snapshot.get('history_deleted'):
+                row.snapshot = {**row.snapshot, 'history_deleted': True}
+                row.save(update_fields=['snapshot'])
+                count += 1
+        audit(request, project, 'search_topic_history_delete', {'topic_id': topic_id, 'versions': count})
+    return Response({'versions': strategy_versions(project), 'topic_id': topic_id,
+                     'message': '已删除历史主题，检索记录及已转入初筛的数据保留。'})

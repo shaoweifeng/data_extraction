@@ -28,6 +28,21 @@ class StrategyTests(SimpleTestCase):
         self.assertTrue(result['query'].startswith('(' + base + ') AND ('))
         self.assertEqual(result['base_query'], base)
 
+    def test_custom_and_multiple_study_types_preserve_grouped_or_logic(self):
+        data = draft()
+        data['study_types'] = ['cohort', 'custom_retrospective']
+        data['custom_study_types'] = {'custom_retrospective': {'label':'回顾性研究', 'terms':[
+            {'text':'retrospective', 'field':'tiab'}, {'text':'Retrospective Studies', 'field':'Mesh'}]}}
+        result = compile_strategy(data)
+        self.assertIn(') AND (("Cohort Studies"[Mesh] OR cohort[tiab] OR longitudinal[tiab]) OR ("retrospective"[tiab] OR "Retrospective Studies"[Mesh]))', result['query'])
+        self.assertEqual(result['custom_study_types'], data['custom_study_types'])
+        data['study_operator']='NOT'
+        self.assertIn(') NOT (', compile_strategy(data)['query'])
+        data['study_candidates']={'custom_retrospective':['"retrospective"[tiab]']}
+        self.assertNotIn('"Retrospective Studies"[Mesh]', compile_strategy(data)['query'])
+        data['custom_study_types']['custom_retrospective']['terms'][0]['text']='bad" OR all[sb]'
+        with self.assertRaises(ResearchError): compile_strategy(data)
+
     def test_group_field_applies_to_all_free_terms_and_keeps_mesh_evidence(self):
         data = draft()
         group = data['groups'][0]

@@ -42,7 +42,7 @@ watch(() => route.meta.legalType, load)
 </script>
 
 <style scoped>
-.legal-page { min-height: 100vh; padding: 2rem 1rem; background: #f5f3ff; }
+.legal-page { min-height: var(--app-page-height, 100vh); padding: 2rem 1rem; background: #f5f3ff; }
 .legal-card { max-width: 900px; margin: 0 auto; padding: 2.25rem; border-radius: 16px; background: #fff; box-shadow: 0 10px 35px rgba(49,46,129,.1); }
 .back-link { color: #6366f1; text-decoration: none; }
 header { margin: 1.5rem 0; padding-bottom: 1rem; border-bottom: 1px solid #e2e8f0; }

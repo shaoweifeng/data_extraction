@@ -1,6 +1,7 @@
-"""Lossless handoff into the existing screening import lifecycle."""
+"""Bibliography handoff with stable links to retained search source records."""
 import tempfile
 import logging
+from contextlib import ExitStack
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import UploadedFile
@@ -13,7 +14,7 @@ from core.screening.services.import_errors import ScreeningImportError
 from core.screening.services.import_limits import ImportLimits, validate_projected_reference_count
 from core.screening.services.import_service import create_add_import
 from .errors import ResearchError
-from .exports import write_transfer, records_for_run
+from .exports import write_transfer_parts, records_for_run
 from .models import LiteratureSearch
 
 
@@ -55,18 +56,26 @@ def handoff_to_screening(run, user, *, acknowledge_partial=False):
 
             from core.storage_layout import scratch_directory
             folder = scratch_directory(run.project_id, 'search')
-            with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode='w+b', dir=folder) as stream:
-                write_transfer(stream, records_for_run(run), validate=validate,
-                               max_bytes=min(limits.max_file_bytes, limits.max_total_bytes))
-                size = stream.tell()
-                stream.seek(0)
-                upload = UploadedFile(file=stream, name=f'search-{run.pk}-{run.source}.xml',
-                                      content_type='application/xml', size=size)
-                batch = create_add_import(project=run.project, user=user, uploaded_files=[upload])
+            with ExitStack() as stack:
+                def open_stream():
+                    return stack.enter_context(tempfile.SpooledTemporaryFile(
+                        max_size=2 * 1024 * 1024, mode='w+b', dir=folder))
+
+                streams = write_transfer_parts(records_for_run(run), open_stream=open_stream,
+                    validate=validate, max_file_bytes=limits.max_file_bytes,
+                    max_total_bytes=limits.max_total_bytes, max_files=limits.max_files)
+                uploads = []
+                for index, stream in enumerate(streams, 1):
+                    size = stream.tell()
+                    stream.seek(0)
+                    uploads.append(UploadedFile(file=stream,
+                        name=f'search-{run.pk}-{run.source}-part-{index}.xml',
+                        content_type='application/xml', size=size))
+                batch = create_add_import(project=run.project, user=user, uploaded_files=uploads)
             saved_files = [(f.raw_file.storage, f.raw_file.name) for f in batch.files.all()]
             run.screening_batch = batch
             run.provenance = {**run.provenance, 'screening_batch_id': batch.pk,
-                              'handoff_record_count': count, 'handoff_format': 'literature-search-transfer-v1'}
+                              'handoff_record_count': count, 'handoff_format': 'literature-search-bibliography-v1'}
             run.save(update_fields=['screening_batch', 'provenance'])
             for source in batch.files.select_related('source_file'):
                 data_file = source.source_file

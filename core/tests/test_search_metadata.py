@@ -165,9 +165,10 @@ class SearchMetadataIntegrationTests(TestCase):
         ref = ScreeningReference.objects.get(import_batch=batch)
         self.assertEqual(bibliography_snapshot(ref), record.bibliography)
         raw = ref.raw_metadata_record.raw_fields
-        self.assertEqual(raw['source_response'], record.raw)
+        self.assertNotIn('source_response', raw)
         self.assertEqual(raw['search']['record_id'], record.pk)
-        self.assertEqual(raw['search']['strategy_snapshot'], run.strategy_snapshot)
+        self.assertNotIn('strategy_snapshot', raw['search'])
+        self.assertNotIn('query', raw['search'])
         self.assertEqual(raw['source_sha256'], record.raw_sha256)
         self.assertEqual(list(source_records_for_reference(ref)), [record])
         self.assertEqual(batch.files.get().source_file.metadata['literature_search_id'], run.pk)
@@ -175,6 +176,42 @@ class SearchMetadataIntegrationTests(TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.data['batch_id'], batch.pk)
         self.assertEqual(ReferenceImportBatch.objects.count(), 1)
+
+    def test_source_fields_survive_nbib_and_ris_export_without_another_request(self):
+        xml = PUBMED_XML.replace('<DescriptorName>Humans</DescriptorName>', '<DescriptorName MajorTopicYN="Y">Humans</DescriptorName><QualifierName MajorTopicYN="Y">therapy</QualifierName>')
+        run = self.run_with_record(payload=parse_pubmed(xml)[0])
+        record = run.records.get()
+        output = b''.join(nbib_chunks([record])).decode()
+        self.assertIn('PT  - Journal Article', output)
+        self.assertIn('PT  - Randomized Controlled Trial', output)
+        self.assertIn('MH  - *Humans/*therapy', output)
+        self.assertIn('OT  - 治疗', output)
+        self.assertIn('FAU - 张, 三', output)
+        self.assertIn('FAU - 研究协作组', output)
+        self.assertIn('AD  - University X; Hospital Y', output)
+        self.assertNotIn('PHST-', output)
+        self.assertNotIn('COIS-', output)
+        self.assertNotIn('10.9999/cited', output)
+        ris = ris_bytes([record]).decode()
+        self.assertIn('Publication type: Randomized Controlled Trial', ris)
+        self.assertIn('KW  - *Humans/*therapy', ris)
+
+    def test_export_roundtrip_matches_bibliography_and_handles_multiple_identifiers(self):
+        run = self.run_with_record()
+        row = run.records.get()
+        ris_path, nbib_path = Path(self.root.name)/'roundtrip.ris', Path(self.root.name)/'roundtrip.nbib'
+        ris_path.write_bytes(ris_bytes([row]))
+        nbib_path.write_bytes(b''.join(nbib_chunks([row])))
+        ris, nbib = next(parse_ris(str(ris_path))), next(parse_nbib(str(nbib_path)))
+        for field in ('title','authors','abstract','doi','journal','year','volume','issue','page','pmid','pmcid','address'):
+            self.assertEqual(ris.get(field), nbib.get(field), field)
+        self.assertEqual(set(ris['keywords'].split('; ')), set(nbib['keywords']))
+        nbib_path.write_text('PMID- 1\nAID - pii-id [pii]\nAID - 10.1234/right [doi]\nFAU - Smith, John\nCN  - Study Group\nOT  - keyword\nMH  - Humans\n')
+        parsed = next(parse_nbib(str(nbib_path)))
+        self.assertEqual(parsed['doi'], '10.1234/right')
+        self.assertEqual(parsed['authors'], ['Smith, John','Study Group'])
+        self.assertEqual(parsed['keywords'], ['keyword','Humans'])
+        self.assertEqual(parsed['url'], 'https://pubmed.ncbi.nlm.nih.gov/1')
 
     def test_book_import_and_ris_nbib_exports_do_not_turn_into_journal_article(self):
         run = self.run_with_record(payload=parse_pubmed(BOOK_XML)[0])
@@ -243,6 +280,28 @@ class SearchMetadataIntegrationTests(TestCase):
         self.user.profile.save(update_fields=['quota_storage_mb_override'])
         self.assertEqual(self.handoff(valid).status_code, 413)
         self.assertFalse(ReferenceImportBatch.objects.exists())
+
+    def test_large_transfer_splits_into_one_batch_without_losing_records_or_provenance(self):
+        run = self.run_with_record()
+        second = parse_pubmed(PUBMED_XML.replace('12345', '54321'))[0]
+        LiteratureRecord.objects.create(search=run, **second)
+        run.retrieved = run.total = 2
+        run.save(update_fields=['retrieved', 'total'])
+        single = io.BytesIO()
+        write_transfer(single, [run.records.first()])
+        limit = len(single.getvalue()) + 16
+        with override_settings(SCREENING_IMPORT_MAX_FILE_BYTES=limit):
+            response = self.handoff(run)
+            batch = self.process(response)
+            self.assertEqual(batch.files.count(), 2)
+            self.assertTrue(all(source.raw_file.size <= limit for source in batch.files.all()))
+            refs = ScreeningReference.objects.filter(import_batch=batch)
+            self.assertEqual(set(refs.values_list('source_record_key', flat=True)), {'12345', '54321'})
+            for ref in refs:
+                self.assertEqual(source_records_for_reference(ref).count(), 1)
+            repeated = self.handoff(run)
+            self.assertEqual(repeated.data['batch_id'], batch.pk)
+            self.assertEqual(ReferenceImportBatch.objects.count(), 1)
 
     @override_settings(SCREENING_IMPORT_MAX_FILE_BYTES=300)
     def test_generated_snapshot_size_is_bounded_before_persisting(self):
@@ -319,3 +378,29 @@ class SearchMetadataIntegrationTests(TestCase):
         request = type('Request', (), {'user': self.user})()
         self.assertFalse(model_admin.has_add_permission(request))
         self.assertFalse(model_admin.has_change_permission(request))
+
+
+class TransferPartBudgetTests(SimpleTestCase):
+    def test_split_roundtrip_and_all_size_budgets(self):
+        from core.research.exports import write_transfer_parts
+        from core.research.errors import ResearchError
+        import xml.etree.ElementTree as ET
+        rows = [{'title': '文献' * 20, 'source_identifier': str(i)} for i in range(3)]
+        with patch('core.research.exports.transfer_record', side_effect=lambda row, position: row):
+            single = io.BytesIO()
+            write_transfer(single, rows[:1])
+            limit = len(single.getvalue())
+            parts = write_transfer_parts(rows, open_stream=io.BytesIO, max_file_bytes=limit,
+                max_total_bytes=limit*3, max_files=3)
+            self.assertEqual(len(parts), 3)
+            restored = []
+            for stream in parts:
+                self.assertLessEqual(stream.tell(), limit)
+                root = ET.fromstring(stream.getvalue())
+                restored.extend(__import__('json').loads(node.text) for node in root.findall('Record'))
+            self.assertEqual(restored, rows)
+            for file_limit, total_limit, files_limit in [(limit-1,limit*3,3), (limit,limit*3-1,3), (limit,limit*3,2)]:
+                with self.assertRaises(ResearchError) as caught:
+                    write_transfer_parts(rows, open_stream=io.BytesIO, max_file_bytes=file_limit,
+                        max_total_bytes=total_limit, max_files=files_limit)
+                self.assertEqual(caught.exception.code, 'search_transfer_too_large')

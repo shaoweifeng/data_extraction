@@ -276,7 +276,7 @@ watch(
 <style scoped>
 /* 整体布局：顶部固定 header + 下方左右分栏 */
 .page-layout {
-  height: 100vh; overflow: hidden; background: #f8fafc;
+  height: var(--app-page-height, 100vh); overflow: hidden; background: #f8fafc;
   display: flex; flex-direction: column;
 }
 .page-body {

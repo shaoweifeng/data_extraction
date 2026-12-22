@@ -202,7 +202,7 @@ async function handleCreate() {
 
 <style scoped>
 .home-page {
-  min-height: 100vh;
+  min-height: var(--app-page-height, 100vh);
   background: #f8fafc;
   display: flex; flex-direction: column;
 }

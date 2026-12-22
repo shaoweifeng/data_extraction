@@ -11,23 +11,25 @@
         <button v-if="draft" :disabled="translating || !assistance?.ready.value || !!assistance?.pending.value || assistance?.busy.value" @click="generateChinese">{{ translating ? '正在翻译检索词…' : '生成中文库检索式' }}</button>
       </div>
       <p v-if="translationError" role="alert">{{ translationError }}</p>
+      <p v-if="draft?.study_types?.some(type => draft.custom_study_types?.[type])" class="guidance">自定义研究类型按检索词生成迁移草案；PubMed 的 MeSH、文献类型字段需在目标数据库重新核对。</p>
       <div v-if="draft" class="migration-grid">
-        <article v-for="item in results" :key="item.key">
+        <article v-for="item in results" :key="item.key" :class="{ 'entry-only': !item.query && !item.error }">
           <div class="migration-header">
             <h3><span class="database-mark" aria-hidden="true">{{ item.label.slice(0, 1).toUpperCase() }}</span>{{ item.label }}</h3>
-            <button v-if="item.query" @click="copy(item)">{{ copiedKey === item.key ? '已复制' : '复制检索式' }}</button>
+            <div v-if="item.query" class="copy-control">
+              <button @click="copy(item)">复制检索式</button>
+              <span v-if="copiedKey === item.key" class="copy-toast" role="status">已复制</span>
+            </div>
           </div>
           <div class="links">
             <a :href="item.searchUrl" target="_blank" rel="noopener noreferrer">打开{{ item.label }}检索入口 ↗</a>
             <a v-if="item.help !== item.searchUrl" :href="item.help" target="_blank" rel="noopener noreferrer">检索说明</a>
           </div>
-          <p v-if="item.key === 'sinomed'" class="entry-note">进入首页后选择「高级检索」。</p>
           <pre v-if="item.query" :id="`migration-query-${item.key}`" tabindex="0">{{ item.query }}</pre>
           <p v-else-if="item.error" role="alert">{{ item.error }}</p>
           <p v-if="copyErrorKey === item.key" role="status">浏览器禁止自动复制，已选中检索式。请按 ⌘C 或 Ctrl+C。</p>
         </article>
       </div>
-      <p v-if="copiedKey" class="sr-only" role="status">检索式已复制。</p>
     </div>
   </section>
 </template>
@@ -73,8 +75,17 @@ async function generateChinese() {
     translating.value = false
   }
 }
-const emit = defineEmits(['edit'])
+const emit = defineEmits(['edit', 'copied'])
 const copiedKey = ref(''), copyErrorKey = ref('')
+let copyTimer
+function copied(key) {
+  if (disposed) return
+  clearTimeout(copyTimer)
+  copiedKey.value = key
+  emit('copied')
+  copyTimer = setTimeout(() => { copiedKey.value = '' }, 1200)
+}
+onBeforeUnmount(() => clearTimeout(copyTimer))
 const results = computed(() => props.draft ? migrationTargets.map(item => {
   if (item.chinese && !translations.value) return item
   try {
@@ -101,18 +112,20 @@ function copyWithSelection(text) {
   }
 }
 async function copy(item) {
+  clearTimeout(copyTimer)
   copiedKey.value = ''
   copyErrorKey.value = ''
   try {
     await navigator.clipboard.writeText(item.query)
-    copiedKey.value = item.key
+    copied(item.key)
     return
   } catch {
     if (copyWithSelection(item.query)) {
-      copiedKey.value = item.key
+      copied(item.key)
       return
     }
   }
+  if (disposed) return
   const query = document.getElementById(`migration-query-${item.key}`)
   query.focus()
   const range = document.createRange()
@@ -125,6 +138,8 @@ async function copy(item) {
 </script>
 
 <style scoped>
+.copy-control { position:relative; flex-shrink:0; }
+.copy-toast { position:absolute; right:0; top:calc(100% + 6px); z-index:10; padding:5px 10px; background:#1e293b; color:#fff; border-radius:6px; font-size:.75rem; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0f172a20; }
 .migration-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 
 .migration { padding: 22px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; }
@@ -135,7 +150,6 @@ h2, h3 { font-weight: 700; }
 .migration-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 article { min-width: 0; border: 1px solid #e2e8f0; padding: 14px; border-radius: 9px; }
 .links { display: flex; flex-wrap: wrap; gap: 12px; }
-.entry-note { font-size: .8rem; color: #64748b; }
 a { color: #5746bb; font-size: .8rem; }
 pre { background: #f8f9fc; padding: 10px; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 250px; overflow: auto; font-size: .8rem; }
 button { border: 1px solid #dfe3ee; border-radius: 8px; padding: 6px 10px; font-size: .85rem; }

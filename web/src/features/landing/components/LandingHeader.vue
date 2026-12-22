@@ -83,7 +83,7 @@ const accountOpen = ref(false)
 const accountMenu = ref(null)
 const userInitial = computed(() => props.user?.username?.charAt(0)?.toUpperCase() || 'U')
 const primaryTarget = computed(() => (
-  props.user ? { name: 'Home' } : { name: 'Login', query: { mode: 'register' } }
+  props.user ? { name: 'Home' } : { name: 'Login' }
 ))
 
 function closeMenu() {

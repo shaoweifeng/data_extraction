@@ -41,7 +41,7 @@ function getStepObj(step) {
 // 后端 StageStep.status 取值：pending / in_progress / completed / failed / skipped
 // （历史上执行器还可能写入越界的 stopped，这里一并按“进行中”处理）
 function getStepStatus(step) {
-  const raw = getStepObj(step)?.status || 'pending'
+  const raw = step.status ?? getStepObj(step)?.status ?? 'pending'
   if (raw === 'in_progress' || raw === 'stopped' || raw === 'stopping') return 'running'
   return raw
 }

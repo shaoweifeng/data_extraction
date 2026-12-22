@@ -209,15 +209,19 @@ def metadata_for_record(row):
 
 
 def transfer_record(row, position):
+    """Transfer bibliography plus stable provenance; the retained search owns raw XML.
+
+    Linked searches are excluded from retention purges. Never duplicate their
+    upstream response, query or complete strategy into every screening record.
+    """
     from core.screening.parsers.common import REFERENCE_RECORD_FIELDS
     bibliography, status = metadata_for_record(row)
     normalized = {key: value for key, value in parser_record(bibliography).items()
                   if key in REFERENCE_RECORD_FIELDS}
     return {**normalized, 'source_position': position,
         'source_type': 'PUBMED_XML' if row.search.source == 'pubmed' else 'EUROPE_PMC_JSON',
-        '_raw_metadata': {'source_response': row.raw, 'source_sha256': raw_hash(row.raw),
+        '_raw_metadata': {'source_sha256': raw_hash(row.raw),
             'field_status': status, 'metadata_version': METADATA_VERSION,
-            'search': {'id': row.search_id, 'source': row.search.source, 'query': row.search.query,
-                'strategy_snapshot': row.search.strategy_snapshot,
-                'created_at': row.search.created_at.isoformat(), 'identifier': row.identifier,
+            'search': {'id': row.search_id, 'source': row.search.source,
+                'identifier': row.identifier,
                 'record_id': row.pk}}}

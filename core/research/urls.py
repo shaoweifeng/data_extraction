@@ -6,6 +6,7 @@ urlpatterns = [
     path('prompts/', api.prompt_settings),
     path('prompts/<str:action>/', api.prompt_debug),
     path('strategies/', api.strategies),
+    path('strategies/<int:version_id>/delete-topic/', api.delete_strategy_topic),
     path('strategies/<str:action>/', api.strategy_action),
     path('<str:kind>/<int:run_id>/retry/', api.retry),
     path('searches/', api.searches),
