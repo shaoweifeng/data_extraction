@@ -102,7 +102,7 @@
               <div class="concept-head">
                 <button class="group-fold" :aria-expanded="groupIsOpen(g)" :aria-controls="`group-body-${g.key}`" :aria-label="`${groupIsOpen(g) ? '收起' : '展开'}概念组 ${g.group_id}`" @click="toggleGroupBody(g)"><i class="fas" :class="groupIsOpen(g) ? 'fa-chevron-down' : 'fa-chevron-right'" /></button>
                 <b class="group-id">{{ g.group_id }}</b>
-                <strong>{{ groupTitle(g) }}</strong>
+                <strong :title="groupTitle(g)">{{ groupTitle(g) }}</strong>
                 <span class="group-term-count">MeSH {{ g.terms.filter(term => term.field === 'Mesh').length }} · 自由词 {{ g.terms.filter(term => term.field !== 'Mesh').length }}</span>
                 <button class="quiet definition-toggle" :aria-controls="`concept-editor-${g.key}`" :aria-expanded="expanded === g.key" @click="toggleGroup(g)">定义 / 编辑</button>
                 <label class="inline"><input v-model="g.enabled" type="checkbox" /> 参与</label>
@@ -880,7 +880,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .design-steps { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 0; list-style: none; color: var(--design-muted); font-size: 12px; }
 .design-steps li + li::before { content: '—'; color: #a3a9b9; margin-right: 20px; }
 .design-steps .current { color: var(--design-accent); font-weight: 650; }
-.study-type-options { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }.study-type-option { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border:1px solid #e2e8f0; border-radius:8px; font-size:.8rem; }.study-type-option:has(input:checked) { background:#eef2ff; border-color:#a5b4fc; color:#4338ca; }.custom-study-editor { padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-top:8px; }.custom-study-editor { min-width:0; overflow-wrap:anywhere; }
+.study-type-options { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }.study-type-option { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-width:0; overflow-wrap:anywhere; padding:6px 9px; border:1px solid #e2e8f0; border-radius:8px; font-size:.8rem; }.study-type-option input { flex-shrink:0; }.study-type-option:has(input:checked) { background:#eef2ff; border-color:#a5b4fc; color:#4338ca; }.custom-study-editor { padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-top:8px; }.custom-study-editor { min-width:0; overflow-wrap:anywhere; }
 .custom-study-editor summary { line-height:1.6; }
 .study-type-heading > span { font-size:.82rem; font-weight:650; color:#334155; }
 .study-type-heading small { margin-left:5px; font-size:.7rem; font-weight:400; color:#94a3b8; }
@@ -923,7 +923,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .concept + .concept { margin-top: 14px; }
 .concept.muted { background: #fafbff; }
 .concept-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fcfcff; padding: 10px 14px; border-bottom: 1px solid #eff0f6; }
-.concept-head strong { overflow-wrap: anywhere; }
+.concept-head strong { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .group-id { color: #6b53d7; background: #ece8ff; padding: 2px 7px; border-radius: 5px; font-size: 12px; }
 .definition-toggle { margin-left: auto; }
 .inline { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; }
@@ -934,6 +934,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .chip { max-width: 100%; display: inline-flex; align-items: center; background: #f8f9fc; border: 1px solid #e1e5ed; border-radius: 6px; }
 .chip.mesh { color: #446c62; background: #f1f8f5; border-color: #dcece4; }
 .chip-main, .chip-remove { border: 0; background: transparent; color: inherit; padding: 3px 6px; font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+.chip .chip-main { white-space:normal; text-align:left; }
+.chip .chip-remove { flex-shrink:0; }
+.chip .mesh-status { white-space:normal; }
 .chip-remove { color: #68748b; padding-inline: 4px 7px; }
 .chip-add { padding: 3px 8px; border-style: dashed; font-size: 12px; }
 .definition-editor { padding: 10px 14px 4px; background: #fafbfe; }
@@ -977,7 +980,10 @@ summary { cursor: pointer; }
 .version .version-actions > button:focus-visible { outline:2px solid #c7d2fe; outline-offset:1px; }
 .version-copy small { color:#94a3b8; font-size:.7rem; }
 .version { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
-.strategy-dialog { position: fixed; inset: 0; margin: auto; background: #fff; color: var(--design-ink); width: min(520px,94vw); max-height: 88vh; padding: 20px; border: 0; border-radius: 18px; box-shadow: 0 24px 90px #20214b35; }
+.strategy-dialog { box-sizing:border-box; position: fixed; inset: 0; margin: auto; background: #fff; color: var(--design-ink); width: min(520px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow:auto; padding: 20px; border: 0; border-radius: 18px; box-shadow: 0 24px 90px #20214b35; }
+.term-dialog > form { display:flex; flex-direction:column; max-height:calc(100dvh - 24px); min-height:0; }
+.term-dialog .wizard-body { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.term-dialog .wizard-header, .term-dialog .wizard-footer { flex-shrink:0; }
 .group-wizard {
   --design-ink: #334155;
   width: min(760px, calc(100vw - 24px));
@@ -1014,9 +1020,10 @@ summary { cursor: pointer; }
 .wizard-header { padding: 18px 24px; border-bottom: 1px solid #edf0f6; }
 .wizard-step { font-size: 11px; letter-spacing: .08em; color: #7566a1; }
 .wizard-body { padding: 16px 24px; }
-.wizard-footer { justify-content: space-between; align-items: center; margin: 0; padding: 14px 24px; border-top: 1px solid #edf0f6; background: #fafbfe; }
+.wizard-footer { justify-content: space-between; align-items: center; flex-wrap:wrap; margin: 0; padding: 14px 24px; border-top: 1px solid #edf0f6; background: #fafbfe; }
+.wizard-footer > button { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .group-wizard .wizard-scroll-region > .error { margin: 9px 24px 0; }
-.mode-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mode-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .mode-choices label { padding: 16px; border: 1px solid #dce1ee; border-radius: 10px; cursor: pointer; }
 .mode-choices label.chosen { border-color: var(--design-accent); background: #f5f6ff; }
 .mode-choices span { display: block; margin-top: 5px; }

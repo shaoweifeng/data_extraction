@@ -1,5 +1,6 @@
 /* Search pages share the screening workspace's compact card and toolbar layout. */
 .research-shell .research-workspace {
+  container: research-content / inline-size;
   padding: 20px 24px;
   background: #f8fafc;
   color: #334155;
@@ -59,6 +60,7 @@
 .research-workspace .preview-summary .actions { margin-top: 14px; }
 .research-workspace .panel { border-color: #e2e8f0; box-shadow: 0 1px 3px #0000000a; }
 .research-workspace .run-list { overflow: hidden; }
+.research-workspace .execute-setup .run-list { container: search-runs / inline-size; min-width:0; }
 .research-workspace .run-list > .section-title { margin: 0 -20px; padding: 0 20px 14px; border-bottom: 1px solid #e2e8f0; }
 .research-workspace .run-list > .section-title .actions { margin-top: 0; }
 .research-workspace .run-list .run { padding: 16px 0; margin: 0; border: 0; border-bottom: 1px solid #e2e8f0; border-radius: 0; background: #fff; }
@@ -119,3 +121,65 @@
 }
 
 .research-workspace .execute-setup .run-list { max-height: 560px; overflow: auto; }
+
+/* A task sidebar can narrow the workspace without narrowing the browser. */
+.research-workspace .editor-layout > *,
+.research-workspace .execute-setup > *,
+.research-workspace .design-heading > div,
+.research-workspace .migration-heading > div,
+.research-workspace .step-head > div { min-width:0; }
+.research-workspace .step-head-icon { flex-shrink:0; }
+.research-workspace .step-title,
+.research-workspace .step-subtitle,
+.research-workspace .migration .guidance,
+.research-workspace .migration .links a,
+.research-workspace .notice > span,
+.research-workspace .active-summary,
+.research-workspace .version-copy small { overflow-wrap:anywhere; }
+.research-workspace .notice > span { min-width:0; }
+.research-workspace .notice > button { flex-shrink:0; }
+.research-workspace .strategy .section-title { flex-wrap:wrap; }
+.research-workspace .strategy .section-title > span { min-width:0; }
+.research-workspace .strategy .concept-head .inline { margin:0; }
+.research-workspace .strategy .study-relation > .full-width { margin-top:0; }
+.research-workspace .strategy .study-candidates { min-width:0; }
+.research-workspace .strategy .study-candidates legend { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.research-workspace .run-meta > span,
+.research-workspace .run-meta time { white-space:normal; }
+.research-workspace .batch-link { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.research-workspace .batch-link button { margin-left:0; }
+.research-workspace .migration article h3 { overflow-wrap:anywhere; }
+.research-workspace .migration article > .migration-header { flex-wrap:wrap; }
+.research-workspace .model-control { max-width:100%; }
+
+@container research-content (max-width: 1080px) {
+  .research-workspace .strategy .editor-layout,
+  .research-workspace .execute-setup { grid-template-columns:minmax(0,1fr); }
+  .research-workspace .strategy .query-panel { position:static; }
+}
+@container search-runs (max-width: 620px) {
+  .research-workspace .run-line { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .research-workspace .run-actions { justify-content:flex-start; }
+}
+@container research-content (max-width: 640px) {
+  .research-shell .research-workspace .strategy,
+  .research-workspace .migration.step-wrap,
+  .research-workspace .panel { padding:14px; }
+  .research-workspace .design-tools,
+  .research-workspace .migration-tools { width:100%; margin-left:0; justify-content:flex-start; }
+  .research-workspace .model-control { width:100%; }
+  .research-workspace .strategy .topic-bar { flex-direction:column; }
+  .research-workspace .strategy .topic-bar input { width:100%; }
+  .research-workspace .migration .migration-grid,
+  .research-workspace .search-execute .grid { grid-template-columns:minmax(0,1fr); }
+  .research-workspace .strategy .term-row { flex-direction:column; gap:6px; }
+  .research-workspace .strategy .row-label { flex-basis:auto; }
+  .research-workspace .strategy .concept-list-actions { width:100%; }
+  .research-workspace .run-list > .section-title { margin-inline:-14px; padding-inline:14px; }
+}
+@container research-main (max-width: 540px) {
+  .search-step-footer { padding-inline:12px; }
+  .search-step-footer .step-nav { flex-wrap:wrap; gap:8px; padding-block:10px; }
+  .search-step-footer .step-nav-info { order:3; width:100%; font-size:.68rem; }
+  .search-step-footer .nav-btn { padding:7px 10px; }
+}

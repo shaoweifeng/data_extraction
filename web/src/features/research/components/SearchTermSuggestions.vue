@@ -28,6 +28,9 @@ const categories = [
 <style scoped>
 .suggestion-row { display: grid; grid-template-columns: 65px minmax(0, 1fr); gap: 10px; margin-top: 8px; }
 .suggestion-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.suggestion-items, .suggestion-chip, .suggestion-chip label { min-width:0; max-width:100%; }
+.suggestion-chip label { white-space:normal; overflow-wrap:anywhere; }
+.suggestion-chip input { flex-shrink:0; }
 .suggestion-chip { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid #e2e6f1; border-radius: 6px; padding: 3px 6px; overflow-wrap: anywhere; }
 .suggestion-chip[data-status="matched"] { background: #eff8f3; border-color: #d2ebdd; color: #285f48; }
 .suggestion-chip[data-status="unmatched"], .suggestion-chip[data-status="unavailable"] { background: #f8f8fc; }

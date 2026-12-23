@@ -39,4 +39,16 @@ function test(){return run(async()=>{if(!assistance)throw Error('AI 设置尚未
 </script>
 <style scoped>
 .prompt-dialog{margin:auto;width:min(780px,94vw);max-height:90vh;padding:0;border:1px solid #dce1ee;border-radius:14px;color:#334155;box-shadow:0 20px 80px #0f172a44}.prompt-dialog::backdrop{background:#0f172a66}header{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:18px 22px;border-bottom:1px solid #e5e7ef;background:#fafbff}h2{font-size:1.1rem;margin:0}header p{font-size:.8125rem;color:#64748b;margin:5px 0 0}header b{color:#a16207}.dialog-body{padding:20px;max-height:calc(90vh - 100px);overflow:auto}fieldset{padding:0;margin:0;border:0;min-width:0}label{font-size:.875rem}.block{display:flex;flex-direction:column;gap:7px;margin-bottom:16px}input,select,textarea{font-size:.875rem;border:1px solid #dce1ee;border-radius:7px;padding:9px;box-sizing:border-box;color:#334155;background:white;min-width:0}textarea{resize:vertical;width:100%;line-height:1.6}input:focus,textarea:focus,select:focus{outline:2px solid #c7d2fe}button{font-size:.875rem;padding:8px 12px;border-radius:7px;border:1px solid #dce1ee;color:#475569;background:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#6366f1;color:white;border-color:#6366f1}.settings-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.settings-actions label{display:flex;align-items:center;gap:8px}.limits{display:flex;gap:16px}.limits label{display:flex;align-items:center;gap:8px}.limits input{width:75px}.hint,.save-row span{font-size:.875rem;color:#64748b;line-height:1.6}.save-row,.test-actions{display:flex;align-items:center;gap:12px;margin:14px 0}.debug{border-top:1px solid #e2e8f0;padding-top:12px;margin-top:20px}h3{font-size:1rem}.debug-result{font-size:.875rem}.result-group{border:1px solid #e5e7ef;padding:10px;border-radius:8px;margin-top:10px}pre{font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;border-radius:7px;padding:12px;max-height:300px;overflow:auto}details{margin-top:12px;font-size:.875rem}summary{cursor:pointer;color:#6366f1}.notice{padding:10px;background:#eef2ff;color:#4338ca;border-radius:7px;font-size:.875rem}.error{background:#fff1f2;color:#be123c}@media(max-width:600px){.settings-actions,.limits,.save-row{flex-wrap:wrap}.dialog-body{padding:14px}}
+.prompt-dialog[open] { display:flex; flex-direction:column; box-sizing:border-box; width:min(780px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:hidden; }
+.prompt-dialog header { flex-shrink:0; }
+.prompt-dialog header > div { min-width:0; overflow-wrap:anywhere; }
+.prompt-dialog header > button { flex-shrink:0; }
+.prompt-dialog .dialog-body { min-height:0; max-height:none; overflow:auto; overscroll-behavior:contain; }
+.settings-actions, .limits, .save-row, .test-actions { flex-wrap:wrap; }
+.settings-actions label { min-width:0; max-width:100%; flex-wrap:wrap; }
+.settings-actions select { max-width:100%; }
+.prompt-dialog .block > input, .prompt-dialog .block > select { width:100%; max-width:100%; }
+.limits label { flex-wrap:wrap; }
+.debug-result, .notice { overflow-wrap:anywhere; }
+.save-row > button, .test-actions > button { max-width:100%; white-space:normal; }
 </style>

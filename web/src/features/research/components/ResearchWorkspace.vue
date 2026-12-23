@@ -152,7 +152,7 @@ onMounted(async () => { await Promise.all([ws.initialize(), ai.load()]); if (!di
 onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose(); ai.dispose() })
 </script>
 <style scoped>
-.run-line { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:start; }
+.run-line { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:12px; align-items:start; }
 .run-copy { min-width:0; }
 .run-meta { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; margin-top:7px; font-size:.78rem; color:#64748b; }
 .run-meta .run-query-toggle { border:0; background:transparent; color:#6366f1; padding:0; font-size:inherit; line-height:1.5; }
@@ -160,7 +160,7 @@ onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose(); ai.dispo
 .run-meta > span, .run-meta time { white-space:nowrap; }
 .run-heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-height:32px; }
 .run-heading .kind { font-size:.72rem; }
-.run-actions { display:flex; gap:6px; flex-wrap:nowrap; justify-content:flex-end; max-width:100%; overflow-x:auto; }
+.run-actions { display:flex; min-width:0; gap:6px; flex-wrap:nowrap; justify-content:flex-start; max-width:100%; overflow-x:auto; padding-block:3px; }
 .run-actions button { min-height:32px; padding:5px 8px; font-size:.75rem; flex:0 0 auto; }
 .run-feedback { display:flex; align-items:center; gap:10px; padding:8px 10px; margin-top:10px; border-radius:8px; font-size:.78rem; line-height:1.5; }
 .run-feedback span { flex:1; overflow-wrap:anywhere; }
@@ -170,7 +170,7 @@ onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose(); ai.dispo
 .run-feedback button { border:0; background:transparent; color:inherit; padding:0 3px; }
 @media(max-width:700px) { .run-line { grid-template-columns:minmax(0,1fr); }.run-actions { justify-content:flex-start; max-width:none; } }
 .research-shell { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.research-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.research-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container:research-main / inline-size; }
 .research-body { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
 .search-step-bar { flex-shrink: 0; padding: 10px 24px; background: #fff; border-bottom: 1px solid #f1f5f9; overflow-x: auto; }
 @media (max-width: 700px) { .search-step-bar { padding-inline: 12px; } }

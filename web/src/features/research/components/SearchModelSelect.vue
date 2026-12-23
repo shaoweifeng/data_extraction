@@ -19,8 +19,9 @@ defineProps({ ai: { type: Object, required: true }, disabled: Boolean })
 <style scoped>
 .model-control, label { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .model-control { flex-wrap: wrap; font-size: .8rem; color: #64748b; }
-label { margin: 0; white-space: nowrap; }
-select { min-width: 0; width: 220px; max-width: 100%; border: 1px solid #dce1ee; border-radius: 8px; padding: 7px 28px 7px 10px; background: #fff; font: inherit; color: #334155; }
+label { flex:1; margin: 0; white-space: nowrap; }
+label > svg { flex-shrink:0; }
+select { flex:1; min-width: 0; width: 220px; max-width: 100%; text-overflow:ellipsis; border: 1px solid #dce1ee; border-radius: 8px; padding: 7px 28px 7px 10px; background: #fff; font: inherit; color: #334155; }
 button { border: 0; padding: 5px; background: transparent; color: #6366f1; cursor: pointer; }
 select:focus-visible, button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
 @media(max-width:600px) { .model-control { width: 100%; } label { width: 100%; } select { flex: 1; width: auto; } }
