@@ -36,7 +36,12 @@ def handoff_to_screening(run, user, *, acknowledge_partial=False):
             Project.objects.select_for_update().get(pk=run.project_id)
             run = LiteratureSearch.objects.select_for_update().select_related('project', 'screening_batch').get(pk=run.pk)
             if run.screening_batch_id:
-                return run.screening_batch, False
+                from core.screening.services.import_state import batch_source_state
+                state = batch_source_state(run.screening_batch)['state']
+                if state == 'partial':
+                    raise ResearchError('部分导入来源已删除，请先在初筛删除该批次剩余来源，再重新转入，避免重复文献。', code='screening_import_partially_removed', status=409)
+                if state != 'removed':
+                    return run.screening_batch, False
             validate_exportable(run)
             if run.status == 'partial' and not acknowledge_partial:
                 raise ResearchError('当前仅获取部分结果，请明确确认后再转入初筛。', code='partial_acknowledgement_required')
@@ -97,18 +102,20 @@ def handoff_to_screening(run, user, *, acknowledge_partial=False):
 def source_records_for_reference(reference):
     """Join by immutable import batch and source key, never by DOI/title guesses."""
     from .models import LiteratureRecord
-    return LiteratureRecord.objects.filter(search__project_id=reference.project_id,
-        search__screening_batch_id=reference.import_batch_id, identifier=reference.source_record_key)
+    origin = reference.import_file.source_file.metadata.get('literature_search_id')
+    rows = LiteratureRecord.objects.filter(search__project_id=reference.project_id, identifier=reference.source_record_key)
+    return rows.filter(search_id=origin) if origin else rows.filter(search__screening_batch_id=reference.import_batch_id)
 
 
 def source_records_for_group(group):
     """Dedup keeps source references; retain every database's provenance for a group."""
-    from django.db.models import Exists, OuterRef
+    from django.db.models import Exists, OuterRef, Q
     from core.screening.models import ReferenceDuplicateMember
     from .models import LiteratureRecord
     members = ReferenceDuplicateMember.objects.filter(group=group,
         reference__project_id=OuterRef('search__project_id'),
-        reference__import_batch_id=OuterRef('search__screening_batch_id'),
-        reference__source_record_key=OuterRef('identifier'))
+        reference__source_record_key=OuterRef('identifier')).filter(
+            Q(reference__import_batch_id=OuterRef('search__screening_batch_id')) |
+            Q(reference__import_file__source_file__metadata__literature_search_id=OuterRef('search_id')))
     return LiteratureRecord.objects.filter(search__project_id=group.dedup_run.project_id).annotate(
         is_source=Exists(members)).filter(is_source=True)

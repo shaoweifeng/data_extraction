@@ -222,6 +222,10 @@ def compile_strategy(data):
             raise ResearchError(f"「{definitions[key]['label']}」至少勾选一个候选词，或取消该研究类型。")
         filters.append('(' + ' OR '.join(word for word in candidates if word in selected) + ')')
     query = base if not types else f"({base}) {study_operator} ({' OR '.join(filters)})"
+    query_without_dates = query
+    from .date_range import normalize_date_range, apply_date_range
+    date_range = normalize_date_range(data.get('date_range'))
+    query = apply_date_range(query, date_range)
     if len(query) > 5000:
         raise ResearchError('检索式超过 5000 字符，请精简词条。')
     topic = data.get('topic', '')
@@ -233,7 +237,7 @@ def compile_strategy(data):
     from uuid import uuid4
     return dict(decomposition_mode=mode, topic_id=topic_id or str(uuid4()), topic=topic.strip(), groups=normalized, operator=operator, expression=expression, study_types=types,
                 study_operator=study_operator, study_candidates=choices, custom_study_types=custom,
-                base_query=base, query=query, filter_version=FILTER_VERSION)
+                base_query=base, query=query, query_without_dates=query_without_dates, date_range=date_range, filter_version=FILTER_VERSION)
 
 
 def mesh_lookup(label, *, deadline=None):

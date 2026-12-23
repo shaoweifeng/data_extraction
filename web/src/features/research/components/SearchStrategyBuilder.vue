@@ -171,13 +171,14 @@
             <p class="hint">支持 AND、OR、NOT 和括号。</p>
             <p v-if="logicError" role="alert" class="error">{{ logicError }}</p>
           </div>
-          <div class="section-title"><span class="hint">研究类型 · 可多选</span><button class="quiet" @click="addStudyType">＋ 自定义类型</button></div>
+          <PublicationDateFilter v-model="draft.date_range" />
+          <div class="section-title study-type-heading"><span>研究类型 <small>可多选</small></span><button class="quiet" @click="addStudyType">＋ 自定义类型</button></div>
           <div class="study-type-options">
             <label v-for="(filter, key) in studyDefinitions" :key="key" class="study-type-option">
               <input type="checkbox" :checked="draft.study_types.includes(key)" @change="toggleStudyType(key, $event.target.checked)" />{{ filter.label || '未命名类型' }}
             </label>
           </div>
-          <p class="hint">{{ draft.study_types.length ? '所选类型之间使用 OR，满足任意一种即可。' : '未选择时，不限定研究类型。' }}</p>
+          <p class="hint study-type-hint">{{ draft.study_types.length ? '所选类型之间使用 OR，满足任意一种即可。' : '未选择时，不限定研究类型。' }}</p>
           <details v-for="(custom, key) in draft.custom_study_types" :key="key" class="custom-study-editor" open>
             <summary>编辑自定义类型：{{ custom.label || '未命名' }}</summary>
             <label class="custom-study-field"><span>类型名称</span><input v-model="custom.label" maxlength="60" placeholder="例如：回顾性研究" /></label>
@@ -186,12 +187,14 @@
             <button class="quiet" @click="removeStudyType(key)">删除此自定义类型</button>
           </details>
           <div v-if="draft.study_types.length" class="rule">
-            <label for="study-operator">主体检索式与研究类型的关系</label>
-            <select id="study-operator" class="full-width" :value="draft.study_operator || 'AND'" @change="draft.study_operator = $event.target.value">
-              <option value="AND">AND · 仅检索所选类型</option>
-              <option value="OR">OR · 任一满足</option>
-              <option value="NOT">NOT · 排除所选类型</option>
-            </select>
+            <div class="study-relation">
+              <label for="study-operator">主体检索式与研究类型的关系</label>
+              <select id="study-operator" class="full-width" :value="draft.study_operator || 'AND'" @change="draft.study_operator = $event.target.value">
+                <option value="AND">AND · 仅检索所选类型</option>
+                <option value="OR">OR · 任一满足</option>
+                <option value="NOT">NOT · 排除所选类型</option>
+              </select>
+            </div>
             <fieldset v-for="type in draft.study_types" :key="type" class="study-candidates">
               <legend>{{ studyDefinitions[type]?.label }}候选词（组内 OR）</legend>
               <label v-for="word in filterCandidates(type)" :key="word">
@@ -240,6 +243,8 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getResearch, postResearch } from '../api'
 import { readSession, writeSession } from '../searchState'
+import { dateRangeLabel } from '../dateRange'
+import PublicationDateFilter from './PublicationDateFilter.vue'
 import { formatTerm, renumberGroups, buildQuery, dateFields } from '../strategy'
 import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
 import OfficialMeshLookup from './OfficialMeshLookup.vue'
@@ -258,7 +263,7 @@ let disposed = false, noticeTimer
 onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
 let nextKey = 0
 let nextGroupNumber = 0
-const emptyDraft = () => ({ topic_id: globalThis.crypto.randomUUID(), topic: '', groups: [], operator: 'AND', expression: '', study_types: [], custom_study_types: {} })
+const emptyDraft = () => ({ topic_id: globalThis.crypto.randomUUID(), topic: '', groups: [], operator: 'AND', expression: '', study_types: [], custom_study_types: {}, date_range: {} })
 const draft = ref(emptyDraft())
 const committedTopic = ref('')
 let topicDraft = emptyDraft()
@@ -703,7 +708,7 @@ function save() { return run(async () => { const version = await saveVersion(); 
 function enterPreview() { return run(async () => {
   if (!preflight.value || preflight.value.sourceQuery !== localQuery.value) throw Error('策略已修改，请重新预检。')
   const version = await saveVersion()
-  if (version && !disposed) emit('apply', { topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: version.snapshot.query, strategyId: version.id })
+  if (version && !disposed) emit('apply', { dateRange: version.snapshot.date_range || {}, queryWithoutDates: version.snapshot.query_without_dates || version.snapshot.query, topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: version.snapshot.query, strategyId: version.id })
 }) }
 function apply() {
   return run(async () => {
@@ -787,8 +792,9 @@ async function deleteTopic(version) {
 }
 function versionRecordLabel(version) {
   const records = version.records
-  if (!records) return '尚未获取题录'
-  return `${records.preview ? '预览题录' : '完整获取'} ${Number(records.retrieved || 0).toLocaleString('zh-CN')} 篇${['pending', 'running'].includes(records.status) ? ' · 获取中' : records.status === 'partial' ? ' · 部分结果' : records.status === 'expired' ? ' · 题录已清理' : ''}`
+  const suffix = version.snapshot.date_range?.from || version.snapshot.date_range?.to ? ` · ${dateRangeLabel(version.snapshot.date_range)}` : ''
+  if (!records) return '尚未获取题录' + suffix
+  return `${records.preview ? '预览题录' : '完整获取'} ${Number(records.retrieved || 0).toLocaleString('zh-CN')} 篇${['pending', 'running'].includes(records.status) ? ' · 获取中' : records.status === 'partial' ? ' · 部分结果' : records.status === 'expired' ? ' · 题录已清理' : ''}` + suffix
 }
 function rememberTopicDraft(value) {
   if (value.topic.trim()) writeSession(`${draftKey()}:topic:${value.topic_id}`, value)
@@ -805,7 +811,7 @@ function restore(v, initial = false) {
   if (!initial && !window.confirm('载入版本将替换当前未保存的编辑，是否继续？')) return
   if (!initial) rememberTopicDraft(topicDraft)
   lastSaved = null
-  const snapshot = renumberGroups({ custom_study_types: {}, ...v.snapshot, topic_id: v.snapshot.topic_id || (v.id ? `legacy:${v.id}` : globalThis.crypto.randomUUID()) })
+  const snapshot = renumberGroups({ date_range: {}, custom_study_types: {}, ...v.snapshot, topic_id: v.snapshot.topic_id || (v.id ? `legacy:${v.id}` : globalThis.crypto.randomUUID()) })
   committedTopic.value = (snapshot.topic || '').trim()
   nextGroupNumber = Math.max(0, ...snapshot.groups.map(g => Number(g.group_id?.slice(1)) || 0))
   draft.value = { ...snapshot, topic: committedTopic.value, groups: snapshot.groups.map(g => group(JSON.parse(JSON.stringify(g)))) }
@@ -816,7 +822,7 @@ function restore(v, initial = false) {
 }
 watch([draft, versions, localQuery, logicError], () => {
   const version = !logicError.value && localQuery.value && versions.value.find(v => topicKey(v) === draft.value.topic_id && v.snapshot.query === localQuery.value)
-  emit('strategy-status', { topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: localQuery.value, completed: !!version, versionId: version?.id })
+  emit('strategy-status', { dateRange: draft.value.date_range || {}, queryWithoutDates: (() => { try { return buildQuery({...draft.value,date_range:{}},filters.value) } catch { return '' } })(), topic_id: draft.value.topic_id, topic: draft.value.topic.trim(), query: localQuery.value, completed: !!version, versionId: version?.id })
 }, { deep: true, immediate: true })
 const currentVersions = computed(() => versions.value.filter(v => topicKey(v) === draft.value.topic_id))
 const otherVersions = computed(() => {
@@ -876,6 +882,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .design-steps .current { color: var(--design-accent); font-weight: 650; }
 .study-type-options { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }.study-type-option { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border:1px solid #e2e8f0; border-radius:8px; font-size:.8rem; }.study-type-option:has(input:checked) { background:#eef2ff; border-color:#a5b4fc; color:#4338ca; }.custom-study-editor { padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-top:8px; }.custom-study-editor { min-width:0; overflow-wrap:anywhere; }
 .custom-study-editor summary { line-height:1.6; }
+.study-type-heading > span { font-size:.82rem; font-weight:650; color:#334155; }
+.study-type-heading small { margin-left:5px; font-size:.7rem; font-weight:400; color:#94a3b8; }
+.query-panel .study-type-hint { margin:8px 0 0; font-size:.72rem; line-height:1.65; color:#94a3b8; }
+.study-relation { display:grid; gap:9px; margin-top:16px; padding-top:14px; border-top:1px solid #e8eaf2; }
+.study-relation > label { font-size:.8rem; font-weight:650; line-height:1.6; color:#334155; }
 .custom-study-editor .custom-study-field { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; min-width:0; margin:12px 0 0; font-size:.78rem; }
 .custom-study-field > span { display:block; line-height:1.5; }
 .custom-study-editor .custom-study-field > input,

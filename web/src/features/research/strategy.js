@@ -1,3 +1,4 @@
+import { applyDateRange } from './dateRange'
 // Mirrors the server grammar; the server is authoritative before save or search.
 export function compileLogic(expression, groups, target) {
   const source = expression.trim().toUpperCase()
@@ -60,7 +61,7 @@ export function buildQuery(draft, filters = {}) {
     const candidates = filter.candidates || filter.query.slice(1, -1).split(' OR ')
     return '(' + candidates.filter(word => selected.includes(word)).join(' OR ') + ')'
   }).filter(Boolean)
-  return base && types.length ? `(${base}) ${draft.study_operator || 'AND'} (${types.join(' OR ')})` : base
+  return applyDateRange(base && types.length ? `(${base}) ${draft.study_operator || 'AND'} (${types.join(' OR ')})` : base, draft.date_range)
 }
 
 export const migrationTargets = [

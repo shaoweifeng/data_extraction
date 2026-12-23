@@ -177,6 +177,40 @@ class SearchMetadataIntegrationTests(TestCase):
         self.assertEqual(second.data['batch_id'], batch.pk)
         self.assertEqual(ReferenceImportBatch.objects.count(), 1)
 
+    def test_date_range_survives_saved_strategy_preview_full_retrieval_and_retry(self):
+        from core.tests.test_search_strategy import draft
+        from core.models import Task
+        dates={'from':'2020-01-01','to':'2025-12-31'}
+        payload={**draft(),'project_id':self.project.pk,'date_range':dates}
+        saved=self.client.post('/api/research/strategies/',payload,format='json')
+        self.assertEqual(saved.status_code,201,saved.data)
+        strategy=saved.data
+        with patch('core.research.api.dispatch'):
+            response=self.client.post('/api/research/searches/',{'project_id':self.project.pk,'source':'pubmed',
+                'query':strategy['snapshot']['query_without_dates'],'date_range':dates,
+                'strategy_id':strategy['id'],'preview':True,'limit':50},format='json')
+            self.assertEqual(response.status_code,202,response.data)
+            preview=LiteratureSearch.objects.get(pk=response.data['id'])
+            self.assertEqual(preview.query,strategy['snapshot']['query'])
+            self.assertEqual(preview.strategy_snapshot['date_range'],dates)
+            preview.status='completed';preview.retrieved=1;preview.save(update_fields=['status','retrieved'])
+            Task.objects.filter(pk=preview.task_id).update(status='completed')
+            full=self.client.post('/api/research/searches/',{'project_id':self.project.pk,'source':'pubmed',
+                'query':preview.query,'preview_id':preview.pk,'limit':0},format='json')
+            self.assertEqual(full.status_code,202,full.data)
+            run=LiteratureSearch.objects.get(pk=full.data['id'])
+            self.assertEqual(run.strategy_snapshot['date_range'],dates)
+            self.assertEqual(run.query,preview.query)
+            run.status='failed';run.save(update_fields=['status'])
+            Task.objects.filter(pk=run.task_id).update(status='failed')
+            retry=self.client.post(f'/api/research/searches/{run.pk}/retry/',{},format='json')
+            self.assertEqual(retry.status_code,202,retry.data)
+            repeated=LiteratureSearch.objects.get(pk=retry.data['id'])
+            self.assertEqual(repeated.query,preview.query)
+            self.assertEqual(repeated.strategy_snapshot['date_range'],dates)
+        history=self.client.get('/api/research/strategies/',{'project_id':self.project.pk}).data
+        self.assertEqual(history['versions'][0]['snapshot']['date_range'],dates)
+
     def test_source_fields_survive_nbib_and_ris_export_without_another_request(self):
         xml = PUBMED_XML.replace('<DescriptorName>Humans</DescriptorName>', '<DescriptorName MajorTopicYN="Y">Humans</DescriptorName><QualifierName MajorTopicYN="Y">therapy</QualifierName>')
         run = self.run_with_record(payload=parse_pubmed(xml)[0])
@@ -274,6 +308,24 @@ class SearchMetadataIntegrationTests(TestCase):
         self.assertIn('isbn', response.data['error'])
         self.assertFalse(ReferenceImportBatch.objects.exists())
 
+    def test_deleted_screening_sources_can_be_reimported_without_losing_historical_provenance(self):
+        from core.screening.services.import_service import remove_source_file
+        run = self.run_with_record()
+        batch = self.process(self.handoff(run))
+        old_reference = ScreeningReference.objects.get(import_batch=batch)
+        remove_source_file(batch.files.get().source_file, self.user)
+        detail = self.client.get(f'/api/research/searches/{run.pk}/').data
+        self.assertEqual(detail['screening_import_state'], 'removed')
+        self.assertEqual(detail['screening_active_count'], 0)
+        restored = self.process(self.handoff(run))
+        self.assertNotEqual(restored.pk, batch.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.screening_batch_id, restored.pk)
+        self.assertEqual(source_records_for_reference(old_reference).get().search_id, run.pk)
+        self.assertEqual(ReferenceImportBatch.objects.filter(operation='add').count(), 2)
+        self.assertEqual(self.handoff(run).data['batch_id'], restored.pk)
+        self.assertEqual(self.client.get(f'/api/research/searches/{run.pk}/').data['screening_import_state'], 'active')
+
     def test_storage_quota_is_enforced_by_existing_import_service(self):
         valid = self.run_with_record()
         self.user.profile.quota_storage_mb_override = 0
@@ -302,6 +354,14 @@ class SearchMetadataIntegrationTests(TestCase):
             repeated = self.handoff(run)
             self.assertEqual(repeated.data['batch_id'], batch.pk)
             self.assertEqual(ReferenceImportBatch.objects.count(), 1)
+            from core.screening.services.import_service import remove_source_file
+            remove_source_file(batch.files.first().source_file, self.user)
+            current = self.client.get(f'/api/research/searches/{run.pk}/').data
+            self.assertEqual(current['screening_import_state'], 'partial')
+            self.assertEqual(current['screening_active_count'], 1)
+            rejected = self.handoff(run)
+            self.assertEqual(rejected.status_code, 409)
+            self.assertEqual(rejected.data['code'], 'screening_import_partially_removed')
 
     @override_settings(SCREENING_IMPORT_MAX_FILE_BYTES=300)
     def test_generated_snapshot_size_is_bounded_before_persisting(self):

@@ -12,6 +12,7 @@
       </div>
       <p v-if="translationError" role="alert">{{ translationError }}</p>
       <p v-if="draft?.study_types?.some(type => draft.custom_study_types?.[type])" class="guidance">自定义研究类型按检索词生成迁移草案；PubMed 的 MeSH、文献类型字段需在目标数据库重新核对。</p>
+      <p v-if="draft?.date_range?.from || draft?.date_range?.to" class="date-migration-note" role="note">发表日期：{{ draft.date_range.from || '不限开始' }} 至 {{ draft.date_range.to || '不限结束' }}。以下迁移草案未包含日期语法，请在目标数据库设置相同的发表日期范围。</p>
       <div v-if="draft" class="migration-grid">
         <article v-for="item in results" :key="item.key" :class="{ 'entry-only': !item.query && !item.error }">
           <div class="migration-header">
@@ -140,6 +141,7 @@ async function copy(item) {
 <style scoped>
 .copy-control { position:relative; flex-shrink:0; }
 .copy-toast { position:absolute; right:0; top:calc(100% + 6px); z-index:10; padding:5px 10px; background:#1e293b; color:#fff; border-radius:6px; font-size:.75rem; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0f172a20; }
+.date-migration-note { padding:10px 12px; margin:12px 0; background:#fffbeb; color:#92400e; border:1px solid #fde68a; border-radius:8px; font-size:.8rem; }
 .migration-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 
 .migration { padding: 22px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; }

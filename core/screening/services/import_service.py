@@ -820,8 +820,14 @@ def remove_source_file(source_file: DataFile, user) -> None:
 
 def batch_payload(batch: ReferenceImportBatch) -> dict:
     task = batch.task
+    from .import_state import batch_source_state
+    availability = batch_source_state(batch)
     return {
+        'source_state': availability['state'],
+        'active_reference_count': availability['active_reference_count'],
         'id': batch.id,
+        'display_number': getattr(batch, 'display_number', None) or ReferenceImportBatch.objects.filter(
+            project_id=batch.project_id, operation=batch.operation, pk__lte=batch.pk).count(),
         'project': batch.project_id,
         'operation': batch.operation,
         'status': batch.status,

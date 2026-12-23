@@ -26,7 +26,7 @@ describe('search entry points',()=>{
   let b
   const component={...Builder,setup(props,context){b=Builder.setup(props,context);return b}}
   const html=await renderToString(createSSRApp(component,{projectId:1}))
-  expect(html).toContain('研究类型 · 可多选')
+  expect(html.replace(/<[^>]+>/g, '')).toContain('研究类型 可多选')
   b.toggleStudyType('cohort',true);b.toggleStudyType('case_control',true)
   expect(b.draft.value.study_types).toEqual(['cohort','case_control'])
   b.addStudyType()

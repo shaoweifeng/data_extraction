@@ -122,3 +122,21 @@ class SearchPresentationTests(TestCase):
             {'project_id': self.other_project.pk}, format='json')
         self.assertEqual(wrong_project.status_code, 404)
         self.assertEqual(len(strategy_versions(self.project)), 1)
+
+    def test_screening_batch_numbers_start_at_one_per_project(self):
+        from core.screening.models import ReferenceImportBatch, ScreeningCorpus
+        from core.screening.services.import_service import batch_payload
+        other_corpus = ScreeningCorpus.objects.create(project=self.other_project)
+        corpus = ScreeningCorpus.objects.create(project=self.project)
+        ReferenceImportBatch.objects.create(project=self.other_project,corpus=other_corpus,
+            operation='add',base_revision=0,target_revision=1)
+        first = ReferenceImportBatch.objects.create(project=self.project,corpus=corpus,
+            operation='add',base_revision=0,target_revision=1)
+        second = ReferenceImportBatch.objects.create(project=self.project,corpus=corpus,
+            operation='add',base_revision=0,target_revision=1)
+        self.assertGreater(first.pk, 1)
+        self.assertEqual(batch_payload(first)['display_number'],1)
+        self.assertEqual(batch_payload(second)['display_number'],2)
+        result=self.client.get('/api/screening-imports/',{'project':self.project.pk})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual([item['display_number'] for item in result.data['results']],[2,1])

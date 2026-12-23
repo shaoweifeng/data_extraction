@@ -11,10 +11,13 @@
     </div>
 
     <div v-if="linkedBatchId" class="search-import-context" role="status">
-      <span>来自文献检索 · 导入批次 #{{ linkedBatchId }}<template v-if="linkedBatch"> · {{ batchStatusMeta(linkedBatch).label }}</template></span>
+      <span><template v-if="linkedBatch">来自文献检索 · 导入批次 #{{ batchNumber(linkedBatch) }} · {{ linkedBatch.source_state === 'removed' ? '来源已删除' : linkedBatch.source_state === 'partial' ? '部分来源已删除' : batchStatusMeta(linkedBatch).label }}</template><template v-else>正在读取文献检索导入批次…</template></span>
       <button type="button" @click="dismissLinkedBatch">关闭</button>
     </div>
 
+    <div v-if="importFeedback" class="import-feedback" :class="importFeedback.kind" :role="importFeedback.kind === 'error' ? 'alert' : 'status'">
+      <span>{{ importFeedback.text }}</span><button type="button" aria-label="关闭导入结果提示" @click="importFeedback = null">×</button>
+    </div>
     <!-- 上传/解析进度区域 -->
     <div
       v-if="s.uploadPhase !== 'idle'"
@@ -271,7 +274,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
+import { computed, reactive, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useScreeningStore } from '@/features/screening/store'
 import { useProjectStore } from '@/features/projects/store'
@@ -291,6 +294,8 @@ const expandedFileId = ref(null)
 const reportByFile = reactive({})
 const reportLoading = reactive({})
 const importBatches = ref([])
+const importFeedback = ref(null)
+const batchNumber = batch => batch?.display_number || importBatches.value.filter(item => item.operation === batch?.operation && item.id <= batch.id).length || 1
 const route = useRoute(), router = useRouter()
 const linkedBatchId = computed(() => /^\d+$/.test(String(route.query.import_batch || '')) ? Number(route.query.import_batch) : null)
 const linkedBatch = computed(() => importBatches.value.find(batch => batch.id === linkedBatchId.value))
@@ -299,6 +304,7 @@ function dismissLinkedBatch() {
   router.replace({ query })
 }
 const batchBusy = reactive({})
+let fileLoadGeneration = 0
 let parsePollGeneration = 0
 let parsePollTimer = null
 
@@ -334,7 +340,7 @@ const batchGroups = computed(() => {
     .filter(batch => batch.operation === 'add' && filesByBatch.has(String(batch.id)))
     .map(batch => ({
       key: `batch-${batch.id}`,
-      title: `导入批次 #${batch.id} · ${filesByBatch.get(String(batch.id)).length} 个文件`,
+      title: `导入批次 #${batchNumber(batch)} · ${filesByBatch.get(String(batch.id)).length} 个文件`,
       batch,
       files: filesByBatch.get(String(batch.id)),
     }))
@@ -455,6 +461,8 @@ async function handleUpload(event) {
 }
 
 async function handleFiles(files) {
+  ++initializationGeneration
+  importFeedback.value = null
   s.uploadPhase = 'uploading'
   s.uploadTotalFiles = files.length
   try {
@@ -474,11 +482,15 @@ async function handleFiles(files) {
   }
 }
 async function loadScreen1Files() {
+  const token = ++fileLoadGeneration
+  const projectId = project.currentProject?.id
+  if (!projectId) return
   try {
     const [fileResponse, batchResponse] = await Promise.all([
-      workflowApi.fetchFiles({ project: project.currentProject.id, data_category: 'input' }),
-      screeningApi.fetchImportBatches(project.currentProject.id),
+      workflowApi.fetchFiles({ project: projectId, data_category: 'input' }),
+      screeningApi.fetchImportBatches(projectId),
     ])
+    if (token !== fileLoadGeneration || projectId !== project.currentProject?.id) return
     const files = extractListData(fileResponse.data)
     const exts = ['.ris', '.bib', '.bibtex', '.nbib', '.medline', '.xml', '.ciw', '.enw', '.txt', '.doc', '.docx']
     s.referenceFiles = files.filter((f) => exts.some((ext) => f.filename.endsWith(ext)))
@@ -511,7 +523,7 @@ async function handleRetryBatch(batch) {
 
 async function handleDeleteBatch(batch) {
   if (!isRetryableBatch(batch) || batchBusy[batch.id] || s.isParsing) return
-  if (!confirm(`确定整批删除 #${batch.id} 及其 ${batch.file_count} 个原始索引文件？此操作不可恢复。`)) return
+  if (!confirm(`确定整批删除 #${batchNumber(batch)} 及其 ${batch.file_count} 个原始索引文件？此操作不可恢复。`)) return
   batchBusy[batch.id] = 'delete'
   try {
     await screeningApi.deleteImportBatch(batch.id)
@@ -541,21 +553,23 @@ async function pollParsingStatus(taskId, batchId = null) {
         batchId ? screeningApi.fetchImportBatch(batchId) : Promise.resolve(null),
       ])
       if (generation !== parsePollGeneration) return
+      errorCount = 0
       const task = res.data
-      const status = task.status
-      const pp = task.config?.parse_progress
       const batchStatus = batchResponse?.data?.status
+      const status = ['completed', 'failed', 'cancelled'].includes(batchStatus) ? batchStatus : task.status
+      const pp = task.config?.parse_progress
       s.parseProgressMsg = pp?.message || importStatusText[batchStatus] || `解析中... [${pollCount}]`
       if (pp?.current != null) {
         s.parseProgressCurrent = pp.current
         s.parseProgressTotal = pp.total || 100
       }
-      if (status === 'running' || status === 'pending') {
+      if (status === 'running' || status === 'pending' || (status === 'completed' && ['uploaded','validating','importing','ready','publishing'].includes(batchStatus))) {
         parsePollTimer = setTimeout(poll, 500)
       } else if (status === 'completed') {
         s.isParsing = false
         s.uploadPhase = 'idle'
         s.parseProgressMsg = '解析完成'
+        importFeedback.value = { kind: 'success', text: `导入成功，已解析 ${batchResponse?.data?.accepted_count ?? 0} 篇文献。` }
         await project.fetchStages(project.currentProject.id)
         await taskStore.fetchRecentTasks(project.currentProject.id, project.stagesData)
         await loadScreen1Files()
@@ -564,7 +578,7 @@ async function pollParsingStatus(taskId, batchId = null) {
         s.uploadPhase = 'idle'
         await taskStore.fetchRecentTasks(project.currentProject.id, project.stagesData)
         await loadScreen1Files()
-        alert(`解析失败: ${task.error_message || pp?.message || '任务执行失败'}`)
+        importFeedback.value = { kind: 'error', text: `导入未完成：${task.error_message || pp?.message || importStatusText[batchStatus] || '任务执行失败'}` }
       }
     } catch {
       errorCount++
@@ -574,13 +588,46 @@ async function pollParsingStatus(taskId, batchId = null) {
       } else {
         s.isParsing = false
         s.uploadPhase = 'idle'
+        importFeedback.value = { kind: 'error', text: '导入进度暂时读取失败，任务可能仍在运行；刷新页面可重新获取进度。' }
       }
     }
   }
   await poll()
 }
-onMounted(loadScreen1Files)
+let initializationGeneration = 0
+async function initializeImports() {
+  const token = ++initializationGeneration
+  ++parsePollGeneration
+  clearTimeout(parsePollTimer)
+  importFeedback.value = null
+  await loadScreen1Files()
+  if (token !== initializationGeneration) return
+  const batch = linkedBatch.value || importBatches.value.find(item => ['uploaded','validating','importing','ready','publishing'].includes(item.status))
+  if (batch?.task?.id && ['uploaded','validating','importing','ready','publishing'].includes(batch.status)) {
+    s.isParsing = true; s.uploadPhase = 'parsing'
+    s.parseProgressCurrent = 0; s.parseProgressTotal = 0
+    s.parseProgressMsg = importStatusText[batch.status]
+    await pollParsingStatus(batch.task.id, batch.id)
+  } else {
+    s.isParsing = false; s.uploadPhase = 'idle'
+    if (linkedBatch.value?.source_state === 'removed') {
+      importFeedback.value = { kind:'error', text:'该批次的题录来源已删除。请返回检索记录，重新点击“转入初筛”。' }
+    } else if (linkedBatch.value?.source_state === 'partial') {
+      importFeedback.value = { kind:'error', text:`该批次部分来源已删除，目前保留 ${linkedBatch.value.active_reference_count} 篇文献。` }
+    } else if (linkedBatch.value?.status === 'completed') {
+      importFeedback.value = { kind:'success', text:`导入成功，已解析 ${linkedBatch.value.accepted_count} 篇文献。` }
+      await project.fetchStages(project.currentProject.id)
+      await taskStore.fetchRecentTasks(project.currentProject.id, project.stagesData)
+    } else if (batch && ['failed','cancelled'].includes(batch.status)) {
+      importFeedback.value = { kind:'error', text:importStatusText[batch.status] }
+    }
+  }
+}
+watch([linkedBatchId, () => project.currentProject?.id], initializeImports)
+onMounted(initializeImports)
 onUnmounted(() => {
+  initializationGeneration += 1
+  fileLoadGeneration += 1
   parsePollGeneration += 1
   clearTimeout(parsePollTimer)
 })
@@ -591,7 +638,7 @@ async function handleDeleteFile(fileId) {
     await workflowApi.deleteFile(fileId)
     delete reportByFile[fileId]
     if (expandedFileId.value === fileId) expandedFileId.value = null
-    await loadScreen1Files()
+    await initializeImports()
     await taskStore.fetchActivityLogs(project.currentProject.id)
   } catch (err) {
     alert(err.response?.data?.error || '删除失败')
@@ -600,6 +647,8 @@ async function handleDeleteFile(fileId) {
 </script>
 
 <style scoped>
+.import-feedback { display:flex; align-items:center; gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:9px; font-size:.85rem; }
+.import-feedback.success { color:#047857; background:#ecfdf5; }.import-feedback.error { color:#be123c; background:#fff1f2; }.import-feedback span { flex:1; }.import-feedback button { border:0; background:transparent; color:inherit; padding:0 4px; }
 .search-import-context{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding:10px 14px;border:1px solid #c7d2fe;border-radius:9px;background:#eef2ff;color:#4338ca;font-size:.8rem}
 .search-import-context button{padding:2px 6px;background:transparent;border:0;color:inherit;cursor:pointer}
 .search-import-highlight{outline:2px solid #a5b4fc;outline-offset:-2px}

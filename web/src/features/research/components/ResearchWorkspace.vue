@@ -21,6 +21,7 @@
                   <label>预览范围<select v-model.number="s.form.limit"><option :value="50">前 50 条</option><option :value="100">前 100 条</option><option :value="200">前 200 条</option></select></label>
                 </div>
                 <label>检索式<textarea v-model="s.form.query" rows="4" minlength="2" maxlength="5000" required placeholder="粘贴数据库原生检索式，也可返回第一步设计" /></label>
+                <PublicationDateFilter v-model="s.form.date_range" :disabled="s.busy" />
                 <div class="execute-actions"><button class="primary" :disabled="s.busy || !s.initialized || !!s.activeRun">获取预览</button><span class="hint">{{ s.activeRun ? `检索 #${runNumber(s.activeRun)} 正在${statusLabel(s.activeRun.status)}，可在下方停止。` : '数据库检索不消耗 AI 积分。' }}</span></div>
               </form>
               <section class="panel run-list">
@@ -41,13 +42,14 @@
                       <template v-if="!isPreview(run) && ['completed', 'partial'].includes(run.status) && run.retrieved">
                         <button :disabled="s.busy" @click="ws.download(run.id, 'ris')">下载 RIS</button>
                         <button :disabled="s.busy" @click="ws.download(run.id, 'nbib')">下载 NBIB</button>
-                        <button v-if="!run.screening_batch_id" class="primary" :disabled="s.busy" @click="handoff(run)">转入初筛</button>
+                        <button v-if="!run.screening_batch_id || run.screening_import_state === 'removed'" class="primary" :disabled="s.busy" @click="handoff(run)">转入初筛</button>
                       </template>
                     </div>
                   </div>
                   <div class="run-meta">
                     <button class="run-query-toggle" :aria-expanded="!!expandedRunQueries[run.id]" :aria-controls="`run-query-${run.id}`" @click="expandedRunQueries[run.id] = !expandedRunQueries[run.id]">{{ expandedRunQueries[run.id] ? '▾' : '▸' }} 查看检索式</button>
                     <span>已保存 <b>{{ number(run.retrieved) }}</b> 条 · 命中 {{ number(run.total) }} 条</span><time class="hint" :datetime="run.created_at">{{ date(run.created_at) }}</time>
+                    <small v-if="runDateRange(run).from || runDateRange(run).to" class="run-date-range">发表日期：{{ dateRangeLabel(runDateRange(run)) }}</small>
                   </div>
                   <p v-if="expandedRunQueries[run.id]" :id="`run-query-${run.id}`" class="query">{{ run.query }}</p>
                   <div v-if="s.feedback[run.id]" class="run-feedback" :class="s.feedback[run.id].kind" :role="s.feedback[run.id].kind === 'error' ? 'alert' : 'status'">
@@ -57,7 +59,7 @@
                   <progress v-else-if="active(run.status)" aria-label="正在查询命中数量" />
                   <p v-if="run.status === 'partial'" class="warning">部分结果：尚未获取全部目标文献，转入初筛前需确认范围。</p>
                   <p v-if="run.error" class="error-text">{{ run.error }}</p>
-                  <p v-if="run.screening_batch_id" class="batch-link">初筛导入 · {{ batchLabel(run.screening_batch_status) }} <button @click="goScreening(run.screening_batch_id)">前往初筛</button></p>
+                  <p v-if="run.screening_batch_id" class="batch-link">初筛导入 · {{ run.screening_import_state === 'removed' ? '来源已删除，可重新转入' : run.screening_import_state === 'partial' ? '部分来源已删除' : batchLabel(run.screening_batch_status) }} <button @click="goScreening(run.screening_batch_id)">前往初筛</button></p>
                 </article>
                 <div v-if="s.pages > 1" class="pager"><button :disabled="s.busy || s.loading || s.page <= 1" @click="ws.selectPage(s.page - 1)">上一页</button><span>第 {{ s.page }} / {{ s.pages }} 页</span><button :disabled="s.busy || s.loading || s.page >= s.pages" @click="ws.selectPage(s.page + 1)">下一页</button></div>
               </section>
@@ -93,6 +95,8 @@ import { createSearchWorkspace } from '../useSearchWorkspace'
 import { createSearchAssistance } from '../useSearchAssistance'
 import { active, isPreview, retryable, progressTarget, statusLabel } from '../searchState'
 import SearchStrategyBuilder from './SearchStrategyBuilder.vue'
+import { dateRangeLabel } from '../dateRange'
+import PublicationDateFilter from './PublicationDateFilter.vue'
 import SearchMigration from './SearchMigration.vue'
 import SearchRecordList from './SearchRecordList.vue'
 import SearchAssistanceBar from './SearchAssistanceBar.vue'
@@ -114,6 +118,7 @@ const searchSteps = computed(() => [
   { id: 'execute', name: '执行检索', status: s.summary.running ? 'running' : s.summary.completed_full ? 'completed' : 'pending' },
   { id: 'migration', name: '更多数据库检索式迁移', status: migrationDraft.value && s.migrationSignature === migrationSignature.value ? 'completed' : 'pending' },
 ])
+const runDateRange = run => run.strategy_snapshot?.date_range || run.strategy_snapshot?.snapshot?.date_range || {}
 const runNumber = run => run?.display_number || 1
 const footerTips = ['设计并保存检索策略', '预览题录后获取完整结果', '将检索式迁移至其他数据库']
 // Historical Europe PMC runs remain readable; new searches use PubMed only.
@@ -125,19 +130,19 @@ const batchLabel = value => ({ queued:'排队中', pending:'待处理', uploaded
 function updateDesignStatus(status) {
   designStatus.value = status
   if (status.topic !== s.topic || (status.topic_id || '') !== s.topic_id) return
-  if (!s.form.query && status.completed) s.form.query = status.query
-  if (s.form.query === status.query && status.versionId) {
+  if (!s.form.query && status.completed) { s.form.query = status.queryWithoutDates || status.query; s.form.date_range = status.dateRange || {} }
+  if (ws.effectiveQuery.value === status.query && status.versionId) {
     s.form.strategy_id = status.versionId
     s.form.strategy_query = status.query
   }
 }
-function startDesignedSearch(selection) { ws.setTopic({topic:selection.topic || s.topic,topic_id:selection.topic_id || ''}); s.form = { source: 'pubmed', query: selection.query, limit: 50, strategy_id: selection.strategyId, strategy_query: selection.query }; s.step = 1 }
+function startDesignedSearch(selection) { ws.setTopic({topic:selection.topic || s.topic,topic_id:selection.topic_id || ''}); s.form = { source: 'pubmed', query: selection.queryWithoutDates || selection.query, date_range: selection.dateRange || {}, limit: 50, strategy_id: selection.strategyId, strategy_query: selection.query }; s.step = 1 }
 function goScreening(batchId) {
   useScreeningStore().currentStep = 1
   return router.push({ path: `/workspace/${props.projectId}`, query: { stage: 'SCREEN_1', ...(batchId ? { import_batch: String(batchId) } : {}) } })
 }
 async function handoff(run) {
-  if (run.screening_batch_id) return goScreening(run.screening_batch_id)
+  if (run.screening_batch_id && run.screening_import_state !== 'removed') return goScreening(run.screening_batch_id)
   const result = await ws.handoff(run, () => window.confirm(`当前只保存了 ${number(run.retrieved)} 条，数据库命中 ${number(run.total)} 条。确认将这部分记录转入初筛？`))
   if (result && !disposed) await goScreening(result.batch_id)
 }
@@ -151,6 +156,7 @@ onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose(); ai.dispo
 .run-copy { min-width:0; }
 .run-meta { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; margin-top:7px; font-size:.78rem; color:#64748b; }
 .run-meta .run-query-toggle { border:0; background:transparent; color:#6366f1; padding:0; font-size:inherit; line-height:1.5; }
+.run-date-range { color:#6366f1; font-size:.72rem; background:#eef2ff; border-radius:4px; padding:2px 5px; }
 .run-meta > span, .run-meta time { white-space:nowrap; }
 .run-heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-height:32px; }
 .run-heading .kind { font-size:.72rem; }

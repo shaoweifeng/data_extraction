@@ -1,6 +1,7 @@
 """HTTP boundary for transactional screening reference imports."""
 
 from django.conf import settings
+from django.db.models import Count, OuterRef, Subquery
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -28,7 +29,9 @@ class ScreeningImportViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return ReferenceImportBatch.objects.filter(
+        earlier = ReferenceImportBatch.objects.filter(project_id=OuterRef('project_id'),
+            operation=OuterRef('operation'), pk__lte=OuterRef('pk')).order_by().values('project_id').annotate(n=Count('pk')).values('n')
+        return ReferenceImportBatch.objects.annotate(display_number=Subquery(earlier)).filter(
             project__in=ProjectAccessPolicy.visible_projects(self.request.user),
         ).select_related('project', 'task', 'created_by').prefetch_related('files__source_file')
 

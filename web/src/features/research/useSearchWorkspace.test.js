@@ -13,6 +13,19 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function api() { return { getResearch:vi.fn(async path => path === 'searches/' ? page() : detail(run(Number(path.split('/')[1])))), postResearch:vi.fn(), downloadResearch:vi.fn() } }
 
 describe('search workspace state and lifecycle', () => {
+  it('submits and restores publication dates with a historical preview',async()=>{
+    const a=api(),ws=createSearchWorkspace(1,8,a)
+    ws.state.form={source:'pubmed',query:'asthma',limit:50,date_range:{from:'2020-01-01'}}
+    a.postResearch.mockResolvedValue(run(7,'pending'))
+    await ws.startPreview()
+    expect(a.postResearch).toHaveBeenCalledWith('searches/',expect.objectContaining({query:'asthma',date_range:{from:'2020-01-01'}}))
+    const historical=run(9,'completed',{limit:50,provenance:{purpose:'preview'},strategy_snapshot:{input_query:'asthma',date_range:{from:'2020-01-01'}}})
+    await ws.openPreview(historical)
+    expect(ws.state.form.query).toBe('asthma')
+    expect(ws.state.form.date_range).toEqual({from:'2020-01-01'})
+    ws.dispose()
+  })
+
   it('keeps download success and handoff failure inside the affected record', async () => {
     const a=api(), ws=createSearchWorkspace(1,8,a)
     await ws.download(7,'nbib')

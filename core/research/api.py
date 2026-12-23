@@ -78,6 +78,10 @@ def search_payload(row):
         row.topic_key = display.get('topic_key', '')
     result['topic_id'] = row.topic_key
     result['display_number'], result['topic'] = row.display_number, row.topic_name
+    from core.screening.services.import_state import batch_source_state
+    availability = batch_source_state(row.screening_batch) if row.screening_batch_id else None
+    result['screening_import_state'] = availability['state'] if availability else None
+    result['screening_active_count'] = availability['active_reference_count'] if availability else 0
     result['screening_batch_status'] = row.screening_batch.status if row.screening_batch_id else None
     result['retention_expires_at'] = (row.finished_at + timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
         if row.finished_at and not row.screening_batch_id else None)
@@ -120,6 +124,12 @@ def searches(request):
     source, query = request.data.get('source'), request.data.get('query')
     if source not in ('pubmed', 'europe_pmc') or not isinstance(query, str) or not 2 <= len(query.strip()) <= 5000:
         raise ResearchError('请选择 PubMed/Europe PMC，并提供 2–5000 字符的检索式。')
+    from .date_range import normalize_date_range, apply_date_range
+    date_range = normalize_date_range(request.data.get('date_range'))
+    if date_range and source != 'pubmed':
+        raise ResearchError('发表日期筛选目前仅支持 PubMed。')
+    input_query = query.strip()
+    query = apply_date_range(input_query, date_range)
     from .limits import budget
     # Zero means retrieve all within the explicitly disclosed resource budgets.
     preview_mode = request.data.get('preview') is True
@@ -131,6 +141,8 @@ def searches(request):
     if not isinstance(topic, str) or len(topic.strip()) > 2000:
         raise ResearchError('研究主题须为不超过 2000 字的文本。')
     strategy_snapshot = {'source': source, 'query': query.strip(), 'topic': topic.strip()}
+    if date_range:
+        strategy_snapshot.update(date_range=date_range, input_query=input_query)
     topic_id = request.data.get('topic_id')
     if topic_id is not None:
         if not isinstance(topic_id, str) or len(topic_id) > 100:

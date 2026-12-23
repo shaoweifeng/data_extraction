@@ -1,3 +1,4 @@
+import { applyDateRange, normalizeDateRange } from './dateRange'
 import { computed, reactive, watch } from 'vue'
 import { getResearch, postResearch, downloadResearch, researchError } from './api'
 import { active, isPreview, matchesPreview, readSession, writeSession } from './searchState'
@@ -8,7 +9,7 @@ export function createSearchWorkspace(projectId, userId, api = { getResearch, po
   const state = reactive({ topic_id: stored.topic_id || '', topic: typeof stored.topic === 'string' ? stored.topic : '', migrationSignature: stored.migrationSignature || '', summary: { completed_full: false, running: false }, step: [0, 1, 2].includes(stored.step) ? stored.step : 0,
     form: { source: ['pubmed', 'europe_pmc'].includes(stored.form?.source) ? stored.form.source : 'pubmed',
       query: typeof stored.form?.query === 'string' ? stored.form.query : '', limit: [50, 100, 200].includes(stored.form?.limit) ? stored.form.limit : 50,
-      strategy_id: stored.form?.strategy_id, strategy_query: stored.form?.strategy_query },
+      date_range: stored.form?.date_range || {}, strategy_id: stored.form?.strategy_id, strategy_query: stored.form?.strategy_query },
     page: Number.isInteger(stored.page) && stored.page > 0 ? stored.page : 1, pages: 1,
     searches: [], activeRun: null, preview: null, detail: null, recordPage: 1,
     feedback: {}, busy: false, loading: false, error: '', notice: '', initialized: false })
@@ -17,6 +18,7 @@ export function createSearchWorkspace(projectId, userId, api = { getResearch, po
   const stopSaving = watch(() => [state.topic_id, state.topic, state.migrationSignature, state.step, state.form, state.page, state.preview?.id, state.detail?.id], () => {
     writeSession(key, { topic_id: state.topic_id, topic: state.topic, migrationSignature: state.migrationSignature, step: state.step, form: state.form, page: state.page, previewId: state.preview?.id, detailId: state.detail?.id })
   }, { deep: true })
+  const effectiveQuery = computed(() => { try { return applyDateRange(state.form.query, state.form.date_range) } catch { return '' } })
   const previewMatches = computed(() => matchesPreview(state.preview, state.form))
   function clearNotice() { clearTimeout(noticeTimer); state.notice = '' }
   function notice(text) { if (disposed) return; if (noticeTarget !== null) { state.feedback[noticeTarget] = { kind: 'success', text }; return }; clearNotice(); state.notice = text; noticeTimer = setTimeout(clearNotice, 4500) }
@@ -91,14 +93,16 @@ export function createSearchWorkspace(projectId, userId, api = { getResearch, po
   function closeDetail() { ++detailGeneration; state.detail = null }
   function view(id, page = 1) { return action(() => loadDetail(id, page), id) }
   function openPreview(run) {
-    state.preview = run; state.form = { source: run.source, query: run.query, limit: run.limit, strategy_id: run.strategy_snapshot?.strategy_id, strategy_query: run.query }
+    state.preview = run; state.form = { source: run.source, query: run.strategy_snapshot?.input_query || run.strategy_snapshot?.snapshot?.query_without_dates || run.query, date_range: run.strategy_snapshot?.date_range || run.strategy_snapshot?.snapshot?.date_range || {}, limit: run.limit, strategy_id: run.strategy_snapshot?.strategy_id, strategy_query: run.query }
     return view(run.id)
   }
   function startPreview() { return action(async () => {
     if (state.activeRun) throw Error('当前项目已有检索运行，请先等待或停止。')
     const { source, query, limit, strategy_id, strategy_query } = state.form
-    const run = await api.postResearch('searches/', { project_id: projectId, topic: state.topic, ...(state.topic_id ? {topic_id: state.topic_id} : {}), source, query, limit, preview: true,
-      ...(source === 'pubmed' && strategy_id && query.trim() === strategy_query ? { strategy_id } : {}) })
+    const dates = normalizeDateRange(state.form.date_range)
+    const effective = applyDateRange(query, dates)
+    const run = await api.postResearch('searches/', { project_id: projectId, topic: state.topic, ...(state.topic_id ? {topic_id: state.topic_id} : {}), source, query, limit, preview: true, ...(Object.keys(dates).length ? {date_range:dates} : {}),
+      ...(source === 'pubmed' && strategy_id && effective === strategy_query ? { strategy_id } : {}) })
     if (disposed) return
     state.preview = run; state.detail = null; ++detailGeneration; state.page = 1
     notice('预览任务已提交，可在下方查看进度。'); await refresh(true)
@@ -133,7 +137,7 @@ export function createSearchWorkspace(projectId, userId, api = { getResearch, po
     try {
       const result = await api.postResearch(`searches/${run.id}/export/`, { acknowledge_partial: run.status === 'partial' })
       if (disposed) return
-      upsert({ ...run, screening_batch_id: result.batch_id, screening_batch_status: result.batch_status })
+      upsert({ ...run, screening_batch_id: result.batch_id, screening_batch_status: result.batch_status, screening_import_state: result.batch_status === 'completed' ? 'active' : 'pending' })
       notice(result.message || '题录已转入文献初筛。')
       return result
     } catch (cause) {
@@ -157,5 +161,5 @@ export function createSearchWorkspace(projectId, userId, api = { getResearch, po
   }
   function completeMigration(signature) { state.migrationSignature = signature }
   function dispose() { disposed = true; ++generation; ++detailGeneration; clearTimeout(noticeTimer); stopSaving() }
-  return { state, setTopic, completeMigration, previewMatches, initialize, refresh, action, closeDetail, view, openPreview, startPreview, startFull, cancel, retry, download, handoff, selectPage, notice, clearNotice, dismissFeedback: id => { delete state.feedback[id] }, dispose }
+  return { state, effectiveQuery, setTopic, completeMigration, previewMatches, initialize, refresh, action, closeDetail, view, openPreview, startPreview, startFull, cancel, retry, download, handoff, selectPage, notice, clearNotice, dismissFeedback: id => { delete state.feedback[id] }, dispose }
 }
