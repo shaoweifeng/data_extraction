@@ -146,7 +146,7 @@ class RescreenAITests(SharedFulltextFixture):
                 decision='included' if model == MODELS[0] else 'excluded'))
         done, _ = self.execute(run, factory)
         self.assertEqual(done.status, 'completed')
-        self.assertEqual(done.items.get().consensus, 'pending')
+        self.assertEqual(done.items.get().consensus, 'conflict')
 
     def test_missing_usage_requires_explicit_ack_before_retry(self):
         run = self.start(models=[MODELS[0]])

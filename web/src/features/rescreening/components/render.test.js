@@ -8,6 +8,8 @@ import RescreenPagination from './RescreenPagination.vue'
 import RescreenUpload from './RescreenUpload.vue'
 import RescreenFulltext from './RescreenFulltext.vue'
 import RescreenCriteria from './RescreenCriteria.vue'
+import RescreenReferenceList from './RescreenReferenceList.vue'
+import ExclusionCriteriaGuide from '@/shared/components/ExclusionCriteriaGuide.vue'
 import { emptyPage } from '../state'
 
 function workspace() {
@@ -66,6 +68,47 @@ function workspace() {
 const render = (component, ws, props = {}) =>
   renderToString(createSSRApp(component, props).provide('rescreen', ws))
 describe('rescreen component visibility and layout contracts', () => {
+  it('limits bibliography and fulltext filters to mutually exclusive binding states', async () => {
+    const ws = workspace()
+    for (const variant of ['upload', 'fulltext']) {
+      const html = await render(RescreenReferenceList, ws, { variant })
+      const filter = html.match(/<select[^>]*aria-label="筛选文献状态"[^>]*>(.*?)<\/select>/s)[1]
+      expect([...filter.matchAll(/<option value="([^"]*)"/g)].map(match => match[1])).toEqual(['', 'bound', 'missing'])
+    }
+  })
+  it('always shows ready fulltext and opens the selected reference in a detail dialog', async () => {
+    const ws = workspace()
+    ws.state.refs.items = [{ id: 1, title: '已绑定文献', ai_ready: true, fulltext_status: 'ready' }]
+    ws.read = callback => callback()
+    ws.selectReference = vi.fn(async () => ({ bibliography: { title: '已绑定文献' }, pdf_url: '/api/fulltext/assets/1/download/' }))
+    let b
+    const component = { ...RescreenAI, setup(props, context) { b = RescreenAI.setup(props, context); return b } }
+    const html = await render(component, ws)
+    expect(html).toContain('已绑定 · 全文已就绪')
+    await b.openReference(ws.state.refs.items[0])
+    expect(b.resultDetail.value.bibliography.title).toBe('已绑定文献')
+    expect(b.detailTab.value).toBe('fulltext')
+    expect(html).toContain('文献详情')
+  })
+  it('uses AI-aware review categories while keeping final confirmation separate', async () => {
+    const ws = workspace()
+    ws.state.info.review_counts = { unreviewed: 7, conflict: 2, included: 3, excluded: 4, pending: 5 }
+    let b
+    const component = { ...RescreenReview, setup(props, context) { b = RescreenReview.setup(props, context); return b } }
+    await render(component, ws)
+    for (const [key, count] of Object.entries(ws.state.info.review_counts)) expect(b.tabCount(key)).toBe(count)
+    expect(ws.state.info.counts.finalized).toBe(6)
+  })
+  it('omits repeated completion labels but retains unfinished and failed states', async () => {
+    const ws = workspace()
+    ws.state.run = { id: 1, status: 'completed', processed_count: 3, total_count: 3, counts: { completed: 3 } }
+    ws.state.runItems.items = [{ id: 1, title: '已完成文章', status: 'completed', consensus: 'included' }, { id: 2, title: '失败文章', status: 'failed', consensus: '' }]
+    const component = { ...RescreenAI, setup(props, context) { const b = RescreenAI.setup(props, context); b.configuringNewRound.value = false; return b } }
+    const html = await render(component, ws)
+    expect(html).not.toContain('已完成 3')
+    expect(html).not.toMatch(/<p[^>]*>已完成<\/p>/)
+    expect(html).toMatch(/<p[^>]*>失败<\/p>/)
+  })
   it('saves a note independently and immediately marks the literature row', async () => {
     const ws = workspace()
     ws.state.step = 5
@@ -242,11 +285,28 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('保存排除标准')
     expect(html).not.toContain('有未保存的修改')
     expect(html).toContain('查看撰写指南')
-    expect(html).toContain('常用排除标准（勾选后自动添加）')
-    expect(html).toContain('未以人类为研究对象（如动物实验、细胞实验）')
+    expect(html).not.toContain('常用排除标准（勾选后自动添加）')
+    expect(html).not.toContain('未以人类为研究对象（如动物实验、细胞实验）')
+    expect(html).toContain('自定义：输入一条复筛排除理由，按 Enter 确认')
     expect(html).toContain('排除动物实验')
     expect(html).not.toContain('rows="12"')
     expect(html).not.toContain('更改后已有审核需要重新确认')
+  })
+  it('separates fulltext writing examples from the initial-screening guide', async () => {
+    const fulltextContext = {}
+    await renderToString(createSSRApp(ExclusionCriteriaGuide, { modelValue: true, fulltext: true }), fulltextContext)
+    const html = fulltextContext.teleports.body
+    expect(html).toContain('全文复筛排除标准撰写指南')
+    for (const example of ['食管癌化疗后骨髓抑制影响因素 meta 分析', '健康生活方式干预（饮食、运动、心理等）控制体重的研究', '混合癌种研究中，未单独报告食管癌化疗患者的数据', '未报告体重、BMI或体脂率等体重控制相关结局']) expect(html).toContain(example)
+    expect(html).toContain('片段不足')
+    expect(html).not.toContain('无法获取摘要')
+    expect(html).not.toContain('会议摘要、评论、社论')
+    expect(html).not.toContain('非英文文献')
+    expect(html).not.toContain('不同研究方向的独立示例')
+    const initialContext = {}
+    await renderToString(createSSRApp(ExclusionCriteriaGuide, { modelValue: true }), initialContext)
+    expect(initialContext.teleports.body).toContain('食管癌化疗后骨髓抑制影响因素 meta 分析')
+    expect(initialContext.teleports.body).not.toContain('全文复筛排除标准撰写指南')
   })
   it('allows switching import sources without resetting existing literature', async () => {
     const ws = workspace()
@@ -314,7 +374,7 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('fa-check-double')
   })
   it.each([
-    ['running', '复筛进度', '停止本轮'],
+    ['running', '复筛进度', '暂停筛选'],
     ['settlement_pending', '复筛进度', '恢复结算'],
   ])(
     'replaces configuration with the %s run view',

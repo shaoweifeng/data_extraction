@@ -44,6 +44,12 @@ def _uploaded_records(batch, limits, writer, stop_checker):
                         rejected += 1
                         collector.reject_record(exc.code, str(exc), position=record.get('source_position'))
                         continue
+                    except ScreeningImportError:
+                        raise
+                    except Exception as exc:
+                        # A persistence failure must abort publication, rather
+                        # than being mistaken for a recoverable parser warning.
+                        raise RescreenError('reference_write_failed', '保存题录失败，本批次未发布，请重试。', status=500) from exc
                     collector.observe(record)
                     total += 1
             except (RescreenError, ScreeningImportError) as exc:

@@ -2,11 +2,11 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Q, Subquery, BooleanField, Case, When, Value
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery, BooleanField, CharField, Case, When, Value
 from core.models import ActivityLog, Project
 from core.rescreening.errors import RescreenError
 from core.rescreening.models import (RescreenCorpus, RescreenSettings, RescreenCriteriaRevision,
-    RescreenReference, RescreenReferenceNote, RescreenRunItem, RescreenReview, RescreenReviewEvent)
+    RescreenReference, RescreenReferenceNote, RescreenRunItem, RescreenModelResult, RescreenReview, RescreenReviewEvent)
 from core.rescreening.services.ai_protocol import PROMPT, normalize_criteria, limits_snapshot
 from core.rescreening.services.ai_runs import _permission, ACTIVE_RUN_STATUSES
 from core.rescreening.services.imports import _require_idle
@@ -89,8 +89,20 @@ def reference_query(project):
                   current_review__suggestion_revision=F('suggestion_revision'))
                 | Q(current_review__run_item__isnull=True, suggestion_id__isnull=True))
     matches &= ~Q(current_review__decision='not_retrieved', current_binding__asset__status='ready')
-    return queryset.annotate(review_valid=Case(When(matches & Q(current_review__isnull=False), then=Value(True)),
+    queryset = queryset.annotate(review_valid=Case(When(matches & Q(current_review__isnull=False), then=Value(True)),
         default=Value(False), output_field=BooleanField()))
+    # Older runs stored disagreement as pending. Derive it from the immutable
+    # model results as well, so existing deployments need no destructive backfill.
+    results = RescreenModelResult.objects.filter(item_id=OuterRef('suggestion_id'), status='completed')
+    queryset = queryset.annotate(
+        ai_included=Exists(results.filter(decision='included')),
+        ai_excluded=Exists(results.filter(decision='excluded')))
+    return queryset.annotate(review_category=Case(
+        When(review_valid=True, then=F('current_review__decision')),
+        When(suggestion_status='completed', ai_included=True, ai_excluded=True, then=Value('conflict')),
+        When(suggestion_status='completed', suggestion_decision__in=('included', 'excluded', 'pending', 'conflict'),
+             then=F('suggestion_decision')),
+        default=Value('unreviewed'), output_field=CharField()))
 
 
 def reference_payload(ref):
@@ -102,7 +114,9 @@ def reference_payload(ref):
             'source_type': ref.source_type,
             'asset_id': asset.pk if asset else None, 'fulltext_status': asset.status if asset else 'missing',
             'ai_ready': ready, 'suggestion_id': ref.suggestion_id, 'suggestion_revision': ref.suggestion_revision or 0,
-            'suggestion_status': ref.suggestion_status, 'suggestion': ref.suggestion_decision,
+            'suggestion_status': ref.suggestion_status,
+            'suggestion': 'conflict' if ref.suggestion_status == 'completed' and ref.ai_included and ref.ai_excluded else ref.suggestion_decision,
+            'review_category': ref.review_category,
             # A retained review from an older input is display/history data,
             # not the optimistic-lock version of this input's review row.
             'review_version': review.version if review and review.input_version == ref.input_version else 0,
@@ -139,6 +153,10 @@ def workspace_state(project, user):
         needs_reconfirmation=Count('pk', filter=Q(review_valid=False, current_review__isnull=False)))
     counts['finalized'] = sum(counts[key] for key in ('included', 'excluded', 'not_retrieved'))
     counts['remaining'] = counts['total'] - counts['finalized']
+    # Classification includes AI suggestions; finalized/remaining above remain
+    # strictly human decisions for export and workflow completion.
+    review_counts = refs.aggregate(**{key: Count('pk', filter=Q(review_category=key))
+        for key in ('unreviewed', 'included', 'excluded', 'pending', 'conflict', 'not_retrieved')})
     config = configuration(project, user)
     active_runs = corpus.runs.filter(status__in=ACTIVE_RUN_STATUSES).order_by('-pk').first() if corpus else None
     latest = corpus.runs.order_by('-pk').first() if corpus else None
@@ -151,7 +169,7 @@ def workspace_state(project, user):
     current_fingerprint = fingerprint(project)
     completed_export = current_final_export(project, current_fingerprint)
     export_busy = RescreenExport.objects.filter(project=project, status__in=('pending', 'running', 'cancelling')).exists()
-    return {'revision': corpus.revision if corpus else 0, 'counts': counts, 'configuration': config,
+    return {'revision': corpus.revision if corpus else 0, 'counts': counts, 'review_counts': review_counts, 'configuration': config,
         'import_mode': corpus.import_mode if corpus else '',
         'qa_linked_count': project.qa_references.filter(source_rescreen_reference__isnull=False).count(),
         'fingerprint': current_fingerprint, 'export_completed_id': completed_export.pk if completed_export else None,

@@ -154,8 +154,9 @@ class RescreenWorkspaceTests(SharedFulltextFixture):
         for status in ('conflict', 'pending'):
             response = self.client.get(url, {'project_id': self.project.pk, 'status': status, 'page_size': 1})
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data['data']['total'], 1)
-            self.assertEqual(response.data['data']['items'][0]['source_type'], 'pdf')
+            self.assertEqual(response.data['data']['total'], int(status == 'pending'))
+            if status == 'pending':
+                self.assertEqual(response.data['data']['items'][0]['source_type'], 'pdf')
         self.config(expected_version=1, criteria=['排除非随机研究'])
         state = workspace_state(self.project, self.user)
         self.assertEqual(state['counts']['pending'], 0)
@@ -232,6 +233,46 @@ class RescreenWorkspaceTests(SharedFulltextFixture):
             raw_metadata_version=self.ref.raw_metadata_versions.get(input_version=self.ref.input_version),
             asset=self.ref.current_binding.asset, bibliography_snapshot=bibliography_snapshot(self.ref),
             status='completed', consensus='included', result_revision=1)
+
+    def test_ai_categories_before_review_do_not_finalize_or_unlock_export(self):
+        self.config()
+        item = self.suggestion()
+        url = '/api/rescreening/workspace/references/'
+        for decision in ('included', 'excluded', 'pending'):
+            item.consensus = decision
+            item.save(update_fields=['consensus'])
+            state = workspace_state(self.project, self.user)
+            self.assertEqual(state['review_counts'][decision], 1)
+            self.assertEqual(state['review_counts']['unreviewed'], 0)
+            self.assertEqual(state['counts']['finalized'], 0)
+            self.assertEqual(state['counts']['remaining'], 1)
+            self.assertFalse(state['steps'][4]['completed'])
+            response = self.client.get(url, {'project_id': self.project.pk, 'status': decision})
+            self.assertEqual(response.data['data']['total'], 1)
+        self.config(expected_version=1, criteria=['排除非临床研究'])
+        self.assertEqual(workspace_state(self.project, self.user)['review_counts']['unreviewed'], 1)
+
+    def test_legacy_model_disagreement_and_manual_override_share_filters(self):
+        from core.rescreening.models import RescreenModelResult
+        self.config()
+        item = self.suggestion()
+        item.consensus = 'pending'
+        item.save(update_fields=['consensus'])
+        for model, decision in [('model-a', 'included'), ('model-b', 'excluded')]:
+            RescreenModelResult.objects.create(item=item, model_id=model, status='completed', decision=decision)
+        self.assertEqual(workspace_state(self.project, self.user)['review_counts']['conflict'], 1)
+        response = self.client.get('/api/rescreening/workspace/references/', {'project_id': self.project.pk, 'status': 'conflict'})
+        self.assertEqual(response.data['data']['total'], 1)
+        self.assertEqual(response.data['data']['items'][0]['suggestion'], 'conflict')
+        self.save(decision='included')
+        state = workspace_state(self.project, self.user)
+        self.assertEqual(state['review_counts']['included'], 1)
+        self.assertEqual(state['review_counts']['conflict'], 0)
+
+    def test_bound_and_missing_filters_partition_the_list(self):
+        for status, total in [('bound', 1), ('missing', 0)]:
+            response = self.client.get('/api/rescreening/workspace/references/', {'project_id': self.project.pk, 'status': status})
+            self.assertEqual(response.data['data']['total'], total)
 
     def test_new_run_or_retry_changes_suggestion_but_preserves_human_history(self):
         self.config()

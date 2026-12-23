@@ -139,17 +139,18 @@
             }"
           ></div>
         </div>
-        <div class="rs-toolbar run-progress-actions">
+        <div v-if="runActive || Object.keys(progressCounts).length || ['failed', 'partial', 'paused', 'cancelled'].includes(ws.state.run.status)" class="rs-toolbar run-progress-actions">
           <span
-            v-for="(count, status) in ws.state.run.counts"
+            v-for="(count, status) in progressCounts"
             :key="status"
             class="rs-badge"
           >{{ label(status) }} {{ count }}</span><button
             v-if="['pending', 'running'].includes(ws.state.run.status)"
+            class="pause-screening-btn"
             :disabled="ws.state.working"
             @click="runAction('cancel')"
           >
-            停止本轮
+            <i class="fas fa-pause" aria-hidden="true"></i> 暂停筛选
           </button><button
             v-if="
               ['failed', 'partial', 'paused', 'cancelled'].includes(
@@ -177,7 +178,7 @@
             <div v-for="item in ws.state.runItems.items" :key="item.id" class="result-item">
               <div>
                 <strong :title="item.title">{{ item.title }}</strong>
-                <p>{{ label(item.status) }}</p>
+                <p v-if="item.status !== 'completed'">{{ label(item.status) }}</p>
               </div>
               <div class="rs-actions">
                 <span class="decision" :class="item.consensus">{{ decisionLabel(item.consensus) }}</span>
@@ -188,14 +189,17 @@
           </div>
         </details>
       </section>
-      <section v-if="resultDetail" class="panel result-detail">
-        <div class="rs-toolbar">
-          <h3 class="rs-wrap">{{ resultDetail.bibliography.title }}</h3>
-          <button @click="resultDetail = null">关闭结果</button>
-        </div>
-        <RescreenEvidence :detail="resultDetail" @page="openPdf" />
-      </section>
     </section>
+    <RescreenDialog :open="!!resultDetail" title="文献详情" :subtitle="resultDetail?.bibliography?.title || ''" wide icon="fas fa-file-alt" @close="resultDetail = null">
+      <template v-if="resultDetail">
+        <div class="detail-tabs">
+          <button :class="{ active: detailTab === 'results' }" @click="detailTab = 'results'">AI 复筛结果</button>
+          <button v-if="safePdfUrl(resultDetail.pdf_url)" :class="{ active: detailTab === 'fulltext' }" @click="detailTab = 'fulltext'">查看全文 PDF</button>
+        </div>
+        <div v-if="detailTab === 'fulltext' && safePdfUrl(resultDetail.pdf_url)" class="detail-pdf"><RescreenPdf :url="resultDetail.pdf_url" fit-page /></div>
+        <RescreenEvidence v-else :detail="resultDetail" @page="openPdf" />
+      </template>
+    </RescreenDialog>
   </div>
 </template>
 <script setup>
@@ -207,6 +211,8 @@ import RescreenReferenceList from './RescreenReferenceList.vue'
 import RescreenPagination from './RescreenPagination.vue'
 import RescreenEvidence from './RescreenEvidence.vue'
 import RescreenPrompt from './RescreenPrompt.vue'
+import RescreenDialog from './RescreenDialog.vue'
+import RescreenPdf from './RescreenPdf.vue'
 defineProps({ canPrompt: Boolean })
 const ws = inject('rescreen')
 const selectedModels = ref([
@@ -223,6 +229,9 @@ const hints = ref({})
 const hintError = ref('')
 const balance = ref(null)
 const resultDetail = ref(null)
+const detailTab = ref('results')
+let detailRequest = 0
+const progressCounts = computed(() => Object.fromEntries(Object.entries(ws.state.run?.counts || {}).filter(([status, count]) => count && status !== 'completed')))
 const resultTab = ref('input')
 const listStatus = computed(() => resultTab.value === 'all' ? '' : resultTab.value === 'screened' ? 'ai_completed' : 'ai_pending')
 const configuringNewRound = ref(!ACTIVE_RUNS.includes(ws.state.run?.status))
@@ -363,11 +372,16 @@ function retry() {
   )
 }
 async function view(item) {
-  resultDetail.value = await ws.read(() => ws.api.item(item.id))
+  const request = ++detailRequest
+  const detail = await ws.read(() => ws.api.item(item.id))
+  if (request !== detailRequest) return
+  resultDetail.value = detail
+  detailTab.value = 'results'
 }
 async function openReference(row) {
+  const request = ++detailRequest
   const detail = await ws.read(() => ws.selectReference(row.id))
-  if (detail)
+  if (detail && request === detailRequest) {
     resultDetail.value = ws.state.aiDetail
       ? { ...ws.state.aiDetail, pdf_url: detail.pdf_url }
       : {
@@ -375,6 +389,8 @@ async function openReference(row) {
           models: [],
           pdf_url: detail.pdf_url,
         }
+    detailTab.value = resultDetail.value.models?.length || !safePdfUrl(detail.pdf_url) ? 'results' : 'fulltext'
+  }
 }
 function openPdf(page) {
   const url = safePdfUrl(resultDetail.value?.pdf_url, page)
@@ -382,6 +398,11 @@ function openPdf(page) {
 }
 </script>
 <style scoped>
+.detail-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.detail-tabs .active { background:#eef2ff; color:#4f46e5; border-color:#a5b4fc; }
+.detail-pdf { height:70dvh; min-height:280px; }
+.run-progress-actions .pause-screening-btn { background:#fff7ed; border-color:#fb923c; color:#c2410c; font-weight:650; }
+.run-progress-actions .pause-screening-btn:hover:not(:disabled) { background:#ffedd5; border-color:#f97316; }
 .ai-layout {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);

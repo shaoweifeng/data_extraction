@@ -9,7 +9,6 @@
       <button class="initial-criteria-button" :disabled="initialLoading" @click="showInitialCriteria">查看初筛标准</button>
     </section>
 
-    <ExclusionCriteriaPresets class="criteria-presets" :model-value="criteriaLines(text)" :disabled="ws.state.working || ws.state.info.busy" @toggle="togglePreset" />
     <section class="criteria-card">
       <div class="input-row">
         <input
@@ -17,7 +16,7 @@
           type="text"
           maxlength="2000"
           :disabled="ws.state.working || ws.state.info.busy"
-          placeholder="自定义：输入一条复筛标准或排除理由，按 Enter 确认"
+          placeholder="自定义：输入一条复筛排除理由，按 Enter 确认"
           @keyup.enter="addCriteria"
         />
         <button
@@ -60,7 +59,7 @@
       </ol>
       <div v-else class="initial-empty"><i class="fas fa-list-check"></i><strong>尚未设置初筛排除标准</strong></div>
     </RescreenDialog>
-    <ExclusionCriteriaGuide v-model="showGuide" />
+    <ExclusionCriteriaGuide v-model="showGuide" fulltext />
   </div>
 </template>
 <script setup>
@@ -68,15 +67,9 @@ import { computed, inject, ref, onBeforeUnmount } from 'vue'
 import { criteriaLines } from '../state'
 import RescreenDialog from './RescreenDialog.vue'
 import ExclusionCriteriaGuide from '@/shared/components/ExclusionCriteriaGuide.vue'
-import ExclusionCriteriaPresets from '@/shared/components/ExclusionCriteriaPresets.vue'
 const ws = inject('rescreen')
 const newCriterion = ref('')
 const showGuide = ref(false)
-function togglePreset(preset) {
-  if (ws.state.working || ws.state.info.busy) return
-  const lines = criteriaLines(text.value)
-  return save(lines.includes(preset) ? lines.filter(line => line !== preset) : [...lines, preset])
-}
 async function addCriteria() {
   const value = newCriterion.value.trim()
   if (!value || ws.state.info.busy || ws.state.working) return
@@ -159,7 +152,6 @@ async function save(lines) {
   white-space: nowrap;
   cursor: pointer;
 }
-.criteria-presets { margin-bottom: 0; }
 .guide-link { border: 0; padding: 0 0 0 10px; background: transparent; color: #6366f1; font-size: 0.78rem; cursor: pointer; }
 .initial-criteria-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .initial-criteria-list li { display: flex; align-items: flex-start; gap: 12px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; }

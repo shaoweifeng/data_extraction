@@ -21,13 +21,8 @@
         @change="search"
       >
         <option value="">全部文献</option>
-        <option value="ready">全文可用于 AI</option>
+        <option value="bound">已绑定全文</option>
         <option value="missing">未绑定全文</option>
-        <option value="unreviewed">待审核 / 待定</option>
-        <option value="reconfirm">需要重新确认</option>
-        <option value="included">已纳入</option>
-        <option value="excluded">已排除</option>
-        <option value="not_retrieved">全文未获取</option>
       </select>
       <template v-if="variant === 'ai'">
         <button
@@ -96,7 +91,7 @@
         />
         <div class="ai-reference-title">
           <div class="ref-title-text" :title="row.title">{{ row.title }}</div>
-          <small v-if="!row.ai_ready">{{ fulltextLabel(row.fulltext_status) }} · 全文未就绪</small>
+          <small :class="{ 'fulltext-ready': row.ai_ready }">{{ fulltextLabel(row.fulltext_status) }} · {{ row.ai_ready ? '全文已就绪' : '全文未就绪' }}</small>
         </div>
         <button class="btn-link" @click="$emit('open', row)">
           {{ actionLabel }}
@@ -232,7 +227,7 @@ const sourceLabels = {
   pdf: 'PDF 上传',
 }
 const query = ref(ws.state.filters.q)
-const status = ref(ws.state.filters.status)
+const status = ref(['bound', 'missing'].includes(ws.state.filters.status) ? ws.state.filters.status : '')
 const readyPageIds = computed(() =>
   ws.state.refs.items.filter((row) => row.ai_ready).map((row) => row.id),
 )
@@ -322,6 +317,7 @@ function search() {
   flex: 1;
   min-width: 0;
 }
+.ai-reference-title .fulltext-ready { color:#059669; }
 .ref-table-wrap {
   overflow-x: auto;
   max-height: 360px;

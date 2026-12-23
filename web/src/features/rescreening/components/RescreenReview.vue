@@ -529,6 +529,8 @@ const tabs = [
 ]
 function tabCount(key) {
   const counts = ws.state.info.counts
+  const categories = ws.state.info.review_counts
+  if (key && categories) return categories[key] ?? 0
   return (
     {
       '': counts.total,

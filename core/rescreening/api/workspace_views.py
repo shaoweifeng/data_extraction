@@ -84,16 +84,17 @@ def references(request):
     if term:
         queryset = queryset.filter(Q(title__icontains=term) | Q(doi__icontains=term))
     status = request.query_params.get('status', '')
-    filters = {'ready': Q(current_binding__asset__status='ready', current_binding__asset__extraction_status='completed',
+    filters = {'bound': Q(current_binding__isnull=False),
+               'ready': Q(current_binding__asset__status='ready', current_binding__asset__extraction_status='completed',
                           current_binding__asset__extraction_truncated=False),
                'missing': Q(current_binding__isnull=True),
-               'unreviewed': Q(review_valid=False) | Q(current_review__decision='pending'),
+               'unreviewed': Q(review_category='unreviewed'),
                'reconfirm': Q(review_valid=False, current_review__isnull=False),
-               'pending': Q(review_valid=True, current_review__decision='pending'),
-               'conflict': Q(suggestion_decision='conflict'),
+               'pending': Q(review_category='pending'),
+               'conflict': Q(review_category='conflict'),
                **service.ai_reference_filters()}
     if status in ('included', 'excluded', 'not_retrieved'):
-        queryset = queryset.filter(review_valid=True, current_review__decision=status)
+        queryset = queryset.filter(review_category=status)
     elif status:
         if status not in filters:
             raise RescreenError('invalid_status', '无效的列表筛选条件。')
