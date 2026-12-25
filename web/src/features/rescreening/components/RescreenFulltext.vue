@@ -51,7 +51,7 @@
         <template #selection-actions>
           <button type="button" class="primary" :disabled="blocked || !canBatchLookup" :title="batchLimitHint" @click="batchLookup()">批量在线查找</button>
           <label class="batch-download" title="单篇和批量在线查找共用此设置；勾选后尝试下载许可允许的开放全文"><input v-model="autoDownload" type="checkbox" :disabled="blocked" /><span>自动下载</span></label>
-          <span v-if="ws.state.selected.length > ws.state.info.capabilities.max_lookup" class="rs-warning">单次查找最多 {{ ws.state.info.capabilities.max_lookup }} 篇，请调整选择后提交</span>
+          <span v-if="ws.state.selected.length > ws.state.info.capabilities.max_lookup" class="rs-warning">单次查找最多 {{ ws.state.info.capabilities.max_lookup }} 篇，请分批选择并执行</span>
         </template>
       </RescreenReferenceList>
     </div>
@@ -151,7 +151,7 @@
           <div class="lookup-toolbar">
             <label class="lookup-selector">批次
               <select :value="ws.state.lookupId || ''" :disabled="lookupLoading || !ws.state.lookups.items.length" aria-label="选择查找批次" @change="selectLookup(Number($event.target.value))">
-                <option v-for="job in ws.state.lookups.items" :key="job.id" :value="job.id">#{{ job.id }} · {{ label(job.status) }} · {{ job.total }} 篇</option>
+                <option v-for="job in ws.state.lookups.items" :key="job.id" :value="job.id">#{{ job.project_number ?? '—' }} · {{ label(job.status) }} · {{ job.total }} 篇</option>
               </select>
             </label>
             <div v-if="ws.state.lookups.pages > 1" class="lookup-history-links">
@@ -168,7 +168,7 @@
           <div v-if="selectedLookup" class="lookup-overview">
             <div class="lookup-progress-line">
               <span class="lookup-status" :class="'lookup-status--' + selectedLookup.status">{{ label(selectedLookup.status) }}</span>
-              <progress class="lookup-progress" :value="selectedLookup.processed" :max="selectedLookup.total || 1" :aria-label="`批次 ${selectedLookup.id} 查找进度`"></progress>
+              <progress class="lookup-progress" :value="selectedLookup.processed" :max="selectedLookup.total || 1" :aria-label="`批次 ${selectedLookup.project_number ?? '—'} 查找进度`"></progress>
               <span>{{ selectedLookup.processed }} / {{ selectedLookup.total }} 篇 · {{ lookupPercent(selectedLookup) }}%</span>
             </div>
             <div class="lookup-totals">
@@ -190,7 +190,7 @@
               >
                 <summary class="lookup-item-summary">
                   <i class="fas fa-chevron-right lookup-chevron" aria-hidden="true"></i>
-                  <strong :title="item.title">{{ item.title || `文献 #${item.reference_id}` }}</strong>
+                  <strong :title="item.title">{{ item.title || '未命名文献' }}</strong>
                   <a
                     v-if="firstLink(item)" class="lookup-link" :href="safeLink(firstLink(item)[1])"
                     target="_blank" rel="noopener noreferrer" @click.stop
@@ -225,32 +225,28 @@
                     :key="candidate.id"
                     class="rs-candidate"
                   >
-                    <div>
-                      <strong>{{ candidate.title || candidate.source }}</strong><small>{{ sourceName(candidate.source) }} ·
-                        {{ candidate.license || '未标注许可' }} ·
-                        {{ candidate.downloading ? '下载中' : candidate.error_code === 'license_not_allowed' ? '仅供查看' : label(candidate.status) }}</small><a
-                        v-if="candidate.url"
-                        :href="safeLink(candidate.url)"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >查看来源页面</a>
+                    <div class="lookup-candidate-info">
+                      <strong :title="candidate.title || candidate.source">{{ candidate.title || candidate.source }}</strong>
+                      <div class="lookup-candidate-meta">
+                        <small :title="candidate.acquisition_route">{{ sourceName(candidate.source) }} · {{ candidate.license || '未标注许可' }} ·
+                          {{ candidate.document_kind === 'preprint' ? '预印本 · 待核对版本' : candidate.downloading ? '下载中' : candidate.error_code === 'license_not_allowed' ? '仅供查看' : label(candidate.status) }}</small>
+                        <a v-if="candidate.url" :href="safeLink(candidate.url)" target="_blank" rel="noopener noreferrer">查看来源页面</a>
+                        <span v-if="candidate.error_message" class="rs-warning lookup-candidate-warning" :title="candidate.error_message">{{ candidate.error_message }}</span>
+                      </div>
                     </div>
-                    <div class="rs-actions">
-                      <p v-if="candidate.error_message" class="rs-warning">{{ candidate.error_message }}</p>
+                    <div class="lookup-candidate-actions">
+                      <div v-if="candidate.asset_id && candidate.status !== 'bound'" class="lookup-bind-action" :title="bindingDisabledReason">
+                        <button :disabled="blocked" @click="confirm(candidate, item)">确认绑定</button>
+                        <p v-if="bindingDisabledReason" class="lookup-confirm-hint" role="status">{{ bindingDisabledReason }}</p>
+                      </div>
                       <button
-                        v-if="candidate.asset_id && candidate.status !== 'bound'"
-                        :disabled="blocked"
-                        @click="confirm(candidate, item)"
-                      >
-                        确认绑定
-                      </button><button
                         v-if="
                           !candidate.asset_id && candidate.can_download
                         "
                         :disabled="blocked"
                         @click="download(candidate, item)"
                       >
-                        下载 PDF 到项目
+                        下载 PDF
                       </button>
                     </div>
                   </div>
@@ -350,9 +346,17 @@ function lookupOutcome(item) {
 function firstLink(item) {
   return Object.entries(item.article_links || {})[0]
 }
-function sourceName(source) { return ({title: '题名核对', local: '项目已有全文', europe_pmc: 'Europe PMC', unpaywall: 'Unpaywall', semantic_scholar: 'Semantic Scholar', crossref: 'Crossref', manual_link: '手工链接'})[source] || source }
+function sourceName(source) { return ({v12: '全文查找 v1.2', title: '题名核对', local: '项目已有全文', europe_pmc: 'Europe PMC', unpaywall: 'Unpaywall', semantic_scholar: 'Semantic Scholar', crossref: 'Crossref', manual_link: '手工链接'})[source] || source }
 const manualUrl = ref('')
 const blocked = computed(() => ws.state.working || ws.state.info.busy)
+const bindingDisabledReason = computed(() => {
+  if (ws.state.working) return '正在处理操作，请稍候再绑定。'
+  if (!ws.state.info.busy) return ''
+  if (ws.state.lookups.items.some(job => ['pending', 'running', 'cancelling'].includes(job.status))) {
+    return '全文查找正在进行，任务结束后即可确认绑定。'
+  }
+  return '当前项目有任务正在运行，结束后即可确认绑定。'
+})
 const autoDownload = ref(true)
 const batchLimitHint = computed(() => `选择会跨页保留，每批最多 ${ws.state.info.capabilities.max_lookup} 篇`)
 const canBatchLookup = computed(() => ws.state.selected.length > 0 && ws.state.selected.length <= ws.state.info.capabilities.max_lookup)
@@ -452,6 +456,7 @@ function manual() {
   )
 }
 function confirm(candidate, item) {
+  if (blocked.value) return
   ws.action(
     () => ws.api.confirmCandidate(candidate.id, item.input_version),
     '候选已绑定。',
@@ -874,11 +879,36 @@ function safeLink(url) {
 .lookup-status--running, .lookup-status--processing, .lookup-status--found { background: #eef2ff; color: #6366f1; }
 .lookup-status--failed { background: #fef2f2; color: #dc2626; }
 .lookup-candidate-count { color: #94a3b8; font-size: 11px; text-align: center; white-space: nowrap; }
+.lookup-bind-action { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; max-width: 100%; }
+.lookup-confirm-hint { margin: 0; max-width: 100%; overflow: hidden; color: #64748b; font-size: 11px; line-height: 1.5; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .lookup-item-body { padding: 4px 14px 12px 30px; background: #f8fafc; font-size: 12px; }
-.lookup-item-body .rs-candidate { padding: 8px 0; }
-.lookup-item-body .rs-candidate strong { font-size: 12px; }
+.lookup-item-body .rs-candidate { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 8px 16px; padding: 9px 0; border-bottom: 1px solid #e8edf4; }
+.lookup-item-body .rs-candidate:last-child { border-bottom: 0; }
+.lookup-candidate-info { display: grid; gap: 4px; min-width: 0; }
+.lookup-item-body .rs-candidate strong { display: block; overflow: hidden; font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.lookup-candidate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; min-width: 0; line-height: 1.5; }
+.lookup-candidate-meta small, .lookup-candidate-meta a { flex: none; margin: 0; white-space: nowrap; }
+.lookup-candidate-warning { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.lookup-candidate-actions { display: flex; align-items: center; justify-content: flex-end; min-width: 0; max-width: 100%; }
+.lookup-candidate-actions button { flex: none; min-width: 88px; min-height: 32px; padding: 6px 12px; white-space: nowrap; line-height: 18px; }
+.lookup-candidate-actions button:disabled { cursor: not-allowed; }
+@media (max-width: 600px) { .lookup-item-body .rs-candidate { grid-template-columns: minmax(0, 1fr); gap: 6px; } .lookup-candidate-actions { justify-self: end; } }
 .lookup-results :deep(.rs-pagination) { padding-top: 10px; }
-@media (max-width: 600px) { .lookup-toolbar { flex-wrap: wrap; } .lookup-selector { flex-basis: 100%; } .lookup-selector select { flex: 1; max-width: none; } .lookup-expand-hint { display: none; } .lookup-column-head { grid-template-columns: minmax(0,1fr) 78px 76px 38px; } .lookup-item-summary { grid-template-columns: 8px minmax(0,1fr) 78px 76px 38px; gap: 6px; } }
+@media (max-width: 600px) {
+  .lookup-toolbar { flex-wrap: wrap; }
+  .lookup-selector { flex-basis: 100%; }
+  .lookup-selector select { flex: 1; max-width: none; }
+  .lookup-expand-hint { display: none; }
+  .lookup-column-head { grid-template-columns: minmax(0,1fr) 78px 76px 38px; }
+  .lookup-column-head > span:first-child { grid-column: 1 / 3; }
+  .lookup-column-head > span:nth-child(2) { display: none; }
+  .lookup-item-summary { grid-template-columns: 8px minmax(0,1fr) 76px 38px; gap: 6px; }
+  .lookup-item-summary > .lookup-chevron { grid-column: 1; grid-row: 1; }
+  .lookup-item-summary > strong { grid-column: 2 / -1; grid-row: 1; }
+  .lookup-item-summary > .lookup-link, .lookup-item-summary > .lookup-no-link { grid-column: 2; grid-row: 2; justify-self: start; }
+  .lookup-item-summary > .lookup-status { grid-column: 3; grid-row: 2; }
+  .lookup-item-summary > .lookup-candidate-count { grid-column: 4; grid-row: 2; }
+}
 
 .pdf-preview-real { height: max(900px, 100vh); }
 .pdf-preview-real :deep(.rs-pdf-viewer), .pdf-preview-real :deep(iframe) { height: 100%; }

@@ -20,7 +20,7 @@ from core.rescreening.models import RescreenCorpus, RescreenExport, RescreenExpo
 from core.rescreening.services.ai_runs import _permission
 from core.rescreening.services.imports import _require_idle
 from core.rescreening.services.source import digest
-from core.rescreening.services.workspace import configuration, reference_query
+from core.rescreening.services.workspace import configuration, reference_query, _suggestion
 from core.services.storage_quota_service import enforce_user_storage_quota
 from core.workflow.services.task_launcher import create_step_task, dispatch_step_task
 from core.rescreening.services.export_rendering import write_export
@@ -48,10 +48,14 @@ def current_final_export(project, current_fingerprint=None):
         fingerprint=current_fingerprint or fingerprint(project)).exclude(format__in=('pdf', 'metadata')).order_by('-pk').first()
 
 
-def snapshot_rows(project, scope='all', *, offset=0, limit=None):
+def snapshot_rows(project, scope='all', *, offset=0, limit=None, include_ai=True):
     """Batch joins of cold metadata/model results, never N+1 or a whole-corpus list."""
     queryset = reference_query(project)
-    if scope == 'pending':
+    if include_ai and scope == 'pending':
+        queryset = queryset.filter(review_category__in=('pending', 'conflict', 'unreviewed'))
+    elif include_ai and scope != 'all':
+        queryset = queryset.filter(review_category=scope)
+    elif scope == 'pending':
         from django.db.models import Q
         queryset = queryset.filter(Q(review_valid=False) | Q(current_review__decision='pending'))
     elif scope != 'all':
@@ -80,6 +84,16 @@ def snapshot_rows(project, scope='all', *, offset=0, limit=None):
                 raise RescreenError('raw_metadata_missing', '文献缺少当前原始元数据版本，不能静默导出不完整结果。', status=409)
             review = ref.current_review
             asset = ref.current_binding.asset if ref.current_binding_id else None
+            suggestion = _suggestion(ref)
+            model_results = models.get(ref.suggestion_id, [])
+            decision = review.decision if review and ref.review_valid else (
+                ref.review_category if include_ai and ref.review_category in FINAL else 'pending')
+            decision_source = 'human' if review and ref.review_valid else 'ai' if include_ai and suggestion else 'none'
+            decision_reason = review.exclusion_reason if decision_source == 'human' and decision == 'excluded' else ''
+            if decision_source == 'ai':
+                decision_reason = '\n'.join(f"{row['model_id']}: {row['reason']}" for row in model_results
+                    if row['status'] == 'completed' and row['reason'] and
+                    (decision == 'pending' or row['decision'] == decision))
             yield ref, {'schema_version': 'metaflow-rescreen-export-v1', 'reference_id': ref.pk, 'input_version': ref.input_version,
                 'bibliography': bibliography_snapshot(ref),
                 'criteria_revision_id': config['criteria_revision_id'], 'criteria': config['criteria'],
@@ -91,12 +105,12 @@ def snapshot_rows(project, scope='all', *, offset=0, limit=None):
                 'raw_metadata': {key: getattr(source, key) for key in ('raw_fields', 'source_format', 'raw_hash',
                     'parser_version', 'source_extracted_fields', 'source_field_definitions')},
                 'provenance': ref.source_snapshot,
-                'decision': review.decision if review and ref.review_valid else 'pending',
+                'decision': decision, 'decision_source': decision_source, 'decision_reason': decision_reason,
                 'needs_reconfirmation': bool(review and not ref.review_valid),
                 'review': {'id': review.pk, 'version': review.version, 'decision': review.decision,
                     'exclusion_reason': review.exclusion_reason, 'note': review.note,
                     'reviewed_by_id': review.reviewed_by_id, 'updated_at': review.updated_at.isoformat()} if review else None,
-                'notes': notes.get(ref.pk, []), 'ai_suggestion': ref.suggestion_decision, 'model_results': models.get(ref.suggestion_id, [])}
+                'notes': notes.get(ref.pk, []), 'ai_suggestion': suggestion, 'model_results': model_results}
 
 
 def start_export(*, project, user, format, scope, mode, idempotency_key, expected_fingerprint, offset=0, limit=None):

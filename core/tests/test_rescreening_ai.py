@@ -275,6 +275,35 @@ class RescreenAITests(SharedFulltextFixture):
         self.assertEqual(response.status_code, 200)
         self.assertIn('prompt', response.data['data'])
 
+    def test_failure_explanations_visible_in_list_and_detail_without_diagnostics(self):
+        run = self.start()
+        self.execute(run, lambda model, config: Mock(generate_text=lambda prompt:
+            ('not json', self.response(prompt, model=model)[1]) if model == MODELS[0]
+            else self.response(prompt, model=model)))
+        item = run.items.get()
+        failed = item.model_results.get(status='failed')
+        cases = [('invalid_json', '返回格式错误'), ('inconsistent_decision', '判断矛盾'),
+                 ('provider_exception', '处理结果未知'), ('unknown_error', '模型评价未完成')]
+        for code, explanation in cases:
+            with self.subTest(code=code):
+                failed.error_code, failed.error_message = code, 'PRIVATE-PROVIDER-DETAIL'
+                failed.save(update_fields=['error_code', 'error_message'])
+                listing = self.client.get(f'/api/rescreening/ai/runs/{run.pk}/items/').data['data']['items'][0]
+                self.assertEqual(len(listing['failed_models']), 1)
+                self.assertEqual(listing['failed_models'][0]['model_id'], MODELS[0])
+                self.assertIn(explanation, listing['failed_models'][0]['error'])
+                detail = self.client.get(f'/api/rescreening/ai/items/{item.pk}/').data['data']
+                model = next(row for row in detail['models'] if row['status'] == 'failed')
+                self.assertEqual(model['error'], listing['failed_models'][0]['error'])
+                for key in ('error_message', 'error_code', 'usage'):
+                    self.assertNotIn(key, model)
+                self.assertNotIn('PRIVATE-PROVIDER-DETAIL', json.dumps([listing, detail]))
+        self.user.profile.role = 'researcher'
+        self.user.profile.save(update_fields=['role'])
+        model = self.client.get(f'/api/rescreening/ai/items/{item.pk}/').data['data']['models'][0]
+        self.assertIn('模型评价未完成', model['error'])
+        self.assertEqual(model['error_message'], 'PRIVATE-PROVIDER-DETAIL')
+
     def test_admin_has_no_hold_but_has_real_weighted_usage_log(self):
         self.user.profile.role = 'admin'
         self.user.profile.save(update_fields=['role'])

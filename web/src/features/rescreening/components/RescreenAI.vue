@@ -28,7 +28,7 @@
         </button><button
           :class="{ selected: resultTab === 'screened' }"
           :aria-pressed="resultTab === 'screened'"
-          title="当前全文与排除标准下已完成 AI 复筛，可查看结果或选择重跑"
+          title="当前全文与排除标准下已有有效 AI 结果，含部分模型完成的文献；未完成项可续跑"
           @click="selectTab('screened')"
         >
           已复筛文献
@@ -120,8 +120,8 @@
           </button>
         </div>
         <div class="rs-run-summary run-progress-heading">
-          <strong>运行 #{{ ws.state.run.id }} ·
-            {{ label(ws.state.run.status) }}</strong><span><b>{{ Math.min(100, Math.round(ws.state.run.processed_count / (ws.state.run.total_count || 1) * 100)) }}%</b> · {{ ws.state.run.processed_count }} /
+          <strong>运行 #{{ ws.state.run.project_number ?? '—' }} ·
+            {{ label(ws.state.run.status) }}</strong><span><b>{{ Math.min(100, Math.round(ws.state.run.processed_count / (ws.state.run.total_count || 1) * 100)) }}%</b> · 已处理 {{ ws.state.run.processed_count }} /
             {{ ws.state.run.total_count }} 篇</span>
         </div>
         <div
@@ -139,6 +139,7 @@
             }"
           ></div>
         </div>
+        <p v-if="ws.state.run.status === 'partial'" class="rs-muted">部分模型未完成；已有 AI 结果可审阅，未完成项可续跑。</p>
         <div v-if="runActive || Object.keys(progressCounts).length || ['failed', 'partial', 'paused', 'cancelled'].includes(ws.state.run.status)" class="rs-toolbar run-progress-actions">
           <span
             v-for="(count, status) in progressCounts"
@@ -179,6 +180,10 @@
               <div>
                 <strong :title="item.title">{{ item.title }}</strong>
                 <p v-if="item.status !== 'completed'">{{ label(item.status) }}</p>
+                <p v-for="failure in item.failed_models || []" :key="failure.model_id" class="model-failure">
+                  <i class="fas fa-exclamation-circle" aria-hidden="true"></i>
+                  <span><b>{{ modelName(failure.model_id) }}</b> · {{ failure.error }}</span>
+                </p>
               </div>
               <div class="rs-actions">
                 <span class="decision" :class="item.consensus">{{ decisionLabel(item.consensus) }}</span>
@@ -215,6 +220,9 @@ import RescreenDialog from './RescreenDialog.vue'
 import RescreenPdf from './RescreenPdf.vue'
 defineProps({ canPrompt: Boolean })
 const ws = inject('rescreen')
+function modelName(id) {
+  return ws.state.models.flatMap(provider => provider.sub_models).find(model => model.id === id)?.name || id
+}
 const selectedModels = ref([
   ...(ws.state.run?.model_ids?.length
     ? ws.state.run.model_ids
@@ -620,6 +628,9 @@ h3 {
 .result-item strong {
   overflow-wrap: anywhere;
 }
+.result-item .model-failure { display: flex; align-items: baseline; gap: 6px; color: #b45309; font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.model-failure i { flex: none; }
+.model-failure b { font-weight: 600; }
 .result-item .rs-actions {
   flex-shrink: 0;
 }

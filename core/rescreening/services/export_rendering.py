@@ -47,7 +47,7 @@ def write_export(job, path, tick):
         # Source filenames and internal identifiers remain in the lossless appendix.
         bibliography_columns = [(name, key) for name, key in SCREENING_BIBLIOGRAPHY_COLUMNS
                                 if key not in ('database', 'source_identifier')]
-        extra_columns = ('fulltext_status', 'fulltext_pages', 'ai_suggestion', 'ai_reason', 'review_note', 'review_status')
+        extra_columns = ('fulltext_status', 'fulltext_pages', 'ai_suggestion', 'ai_reason', 'review_note', 'review_status', 'decision_source')
         reserved = {*SCREENING_RESULT_COLUMNS, *(name for name, _ in bibliography_columns), *extra_columns}
         extracted_names = []
         # Read only the two small JSON subfields, never materialize all snapshots.
@@ -98,22 +98,24 @@ def write_export(job, path, tick):
             p = item.payload
             review = p.get('review') or {}
             decision = p.get('decision', 'pending')
-            reason = review.get('exclusion_reason', '') if decision == 'excluded' else ''
+            reason = p.get('decision_reason', review.get('exclusion_reason', '')) if decision == 'excluded' else ''
+            human = p.get('decision_source') == 'human' if 'decision_source' in p else bool(review) and not p.get('needs_reconfirmation')
             criteria = [row.get('text', '') if isinstance(row, dict) else str(row) for row in p.get('criteria', [])]
             fulltext = p.get('fulltext') or {}
             values = {
                 'id': index,
                 'include_or_not': {'included': 'yes', 'excluded': 'no'}.get(decision, decision),
-                'manual_override': 'yes' if review and p.get('ai_suggestion') and review.get('decision') != p['ai_suggestion'] else 'no',
+                'manual_override': 'yes' if human and p.get('ai_suggestion') and review.get('decision') != p['ai_suggestion'] else 'no',
                 'exclusion_reason_id': _lookup_criteria_id(reason, criteria), 'exclusion_reason': reason,
                 **{name: ScreeningExcelExporter._cell_value(p['bibliography'].get(key, '')) for name, key in bibliography_columns},
                 **{column: ScreeningExcelExporter._cell_value((p.get('raw_metadata', {}).get('source_extracted_fields') or {}).get(name, ''))
                    for name, column in extracted_columns.items()},
                 'fulltext_status': '已获取' if fulltext.get('status') == 'ready' else '未获取',
                 'fulltext_pages': fulltext.get('page_count') or '', 'ai_suggestion': p.get('ai_suggestion') or '',
-                'ai_reason': '\n'.join(f"{row.get('model_id', '')}: {row.get('reason', '')}" for row in p.get('model_results', []) if row.get('reason')),
+                'ai_reason': '\n'.join(f"{row.get('model_id', '')}: {row.get('reason', '')}" for row in p.get('model_results', []) if row.get('status') == 'completed' and row.get('reason')),
                 'review_note': '\n'.join(row['text'] for row in p.get('notes', [])) or review.get('note', ''),
                 'review_status': '需重新确认' if p.get('needs_reconfirmation') else '已确认' if review else '未审阅',
+                'decision_source': {'human': '人工决定', 'ai': 'AI 建议', 'none': '未判定'}.get(p.get('decision_source'), '人工决定' if human else '未判定'),
             }
             cells = []
             for key in headers:
@@ -143,7 +145,8 @@ def write_export(job, path, tick):
                 manifest.write(json.dumps({'mode': job.mode, 'scope': job.scope, 'fingerprint': job.fingerprint})[:-1] + ', "files": [\n')
                 for index, item in enumerate(items, 1):
                     title = item.payload['bibliography']['title']
-                    entry = {'reference_id': item.reference_id_snapshot, 'title': title, 'file': None}
+                    entry = {'reference_id': item.reference_id_snapshot, 'title': title, 'file': None,
+                             'decision': item.payload['decision'], 'decision_source': item.payload.get('decision_source', '')}
                     if item.asset:
                         stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', title).strip(' .') or '未命名文献'
                         stem = stem.encode('utf-8')[:180].decode('utf-8', errors='ignore').rstrip(' .')

@@ -1,8 +1,8 @@
 <template>
   <dialog ref="dialog" class="prompt-dialog" aria-label="自定义提示词" @cancel.prevent="close">
-    <header><div><h2>自定义提示词</h2><p>仅作用于当前项目 · {{ activeId ? `当前生效版本 #${activeId}` : '使用系统默认' }} <b v-if="dirty">· 有未保存修改</b></p></div><button aria-label="关闭提示词配置" @click="close">关闭</button></header>
+    <header><div><h2>自定义提示词</h2><p>仅作用于当前项目 · {{ activeId ? `当前生效版本 #${activeNumber ?? '—'}` : '使用系统默认' }} <b v-if="dirty">· 有未保存修改</b></p></div><button aria-label="关闭提示词配置" @click="close">关闭</button></header>
     <div class="dialog-body"><p v-if="error" role="alert" class="notice error">{{ error }}</p><p v-if="message" role="status" class="notice">{{ message }}</p>
-      <fieldset :disabled="busy || loading || !loaded"><div class="settings-actions"><label>载入历史配置<select v-model="historyId" @change="loadHistory"><option value="">选择版本</option><option v-for="v in versions" :key="v.id" :value="v.id">#{{ v.id }} · {{ new Date(v.created_at).toLocaleString() }}</option></select></label><button @click="defaultsToDraft">载入系统默认</button></div>
+      <fieldset :disabled="busy || loading || !loaded"><div class="settings-actions"><label>载入历史配置<select v-model="historyId" @change="loadHistory"><option value="">选择版本</option><option v-for="v in versions" :key="v.id" :value="v.id">#{{ v.project_number ?? '—' }} · {{ new Date(v.created_at).toLocaleString() }}</option></select></label><button @click="defaultsToDraft">载入系统默认</button></div>
         <label class="block">主题拆解提示词<textarea v-model="config.topic_prompt" rows="6" maxlength="12000" /></label><label class="block">单个概念扩展提示词<textarea v-model="config.concept_prompt" rows="6" maxlength="12000" /></label>
         <div class="limits"><label>每组自由词上限<input v-model.number="config.free_limit" type="number" min="1" max="40" /></label><label>每组 MeSH 候选上限<input v-model.number="config.mesh_limit" type="number" min="0" max="10" /></label></div>
         <p class="hint">系统自动附加主题、概念和 JSON 输出约束，无需填写占位符。数量是上限，不要求生成满额。</p>
@@ -23,6 +23,7 @@ const assistance=inject('researchAssistance',null)
 let disposed=false,noticeTimer
 onBeforeUnmount(()=>{disposed=true;clearTimeout(noticeTimer)})
 const dialog=ref(null),loading=ref(false),busy=ref(false),loaded=ref(false),error=ref(''),message=ref(''),config=ref({topic_prompt:'',concept_prompt:'',free_limit:15,mesh_limit:5}),defaults=ref(null),activeConfig=ref(null),versions=ref([]),activeId=ref(null),historyId=ref(''),mode=ref('concept'),topic=ref(''),concept=ref(''),result=ref(null),rendered=ref(''),stale=ref(false)
+const activeNumber=computed(()=>versions.value.find(v=>v.id===activeId.value)?.project_number)
 const dirty=computed(()=>activeConfig.value && ['topic_prompt','concept_prompt','free_limit','mesh_limit'].some(k=>config.value[k]!==activeConfig.value[k]))
 const clone=v=>JSON.parse(JSON.stringify(v))
 const close=()=>emit('close')
@@ -31,9 +32,9 @@ watch(()=>props.open,async open=>{await nextTick();if(!dialog.value)return;if(op
 watch(message,value=>{clearTimeout(noticeTimer);if(value)noticeTimer=setTimeout(()=>{message.value=''},4500)})
 watch([config,mode,topic,concept],()=>{stale.value=true},{deep:true})
 function defaultsToDraft(){config.value=clone(defaults.value);message.value='已载入系统默认到草稿；保存后才会生效。'}
-function loadHistory(){const v=versions.value.find(v=>v.id===Number(historyId.value));if(v){config.value=clone(v.config);message.value=`已载入版本 #${v.id} 到草稿；保存后才会重新生效。`}}
+function loadHistory(){const v=versions.value.find(v=>v.id===Number(historyId.value));if(v){config.value=clone(v.config);message.value=`已载入版本 #${v.project_number ?? '—'} 到草稿；保存后才会重新生效。`}}
 const data=()=>({project_id:props.projectId,config:config.value,mode:mode.value,topic:topic.value,concept:concept.value})
-function save(){return run(async()=>{const r=await postResearch('prompts/',data());versions.value.unshift(r);activeId.value=r.id;activeConfig.value=clone(r.config);config.value=clone(r.config);message.value=`提示词版本 #${r.id} 已生效；下一次生成将使用此配置。`;emit('saved',r.id)})}
+function save(){return run(async()=>{const r=await postResearch('prompts/',data());versions.value.unshift(r);activeId.value=r.id;activeConfig.value=clone(r.config);config.value=clone(r.config);message.value=`提示词版本 #${r.project_number ?? '—'} 已生效；下一次生成将使用此配置。`;emit('saved',r.project_number)})}
 function render(){return run(async()=>{const r=await postResearch('prompts/render/',data());rendered.value=r.rendered_prompt})}
 function test(){return run(async()=>{if(!assistance)throw Error('AI 设置尚未就绪');const response=await assistance.call('prompts/test/',data());if(disposed)return;result.value=response;rendered.value=result.value.rendered_prompt;stale.value=false})}
 </script>

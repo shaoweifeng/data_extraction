@@ -18,21 +18,19 @@
         <b>{{ counts.total }}</b><span>全部文献</span>
       </div>
       <div>
-        <b>{{ counts.included }}</b><span>人工纳入</span>
+        <b>{{ exportCounts.included }}</b><span>纳入文献</span>
       </div>
       <div>
-        <b>{{ counts.excluded }}</b><span>人工排除</span>
+        <b>{{ exportCounts.excluded }}</b><span>排除文献</span>
       </div>
       <div>
         <b>{{ counts.missing ?? counts.not_retrieved }}</b><span>未绑定 PDF</span>
       </div>
     </div>
-    <p
-      v-if="counts.remaining"
-      class="export-warning"
-    >
-      <i class="fas fa-info-circle" />还有 {{ counts.remaining }} 篇未确认，当前仅可导出草稿。
-    </p>
+    <div class="export-policy">
+      <span>人工决定优先，未审阅文献使用当前有效的 AI 结果。</span>
+      <span v-if="counts.remaining" class="export-warning"><i class="fas fa-info-circle" />还有 {{ counts.remaining }} 篇未人工确认，当前仅可导出草稿，AI 结果可直接导出。</span>
+    </div>
     <div class="export-selection">
       <label>文件内容<select
         v-model="format"
@@ -49,13 +47,13 @@
         aria-label="导出文献范围"
       >
         <option value="all">全部文献</option>
-        <option value="included">人工纳入</option>
-        <option value="excluded">人工排除</option>
+        <option value="included">纳入文献</option>
+        <option value="excluded">排除文献</option>
         <option value="not_retrieved">全文未获取</option>
         <option
           v-if="mode === 'draft'"
           value="pending"
-        >待定 / 未审阅</option>
+        >待定 / 分歧 / 未审阅</option>
       </select></label>
       <label>结果版本<select
         v-model="mode"
@@ -213,6 +211,7 @@ import RescreenPagination from './RescreenPagination.vue'
 import { emptyPage } from '../state'
 const ws = inject('rescreen')
 const counts = computed(() => ws.state.info.counts)
+const exportCounts = computed(() => ws.state.info.export_counts || ws.state.info.review_counts || counts.value)
 const blocked = computed(() => ws.state.working || ws.state.info.busy)
 const exportDisabled = computed(() => blocked.value || ws.state.info.export_busy || (mode.value === 'final' && !!counts.value.remaining))
 const invalidBatch = computed(() => batched.value && (!Number.isInteger(first.value) || first.value < 1 || !Number.isInteger(size.value) || size.value < 1 || size.value > 100000))
@@ -228,7 +227,7 @@ const scopeLabels = {
   included: '纳入文献',
   excluded: '排除文献',
   not_retrieved: '全文未获取文献',
-  pending: '待定 / 未审阅草稿',
+  pending: '待定 / 分歧 / 未审阅',
 }
 const statusLabels = {
   pending: '等待后台处理',
@@ -317,6 +316,7 @@ watch(mode, value => { if (value === 'final' && scope.value === 'pending') scope
 .summary-grid b { color: #334155; font-size: 1.3rem; }
 .summary-grid span { color: #64748b; font-size: .76rem; }
 .export-warning { margin: 0; color: #b45309; font-size: .78rem; }
+.export-policy { display: flex; flex-wrap: wrap; gap: 4px 16px; color: #64748b; font-size: .78rem; line-height: 1.6; }
 .export-selection { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: end; gap: 14px; }
 .export-selection label { display: flex; flex-direction: column; gap: 7px; color: #64748b; font-size: .76rem; }
 .export-selection select { width: 100%; min-width: 0; }

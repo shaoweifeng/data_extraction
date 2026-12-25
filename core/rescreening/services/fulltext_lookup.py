@@ -17,11 +17,15 @@ from core.rescreening.services.source import digest
 from core.workflow.services.task_launcher import create_step_task, dispatch_step_task
 
 
-def download_blocker(candidate, allowed_licenses):
+def download_blocker(candidate, allowed_licenses, *, require_license=None):
     if candidate.asset_id:
         return 'already_downloaded'
     if not candidate.url:
         return 'candidate_not_found'
+    if require_license is None:
+        require_license = settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE
+    if not require_license:
+        return ''
     license_code = normalized_license(candidate.license)
     if not license_code or license_code not in allowed_licenses:
         return 'license_not_allowed'
@@ -34,7 +38,9 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
     assert_accepting_new_work()
     if mode not in ('local', 'online', 'download', 'manual'):
         raise FulltextError('invalid_mode', '未知全文查找方式。')
-    if not ids or len(ids) > settings.FULLTEXT_LOOKUP_MAX_REFERENCES or len(ids) != len(set(ids)):
+    if ids and len(ids) > settings.FULLTEXT_LOOKUP_MAX_REFERENCES:
+        raise FulltextError('invalid_reference_count', f'单次查找最多 {settings.FULLTEXT_LOOKUP_MAX_REFERENCES} 篇，请分批选择并执行。')
+    if not ids or len(ids) != len(set(ids)):
         raise FulltextError('invalid_reference_count', '查找文献数量为空、重复或超过单次上限。')
     if mode == 'manual':
         from core.fulltext.network import checked_url
@@ -82,7 +88,10 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
         corpus = RescreenCorpus.objects.get(project=project)
         job = FulltextLookupJob.objects.create(project=project, created_by=user, mode=mode,
             idempotency_key=idempotency_key, request_hash=request_hash, input_revision=corpus.revision,
-            settings_snapshot={'sources': list(LOOKUP_SOURCES),
+            settings_snapshot={'engine': settings.FULLTEXT_LOOKUP_ENGINE if not settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE else 'legacy',
+                'workers': settings.FULLTEXT_LOOKUP_WORKERS,
+                'v12_record_seconds': settings.FULLTEXT_LOOKUP_RECORD_SECONDS,
+                'sources': ['openalex','pmc_cloud','crossref','europe_pmc','unpaywall','publisher'] if settings.FULLTEXT_LOOKUP_ENGINE=='v12' and not settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE else list(LOOKUP_SOURCES),
                 **({'origin_candidate_id': candidate.pk} if candidate else {}),
                 'max_requests': settings.FULLTEXT_LOOKUP_MAX_REQUESTS,
                 'max_bytes': max(0, budget), 'timeout': settings.FULLTEXT_LOOKUP_TIMEOUT,
@@ -91,7 +100,8 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
                 'download': download or mode == 'download', 'auto_bind': auto_bind,
                 'max_candidates': settings.FULLTEXT_LOOKUP_MAX_CANDIDATES,
                 'max_json_bytes': settings.FULLTEXT_LOOKUP_MAX_JSON_BYTES,
-                'allowed_licenses': list(settings.FULLTEXT_ALLOWED_LICENSES)})
+                'allowed_licenses': list(settings.FULLTEXT_ALLOWED_LICENSES),
+                'require_download_license': settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE})
         FulltextLookupItem.objects.bulk_create([FulltextLookupItem(job=job, reference=ref,
             input_version=ref.input_version, bibliography_snapshot=bibliography_snapshot(ref), selected_candidate=candidate)
             for ref in refs])

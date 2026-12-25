@@ -17,6 +17,7 @@ from core.tests.test_screening_imports import ris_file
 from core.tests.test_fulltext_network import FakeResponse
 
 
+@override_settings(FULLTEXT_REQUIRE_DOWNLOAD_LICENSE=True, FULLTEXT_LOOKUP_ENGINE="legacy")
 class FulltextLookupTests(SharedFulltextFixture):
     def setUp(self):
         super().setUp()
@@ -39,6 +40,41 @@ class FulltextLookupTests(SharedFulltextFixture):
     def candidate(self, **changes):
         return dict(dict(source='unpaywall', url='https://source.example/study.pdf', title='Study',
             doi=self.ref.doi, pmid='', license='cc-by', confidence='identifier', provenance={}), **changes)
+
+    @override_settings(FULLTEXT_LOOKUP_MAX_REFERENCES=100)
+    def test_progress_connection_cleanup_does_not_break_more_than_fifty_items(self):
+        from django.db import connection
+
+        RescreenReference.objects.bulk_create([
+            RescreenReference(project=self.project, corpus=self.ref.corpus,
+                import_batch=self.ref.import_batch, source_key=f'cursor-test-{index}',
+                source_record_index=index + 2, introduced_revision=1,
+                title=f'Study {index}', normalized_title_hash=str(index), record_hash=str(index))
+            for index in range(50)
+        ])
+        ids = list(RescreenReference.objects.values_list('pk', flat=True))
+        job = self.start(ids=ids)
+        cursors, updates = [], []
+        original = connection.chunked_cursor
+
+        def track_cursor():
+            cursor = original()
+            cursors.append(cursor)
+            return cursor
+
+        def report_progress(current, total):
+            # Connection recycling invalidates open chunked cursors; emulate that
+            # without dropping the TestCase's in-memory database and transaction.
+            for cursor in cursors:
+                cursor.close()
+            updates.append((current, total))
+
+        with patch.object(connection, 'chunked_cursor', side_effect=track_cursor):
+            process_lookup(job.pk, progress=report_progress)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.processed_count), ('completed', 51))
+        self.assertEqual(updates[-1], (51, 51))
+        self.assertEqual(job.items.filter(status='not_found').count(), 51)
 
     def test_new_provider_download_provenance_and_failure_are_durable(self):
         job = self.start(mode='online', download=True, auto_bind=True)
@@ -135,6 +171,42 @@ class FulltextLookupTests(SharedFulltextFixture):
         opened.assert_not_called()
         self.assertEqual(job.items.get().candidates.get().error_code, 'license_not_allowed')
 
+    @override_settings(FULLTEXT_REQUIRE_DOWNLOAD_LICENSE=False)
+    def test_optional_license_policy_uses_normal_asset_processing(self):
+        body = make_pdf(text='DOI: 10.1234/study Methods and Results')
+        job = self.start(mode='online', download=True, auto_bind=True)
+        self.assertFalse(job.settings_snapshot['require_download_license'])
+        with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', return_value=([self.candidate(license='')], '')),
+              patch('core.rescreening.services.fulltext_fetch.unpaywall', return_value=([], '')),
+              patch('core.fulltext.network._open_pinned', return_value=(Mock(), FakeResponse(body)))):
+            process_lookup(job.pk)
+        candidate = job.items.get().candidates.get()
+        self.assertEqual(candidate.asset.status, 'ready')
+        self.assertEqual(candidate.status, 'bound')
+
+    @override_settings(FULLTEXT_REQUIRE_DOWNLOAD_LICENSE=False)
+    def test_optional_license_policy_exposes_the_real_download_action(self):
+        job = self.start(mode='online')
+        with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', return_value=([self.candidate(license='')], '')),
+              patch('core.rescreening.services.fulltext_fetch.unpaywall', return_value=([], ''))):
+            process_lookup(job.pk)
+        response = self.client.get(f'/api/rescreening/lookups/{job.pk}/items/')
+        candidate = response.data['data']['items'][0]['candidates'][0]
+        self.assertTrue(candidate['can_download'])
+        self.assertEqual(candidate['error_code'], '')
+
+    @override_settings(FULLTEXT_REQUIRE_DOWNLOAD_LICENSE=False)
+    def test_legacy_job_keeps_its_original_license_policy(self):
+        job = self.start(mode='online', download=True)
+        job.settings_snapshot.pop('require_download_license')
+        job.save(update_fields=['settings_snapshot'])
+        with (patch('core.rescreening.services.fulltext_fetch.europe_pmc', return_value=([self.candidate(license='')], '')),
+              patch('core.rescreening.services.fulltext_fetch.unpaywall', return_value=([], '')),
+              patch('core.fulltext.network._open_pinned') as opened):
+            process_lookup(job.pk)
+        opened.assert_not_called()
+        self.assertEqual(job.items.get().candidates.get().error_code, 'license_not_allowed')
+
     def test_wrong_downloaded_identifier_is_never_auto_bound(self):
         body = make_pdf(text='DOI: 10.1234/different A different study')
         job = self.start(mode='online', download=True, auto_bind=True)
@@ -152,8 +224,37 @@ class FulltextLookupTests(SharedFulltextFixture):
             status='completed', idempotency_key='prior', request_hash='x', input_revision=1, received_bytes=100)
         with self.assertRaisesMessage(FulltextError, '今日'):
             self.start(mode='online')
-        with self.assertRaisesMessage(FulltextError, '数量'):
+        with self.assertRaisesMessage(FulltextError, '单次'):
             self.start(ids=[self.ref.pk]*51)
+
+    @override_settings(FULLTEXT_LOOKUP_MAX_REFERENCES=50)
+    def test_fifty_allowed_fifty_one_rejected_without_truncating_retry(self):
+        from core.rescreening.models import FulltextLookupItem
+        refs = [self.ref]
+        for i in range(50):
+            refs.append(RescreenReference.objects.create(project=self.project, corpus=self.ref.corpus,
+                import_batch=self.ref.import_batch, source_key=f'batch-limit-{i}',
+                introduced_revision=1, title=f'Study {i}', normalized_title_hash=str(i), record_hash=str(i)))
+        url = '/api/rescreening/lookups/start/'
+        payload = {'project_id': self.project.pk, 'mode': 'local', 'ids': [r.pk for r in refs[:50]]}
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 202)
+        job = FulltextLookupJob.objects.get(pk=response.data['data']['id'])
+        self.assertEqual(job.items.count(), 50)
+        payload['ids'] = [r.pk for r in refs]
+        rejected = self.client.post(url, payload, format='json')
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn('最多 50 篇', rejected.data['error'])
+        self.assertEqual(FulltextLookupJob.objects.count(), 1)
+        with self.assertRaisesMessage(FulltextError, '分批'):
+            self.start(ids=payload['ids'])
+        FulltextLookupItem.objects.create(job=job, reference=refs[-1], input_version=1, bibliography_snapshot={})
+        job.status = 'failed'
+        job.save(update_fields=['status'])
+        retry = self.client.post(f'/api/rescreening/lookups/{job.pk}/retry/')
+        self.assertEqual(retry.status_code, 400)
+        self.assertIn('分批', retry.data['error'])
+        self.assertEqual(FulltextLookupJob.objects.count(), 1)
 
     def test_lookup_apis_are_paginated_and_isolated(self):
         self.ready(make_pdf(text='DOI: 10.1234/study original'))
@@ -168,6 +269,52 @@ class FulltextLookupTests(SharedFulltextFixture):
         self.assertEqual(self.client.get('/api/rescreening/lookups/', {'project_id': self.project.pk, 'reference_id': 999999}).data['data']['total'], 0)
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get(f'/api/rescreening/lookups/{job.pk}/').status_code, 404)
+
+    def test_lookup_numbers_are_project_local_and_skip_hidden_downloads(self):
+        from core.models import Project
+        from core.rescreening.models import FulltextLookupItem
+
+        other_project = Project.objects.create(name='Independent lookup history', owner=self.user)
+
+        def job(project, key, **extra):
+            return FulltextLookupJob.objects.create(project=project, created_by=self.user,
+                mode=extra.pop('mode', 'online'), status='completed', idempotency_key=key,
+                request_hash=key, input_revision=1, **extra)
+
+        job(other_project, 'unrelated')
+        first = job(self.project, 'first')
+        hidden = job(self.project, 'internal-download', mode='download', request_count=2,
+            settings_snapshot={'origin_candidate_id': 123})
+        job(self.project, 'legacy-empty-download', mode='download')
+        second = job(self.project, 'second')
+        for row in (first, second):
+            FulltextLookupItem.objects.create(job=row, reference=self.ref, input_version=1,
+                bibliography_snapshot={'title': self.ref.title})
+        query = {'project_id': self.project.pk, 'batches_only': 1, 'page_size': 1}
+        newest = self.client.get('/api/rescreening/lookups/', query).data['data']
+        oldest = self.client.get('/api/rescreening/lookups/', dict(query, page=2)).data['data']
+        self.assertEqual((newest['total'], newest['items'][0]['id'], newest['items'][0]['project_number']), (2, second.pk, 2))
+        self.assertEqual(oldest['items'][0]['project_number'], 1)
+        filtered = self.client.get('/api/rescreening/lookups/', dict(query, reference_id=self.ref.pk)).data['data']
+        self.assertEqual(filtered['items'][0]['project_number'], 2)
+        self.assertEqual(self.client.get(f'/api/rescreening/lookups/{first.pk}/').data['data']['project_number'], 1)
+        self.assertIsNone(self.client.get(f'/api/rescreening/lookups/{hidden.pk}/').data['data']['project_number'])
+        self.assertEqual(self.client.get('/api/rescreening/lookups/', {'project_id': other_project.pk}).data['data']['items'][0]['project_number'], 1)
+
+    def test_downloaded_candidate_still_waits_for_project_lookup_to_finish(self):
+        self.ready(make_pdf(text='DOI: 10.1234/study original'))
+        job = self.start()
+        process_lookup(job.pk)
+        candidate = job.items.get().candidates.get()
+        FulltextLookupJob.objects.filter(pk=job.pk).update(status='running')
+        url = f'/api/rescreening/candidates/{candidate.pk}/confirm/'
+        response = self.client.post(url, {'expected_version': 1}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'rescreen_busy')
+        self.ref.refresh_from_db()
+        self.assertIsNone(self.ref.current_binding_id)
+        FulltextLookupJob.objects.filter(pk=job.pk).update(status='completed')
+        self.assertEqual(self.client.post(url, {'expected_version': 1}, format='json').status_code, 200)
 
     def test_resolvers_check_identity_oa_license_and_missing_credentials(self):
         cap = NetworkBudget(5, 10000, 2, 5, 2)

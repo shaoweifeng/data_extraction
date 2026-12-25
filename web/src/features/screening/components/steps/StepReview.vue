@@ -491,7 +491,7 @@ function itemKey(item) {
 }
 
 function itemLabel(item) {
-  return item?.reference_id != null ? `文献 #${item.reference_id}` : '未命名文献'
+  return item?.source_position ? `文献 #${item.source_position}` : '未命名文献'
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────

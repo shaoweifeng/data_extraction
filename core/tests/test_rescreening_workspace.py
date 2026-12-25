@@ -252,6 +252,63 @@ class RescreenWorkspaceTests(SharedFulltextFixture):
         self.config(expected_version=1, criteria=['排除非临床研究'])
         self.assertEqual(workspace_state(self.project, self.user)['review_counts']['unreviewed'], 1)
 
+    def test_two_completed_three_partial_share_all_list_and_review_counts(self):
+        from core.rescreening.models import RescreenModelResult
+        from core.tests.test_qa_fulltext import make_pdf
+        from core.bibliography import bibliography_snapshot
+        refs = [self.ref]
+        for i in range(4):
+            _, added = self.ready(make_pdf(text=f'Unique paper {i}', pages=2), references=True)
+            refs.append(added[0])
+        for ref in refs:
+            ref.refresh_from_db()
+        self.config()
+        first = self.suggestion()
+        items = [first]
+        for ref in refs[1:]:
+            items.append(RescreenRunItem.objects.create(run=first.run, reference=ref,
+                input_version=ref.input_version, raw_metadata_version=ref.raw_metadata_versions.get(input_version=ref.input_version),
+                asset=ref.current_binding.asset, bibliography_snapshot=bibliography_snapshot(ref),
+                status='partial', consensus='pending', result_revision=1))
+        for i, item in enumerate(items):
+            item.status = 'completed' if i < 2 else 'partial'
+            item.consensus = 'pending'
+            item.save(update_fields=['status', 'consensus'])
+            RescreenModelResult.objects.create(item=item, model_id='model-a', status='completed', decision='pending')
+            RescreenModelResult.objects.create(item=item, model_id='model-b', status='completed' if i < 2 else 'failed', decision='pending' if i < 2 else '')
+        state = workspace_state(self.project, self.user)
+        self.assertEqual((state['counts']['ai_completed'], state['counts']['ai_pending']), (5, 0))
+        self.assertEqual((state['review_counts']['pending'], state['review_counts']['unreviewed']), (5, 0))
+        self.assertEqual(state['counts']['finalized'], 0)
+        for status in ('ai_completed', 'pending'):
+            response = self.client.get('/api/rescreening/workspace/references/', {'project_id':self.project.pk,'status':status,'page_size':2})
+            self.assertEqual(response.data['data']['total'],5)
+        # Failed models remain failed and eligible for explicit retry.
+        self.assertEqual(RescreenModelResult.objects.filter(status='failed').count(),3)
+        items[-1].model_results.update(status='failed',decision='')
+        state = workspace_state(self.project, self.user)
+        self.assertEqual((state['counts']['ai_completed'],state['counts']['ai_pending']), (4,1))
+        self.assertEqual(state['review_counts']['unreviewed'],1)
+
+    def test_run_numbers_restart_in_each_project_and_are_stable_across_pages(self):
+        from core.models import Project
+        from core.rescreening.models import RescreenCorpus,RescreenRun,RescreenCriteriaRevision
+        other=Project.objects.create(name='Other numbering project',owner=self.user)
+        corpus=RescreenCorpus.objects.create(project=other)
+        criteria=RescreenCriteriaRevision.objects.create(corpus=corpus,revision=1,criteria=['Exclude'])
+        RescreenRun.objects.create(corpus=corpus,criteria_revision=criteria,input_revision=1,model_ids=[],config_snapshot={})
+        self.config()
+        first=self.suggestion().run
+        second=self.suggestion().run
+        url='/api/rescreening/ai/runs/'
+        response=self.client.get(url,{'project_id':self.project.pk,'page_size':1})
+        self.assertEqual(response.data['data']['items'][0]['project_number'],2)
+        response=self.client.get(url,{'project_id':self.project.pk,'page_size':1,'page':2})
+        self.assertEqual(response.data['data']['items'][0]['project_number'],1)
+        self.assertEqual(self.client.get(f'/api/rescreening/ai/runs/{first.pk}/').data['data']['project_number'],1)
+        response=self.client.get(url,{'project_id':other.pk})
+        self.assertEqual(response.data['data']['items'][0]['project_number'],1)
+
     def test_legacy_model_disagreement_and_manual_override_share_filters(self):
         from core.rescreening.models import RescreenModelResult
         self.config()
@@ -264,6 +321,12 @@ class RescreenWorkspaceTests(SharedFulltextFixture):
         response = self.client.get('/api/rescreening/workspace/references/', {'project_id': self.project.pk, 'status': 'conflict'})
         self.assertEqual(response.data['data']['total'], 1)
         self.assertEqual(response.data['data']['items'][0]['suggestion'], 'conflict')
+        item.status='partial'
+        item.save(update_fields=['status'])
+        RescreenModelResult.objects.create(item=item, model_id='model-c',status='failed')
+        self.assertEqual(workspace_state(self.project,self.user)['review_counts']['conflict'],1)
+        detail=self.client.get(f'/api/rescreening/ai/items/{item.pk}/')
+        self.assertEqual(detail.data['data']['consensus'],'conflict')
         self.save(decision='included')
         state = workspace_state(self.project, self.user)
         self.assertEqual(state['review_counts']['included'], 1)

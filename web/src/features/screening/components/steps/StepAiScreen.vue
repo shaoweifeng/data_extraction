@@ -46,7 +46,7 @@
           <template v-if="listTab === 'pending'">
             <div v-if="s.pendingFiles.length === 0" class="ai-refs-group-empty">已全部筛完 🎉</div>
             <div v-for="f in s.pendingFiles" :key="f.reference_id" class="ai-ref-item">
-              <div class="ai-ref-name">{{ f.title || `文献 #${f.reference_id}` }}</div>
+              <div class="ai-ref-name">{{ f.title || '未命名文献' }}</div>
             </div>
             <div v-if="pendingTotalPages > 1" class="ai-refs-pagination">
               <button class="ai-pg-btn" :disabled="pendingListPage <= 1" @click="goPendingPage(pendingListPage - 1)">
@@ -63,7 +63,7 @@
           <template v-if="listTab === 'screened'">
             <div v-if="screenedCount === 0" class="ai-refs-group-empty">暂无已筛文献</div>
             <div v-for="f in pagedScreenedFiles" :key="f.reference_id" class="ai-ref-item ai-ref-item-done">
-              <div class="ai-ref-name">{{ f.title || `文献 #${f.reference_id}` }}</div>
+              <div class="ai-ref-name">{{ f.title || '未命名文献' }}</div>
               <span class="ai-ref-decision" :class="decisionClass(f)">{{ decisionShort(f) }}</span>
             </div>
             <div v-if="screenedTotalPages > 1" class="ai-refs-pagination">

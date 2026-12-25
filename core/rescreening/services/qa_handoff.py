@@ -126,7 +126,7 @@ def handoff(*, project, user, confirmation_token, acknowledge_differences=False)
             ids = QAReference.objects.filter(project=project, source_rescreen_reference_id__in=snapshots).values_list('pk', 'source_rescreen_reference_id')
             QASourceBibliographySnapshot.objects.bulk_create([
                 QASourceBibliographySnapshot(qa_reference_id=pk, **snapshots[source]) for pk, source in ids], batch_size=100)
-        for ref, payload in snapshot_rows(project, 'included'):
+        for ref, payload in snapshot_rows(project, 'included', include_ai=False):
             buffer.append((ref, payload))
             if len(buffer) >= 500:
                 flush(buffer)

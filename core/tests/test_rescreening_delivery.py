@@ -15,7 +15,7 @@ from core.fulltext.access import asset_for_qa
 from core.fulltext.services import asset_is_referenced
 from core.rescreening.errors import RescreenError
 from core.rescreening.models import RescreenExport, RescreenExportItem, QASourceBibliographySnapshot
-from core.rescreening.services.exports import start_export, process_export, fingerprint, finish_task
+from core.rescreening.services.exports import start_export, process_export, fingerprint, finish_task, snapshot_rows
 from core.rescreening.services.qa_handoff import preview, handoff
 from core.rescreening.services.workspace import save_review, reference_query, workspace_state, save_configuration
 from core.rescreening.services.cleanup import cleanup_failed_imports
@@ -467,6 +467,143 @@ class RescreenExportTests(RescreenDeliveryFixture):
             self.project.delete()
         self.assertFalse(output.exists())
         self.assertFalse(RescreenExportItem.objects.exists())
+
+
+class RescreenAIExportTests(RescreenDeliveryFixture):
+    def ai_result(self, decision='included', status='completed'):
+        from core.bibliography import bibliography_snapshot
+        from core.rescreening.models import RescreenRun, RescreenRunItem, RescreenModelResult
+        state = workspace_state(self.project, self.user)
+        if not state['configuration']['criteria']:
+            save_configuration(project=self.project, user=self.user, criteria=['全文未提及目标药物'],
+                               model_ids=['deepseek-v4-flash'], expected_version=state['configuration']['version'])
+        criteria_id = workspace_state(self.project, self.user)['configuration']['criteria_revision_id']
+        run = RescreenRun.objects.create(corpus=self.ref.corpus, input_revision=self.ref.corpus.revision,
+            criteria_revision_id=criteria_id, model_ids=['model-a'], config_snapshot={}, status='completed')
+        item = RescreenRunItem.objects.create(run=run, reference=self.ref, input_version=self.ref.input_version,
+            raw_metadata_version=self.ref.raw_metadata_versions.get(input_version=self.ref.input_version),
+            asset=self.asset, bibliography_snapshot=bibliography_snapshot(self.ref),
+            status=status, consensus=decision, result_revision=1)
+        RescreenModelResult.objects.create(item=item, model_id='model-a', status='completed',
+            decision=decision, reason='全文未报告目标药物，触发排除' if decision == 'excluded' else '符合研究要求')
+        return item
+
+    def test_ai_only_results_export_in_all_formats_without_manual_review(self):
+        self.ai_result('excluded')
+        state = workspace_state(self.project, self.user)
+        self.assertEqual(state['counts']['excluded'], 0)
+        self.assertEqual(state['export_counts'], dict(total=1, included=0, excluded=1, not_retrieved=0, pending=0))
+        self.assertEqual(list(snapshot_rows(self.project, 'included')), [])
+        self.assertEqual(list(snapshot_rows(self.project, 'pending')), [])
+        for format in ('xlsx', 'xml', 'ris', 'metadata', 'pdf'):
+            with self.subTest(format=format):
+                job = self.generate(format=format, mode='draft', scope='excluded')
+                self.assertEqual(job.total_count, 1)
+                payload = job.items.get().payload
+                self.assertEqual((payload['decision'], payload['decision_source']), ('excluded', 'ai'))
+                self.assertIsNone(payload['review'])
+                if format == 'xlsx':
+                    book = load_workbook(job.output.path, read_only=True)
+                    rows = list(book['复筛结果'].values)
+                    row = dict(zip(rows[0], rows[1]))
+                    self.assertEqual(row['include_or_not'], 'no')
+                    self.assertEqual(row['decision_source'], 'AI 建议')
+                    self.assertEqual(row['review_status'], '未审阅')
+                    self.assertIn('触发排除', row['exclusion_reason'])
+                    book.close()
+                elif format == 'pdf':
+                    with ZipFile(job.output.path) as archive:
+                        manifest = json.loads(archive.read('manifest.json'))
+                        self.assertEqual(manifest['files'][0]['decision_source'], 'ai')
+                        self.assertEqual(len([name for name in archive.namelist() if name.endswith('.pdf')]), 1)
+                else:
+                    with job.output.open('r') as output:
+                        text = output.read()
+                    if format == 'xml':
+                        record = ET.fromstring(text).find('Reference')
+                        self.assertEqual(record.attrib['decision'], 'excluded')
+                        self.assertEqual(record.find('decision_source').text, 'ai')
+                    else:
+                        self.assertIn('"decision_source": "ai"', text)
+                self.assertFalse(workspace_state(self.project, self.user)['steps'][5]['completed'])
+
+    def test_manual_decision_wins_over_ai_for_counts_scope_and_reason(self):
+        self.ai_result('excluded')
+        self.review(decision='included')
+        payload = list(snapshot_rows(self.project, 'included'))[0][1]
+        self.assertEqual((payload['decision'], payload['decision_source']), ('included', 'human'))
+        self.assertEqual(payload['ai_suggestion'], 'excluded')
+        self.assertEqual(payload['decision_reason'], '')
+        self.assertEqual(list(snapshot_rows(self.project, 'excluded')), [])
+        state = workspace_state(self.project, self.user)
+        self.assertEqual((state['export_counts']['included'], state['export_counts']['excluded']), (1, 0))
+        self.review(decision='pending')
+        self.assertEqual(list(snapshot_rows(self.project, 'included')), [])
+        payload = list(snapshot_rows(self.project, 'pending'))[0][1]
+        self.assertEqual(payload['decision_source'], 'human')
+
+    def test_partial_conflicting_and_failed_results_stay_in_pending_scope(self):
+        from core.rescreening.models import RescreenModelResult
+        item = self.ai_result('included', status='partial')
+        other = RescreenModelResult.objects.create(item=item, model_id='model-b', status='failed', reason='INVALID-RESULT')
+        for status, other_status, source, suggestion in (
+                ('partial', 'failed', 'ai', 'pending'),
+                ('completed', 'completed', 'ai', 'conflict'),
+                ('failed', 'failed', 'none', None)):
+            with self.subTest(status=status):
+                item.status = status
+                item.save(update_fields=['status'])
+                other.status, other.decision = other_status, 'excluded'
+                other.save(update_fields=['status', 'decision'])
+                payload = list(snapshot_rows(self.project, 'pending'))[0][1]
+                self.assertEqual((payload['decision'], payload['decision_source'], payload['ai_suggestion']), ('pending', source, suggestion))
+                self.assertEqual(list(snapshot_rows(self.project, 'included')), [])
+                self.assertEqual(list(snapshot_rows(self.project, 'excluded')), [])
+                self.assertEqual(workspace_state(self.project, self.user)['export_counts']['pending'], 1)
+
+    def test_changed_criteria_invalidate_ai_export_decisions(self):
+        self.ai_result()
+        state = workspace_state(self.project, self.user)
+        save_configuration(project=self.project, user=self.user, criteria=['新的排除条件'],
+                           model_ids=['deepseek-v4-flash'], expected_version=state['configuration']['version'])
+        self.assertEqual(list(snapshot_rows(self.project, 'included')), [])
+        payload = list(snapshot_rows(self.project, 'pending'))[0][1]
+        self.assertEqual((payload['decision_source'], payload['ai_suggestion']), ('none', None))
+
+    def test_new_ai_result_supersedes_stale_review_without_marking_manual_override(self):
+        self.ai_result('excluded')
+        self.review(decision='excluded', reason='旧的人工排除理由')
+        self.ai_result('included')
+        payload = list(snapshot_rows(self.project, 'included'))[0][1]
+        self.assertEqual(payload['decision_source'], 'ai')
+        self.assertTrue(payload['needs_reconfirmation'])
+        job = self.generate(mode='draft', scope='included')
+        book = load_workbook(job.output.path, read_only=True)
+        rows = list(book['复筛结果'].values)
+        row = dict(zip(rows[0], rows[1]))
+        self.assertEqual((row['include_or_not'], row['manual_override'], row['review_status']), ('yes', 'no', '需重新确认'))
+        self.assertIsNone(row['exclusion_reason'])
+        book.close()
+
+    def test_ai_export_does_not_finalize_reviews_or_change_qa_handoff(self):
+        self.ai_result()
+        self.assertEqual(list(snapshot_rows(self.project, 'included', include_ai=False)), [])
+        self.assertEqual(preview(self.project)['counts']['new'], 0)
+        self.assertEqual(self.transfer()['imported'], 0)
+        with self.assertRaisesMessage(RescreenError, '只能导出草稿'):
+            self.start(scope='included')
+
+    def test_ai_export_snapshot_remains_frozen_when_live_result_changes(self):
+        item = self.ai_result()
+        job = self.start(format='metadata', mode='draft', scope='included')
+        item.consensus, item.result_revision = 'excluded', 2
+        item.save(update_fields=['consensus', 'result_revision'])
+        item.model_results.update(decision='excluded', reason='新的排除结论')
+        process_export(job.pk)
+        job.refresh_from_db()
+        with job.output.open('r') as output:
+            payload = json.loads(output.readline())
+        self.assertEqual((payload['decision'], payload['decision_source']), ('included', 'ai'))
 
 
 class RescreenQAHandoffTests(RescreenDeliveryFixture):

@@ -11,7 +11,7 @@
       </div>
     </header>
     <p v-if="error" role="alert" class="feedback error">{{ error }}</p><p v-if="notice" role="status" class="feedback">{{ notice }}</p>
-    <PromptSettings v-if="canConfigurePrompt" :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="id => { notice = `提示词版本 #${id} 已生效` }" />
+    <PromptSettings v-if="canConfigurePrompt" :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="number => { notice = `提示词版本 #${number} 已生效` }" />
     <fieldset :disabled="busy || loading || disabled || assistance?.busy.value">
       <section class="topic-card">
         <div class="section-title"><h2>研究主题</h2><button class="quiet" @click="resetDraft">重置草稿</button></div>

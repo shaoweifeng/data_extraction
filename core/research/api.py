@@ -1,4 +1,5 @@
 from functools import wraps
+from django.db.models import Count, OuterRef, Subquery
 from collections.abc import Mapping
 
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
@@ -329,10 +330,11 @@ def prompt_settings(request):
         throttle(request.user)
         row = save_configuration(ResearchPromptVersion, project=project, user=request.user, field='config', value=config)
         audit(request, project, 'search_prompt_save', {'version_id': row.pk})
-        return Response({'id': row.pk, 'config': row.config, 'created_at': row.created_at}, status=201)
-    rows = ResearchPromptVersion.objects.filter(project=project).order_by('-pk')[:20]
+        return Response({'id': row.pk, 'project_number': ResearchPromptVersion.objects.filter(project=project,pk__lte=row.pk).count(), 'config': row.config, 'created_at': row.created_at}, status=201)
+    earlier = ResearchPromptVersion.objects.filter(project_id=OuterRef('project_id'),pk__lte=OuterRef('pk')).order_by().values('project_id').annotate(n=Count('pk')).values('n')
+    rows = ResearchPromptVersion.objects.filter(project=project).annotate(project_number=Subquery(earlier)).order_by('-pk')[:20]
     return Response({'defaults': DEFAULTS, 'versions': [
-        {'id': row.pk, 'config': row.config, 'created_at': row.created_at} for row in rows]})
+        {'id': row.pk, 'project_number': row.project_number, 'config': row.config, 'created_at': row.created_at} for row in rows]})
 
 
 @api_view(['POST'])

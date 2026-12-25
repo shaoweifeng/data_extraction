@@ -9,6 +9,7 @@ import RescreenUpload from './RescreenUpload.vue'
 import RescreenFulltext from './RescreenFulltext.vue'
 import RescreenCriteria from './RescreenCriteria.vue'
 import RescreenReferenceList from './RescreenReferenceList.vue'
+import RescreenEvidence from './RescreenEvidence.vue'
 import ExclusionCriteriaGuide from '@/shared/components/ExclusionCriteriaGuide.vue'
 import { emptyPage } from '../state'
 
@@ -109,6 +110,47 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toMatch(/<p[^>]*>已完成<\/p>/)
     expect(html).toMatch(/<p[^>]*>失败<\/p>/)
   })
+  it('displays project run numbers and explains partial model completion', async () => {
+    const ws=workspace()
+    ws.state.run={id:902,project_number:1,status:'partial',processed_count:5,total_count:5,counts:{completed:2,partial:3}}
+    const component={...RescreenAI,setup(props,context){const b=RescreenAI.setup(props,context);b.configuringNewRound.value=false;return b}}
+    const html=await render(component,ws)
+    expect(html).toContain('运行 #1')
+    expect(html).not.toContain('运行 #902')
+    expect(html).toContain('部分模型未完成；已有 AI 结果可审阅，未完成项可续跑。')
+  })
+  it('shows model-specific failure reasons directly in partial and failed run records', async () => {
+    const ws = workspace()
+    ws.state.models = [{ sub_models: [{ id: 'qwen', name: '千问 Flash' }] }]
+    ws.state.run = { id: 1, project_number: 1, status: 'partial', processed_count: 2, total_count: 2, counts: { partial: 1, failed: 1 } }
+    ws.state.runItems.items = [
+      { id: 1, title: '部分完成文献', status: 'partial', consensus: 'pending', failed_models: [{ model_id: 'qwen', error: '返回格式错误：模型未返回有效 JSON，请续跑重试。' }] },
+      { id: 2, title: '失败文献', status: 'failed', consensus: '', failed_models: [{ model_id: 'unknown-model', error: '判断矛盾：整体结论与逐条排除判断不一致，请续跑或人工审阅。' }] },
+    ]
+    const component = { ...RescreenAI, setup(props, context) { const b = RescreenAI.setup(props, context); b.configuringNewRound.value = false; return b } }
+    const html = await render(component, ws)
+    expect(html).toContain('千问 Flash')
+    expect(html).toContain('unknown-model')
+    expect(html).toContain('返回格式错误')
+    expect(html).toContain('判断矛盾')
+    expect(html.match(/class="model-failure"/g)).toHaveLength(2)
+  })
+  it('keeps failed model reasons visible before expanding results in both review and result dialogs', async () => {
+    const ws = workspace()
+    const detail = { models: [
+      { id: 1, model_id: 'qwen', status: 'failed', error: '返回格式错误，请续跑重试。', criteria_results: [] },
+      { id: 2, model_id: 'deepseek', status: 'failed', error_message: '整体结论与逐条判断矛盾。', criteria_results: [] },
+      { id: 3, model_id: 'kimi', status: 'failed', criteria_results: [] },
+    ] }
+    for (const compact of [false, true]) {
+      const html = await render(RescreenEvidence, ws, { detail, compact })
+      const summaries = [...html.matchAll(/<summary class="model-result-summary"[^>]*>([\s\S]*?)<\/summary>/g)].map(match => match[1])
+      expect(summaries[0]).toContain('返回格式错误')
+      expect(summaries[1]).toContain('整体结论与逐条判断矛盾')
+      expect(summaries[2]).toContain('模型评价未完成')
+      expect(html).not.toMatch(/<details[^>]*class="rs-model-result"[^>]*\bopen/)
+    }
+  })
   it('saves a note independently and immediately marks the literature row', async () => {
     const ws = workspace()
     ws.state.step = 5
@@ -133,6 +175,78 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(ws.state.refs.items[0].has_notes).toBe(true)
     expect(await render(RescreenReview, ws)).toContain('查看备注历史')
   })
+  it.each([
+    { name: '全部栏目保留当前行', before: [1, 2, 3], after: [1, 2, 3], current: 2, target: 3 },
+    { name: '待审栏目保存后当前行移出', before: [1, 2, 3], after: [1, 3, 4], current: 2, target: 3 },
+    { name: '页末移出后下一页文献补位', before: [1, 2], after: [1, 3], current: 2, target: 3 },
+    { name: '全部栏目翻到下一页', before: [1, 2], after: [1, 2], current: 2, target: 3, nextPage: [3, 4], pages: 2 },
+    { name: '最后一篇仍在当前栏目', before: [1, 2], after: [1, 2], current: 2, target: null },
+    { name: '最后一篇移出后清空详情', before: [1], after: [], current: 1, target: null, clear: true },
+  ])('silently includes and advances within the current category: $name', async scenario => {
+    const ws = workspace()
+    ws.state.step = 5
+    ws.state.projectId = 82
+    ws.state.detail = { id: scenario.current, input_version: 1, review_version: 0, bibliography: {} }
+    ws.state.refs = { ...emptyPage(), page: 1, page_size: scenario.before.length, pages: scenario.pages || 1, items: scenario.before.map(id => ({ id, title: `文献${id}` })) }
+    ws.api.saveReview = vi.fn(async () => ({ ...ws.state.detail, review: { decision: 'included' } }))
+    ws.action = vi.fn(async callback => {
+      const result = await callback()
+      ws.state.refs = { ...ws.state.refs, items: scenario.after.map(id => ({ id, title: `文献${id}` })) }
+      return result
+    })
+    ws.read = callback => callback()
+    ws.selectReference = vi.fn(async id => { ws.state.detail = { id, bibliography: {} } })
+    ws.clearReference = vi.fn(() => { ws.state.detail = null })
+    ws.loadReferences = vi.fn(async page => {
+      ws.state.refs = { ...ws.state.refs, page, items: scenario.nextPage.map(id => ({ id, title: `文献${id}` })) }
+      return ws.state.refs
+    })
+    let bindings
+    const component = { ...RescreenReview, setup(props, context) { bindings = RescreenReview.setup(props, context); return bindings } }
+    await render(component, ws)
+    await bindings.chooseDecision('included')
+    expect(ws.api.saveReview.mock.calls[0][1].decision).toBe('included')
+    expect(ws.action.mock.calls[0][1]).toBe('')
+    if (scenario.target) expect(ws.selectReference).toHaveBeenCalledWith(scenario.target)
+    else expect(ws.selectReference).not.toHaveBeenCalled()
+    expect(ws.clearReference).toHaveBeenCalledTimes(scenario.clear ? 1 : 0)
+    if (scenario.nextPage) expect(ws.loadReferences).toHaveBeenCalledWith(2, undefined)
+  })
+  it('keeps the exclusion reason panel and stays on the article after silently saving exclusion', async () => {
+    const ws = workspace()
+    ws.state.step = 5
+    ws.state.detail = { id: 1, input_version: 1, bibliography: {} }
+    ws.state.refs.items = [{ id: 1 }, { id: 2 }]
+    ws.api.saveReview = vi.fn(async () => ({ ...ws.state.detail, review: { decision: 'excluded' } }))
+    ws.action = vi.fn(callback => callback())
+    ws.selectReference = vi.fn()
+    let bindings
+    const component = { ...RescreenReview, setup(props, context) { bindings = RescreenReview.setup(props, context); return bindings } }
+    await render(component, ws)
+    await bindings.chooseDecision('excluded')
+    expect(bindings.reasonPanelOpen.value).toBe(true)
+    expect(ws.api.saveReview).not.toHaveBeenCalled()
+    bindings.reason.value = '研究人群不符合'
+    await bindings.confirmExclude()
+    expect(ws.api.saveReview.mock.calls[0][1]).toMatchObject({ decision: 'excluded', exclusion_reason: '研究人群不符合' })
+    expect(ws.action.mock.calls[0][1]).toBe('')
+    expect(bindings.reasonPanelOpen.value).toBe(false)
+    expect(ws.selectReference).not.toHaveBeenCalled()
+  })
+  it('does not advance when inclusion fails to save', async () => {
+    const ws = workspace()
+    ws.state.step = 5
+    ws.state.detail = { id: 1, bibliography: {} }
+    ws.state.refs.items = [{ id: 1 }, { id: 2 }]
+    ws.action = vi.fn(async () => null)
+    ws.selectReference = vi.fn()
+    let bindings
+    const component = { ...RescreenReview, setup(props, context) { bindings = RescreenReview.setup(props, context); return bindings } }
+    await render(component, ws)
+    await bindings.chooseDecision('included')
+    expect(ws.selectReference).not.toHaveBeenCalled()
+    expect(ws.state.detail.id).toBe(1)
+  })
   it('renders export history as one table row per record with the standard heading icon', async () => {
     const ws = workspace()
     ws.state.exports = { ...emptyPage(), total: 2, items: [
@@ -151,12 +265,14 @@ describe('rescreen component visibility and layout contracts', () => {
   it('shows batch progress while keeping per-reference lookup details collapsed', async () => {
     const ws = workspace()
     ws.state.lookupId = 6
-    ws.state.lookups.items = [{ id: 6, status: 'running', processed: 4, total: 10,
+    ws.state.lookups.items = [{ id: 6, project_number: 1, status: 'running', processed: 4, total: 10,
       counts: { bound: 2, found: 1, not_found: 1 }, mode: 'online' }]
     ws.state.lookupItems.items = [{ id: 9, reference_id: 1, title: '文献查找示例',
       status: 'not_found', candidates: [], article_links: { 'DOI 原文': 'https://doi.org/10.1234/test' }, resolver_messages: { crossref: '未找到' } }]
     const html = await render(RescreenFulltext, ws)
-    expect(html).toContain('批次 6 查找进度')
+    expect(html).toContain('批次 1 查找进度')
+    expect(html).toContain('#1 ·')
+    expect(html).not.toContain('#6 ·')
     expect(html).toContain('value="4" max="10"')
     expect(html).toContain('40%')
     expect(html).toContain('lookup-item-summary')
@@ -186,9 +302,9 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('仅有链接')
     expect(html).toContain('仅供查看')
     expect(html).toContain('查看来源页面')
-    expect(html).not.toContain('下载 PDF 到项目')
+    expect(html).not.toContain('下载 PDF')
     ws.state.lookupItems.items[0].candidates = [{ id: 2, license: 'cc-by', can_download: true }]
-    expect(await render(RescreenFulltext, ws)).toContain('下载 PDF 到项目')
+    expect(await render(RescreenFulltext, ws)).toContain('下载 PDF')
   })
   it('restores the source branch upload tabs and keeps paginated import history', async () => {
     const ws = workspace()
@@ -201,6 +317,56 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('dropzone--import')
     expect(html).toContain('导入记录与文件处理详情')
     expect(html).not.toContain('rs-upload-grid')
+  })
+  it('requires splitting a lookup selection above fifty without silently submitting a subset', async () => {
+    const ws = workspace()
+    ws.state.selected = Array.from({ length: 51 }, (_, i) => i + 1)
+    ws.api.lookupStart = vi.fn()
+    let bindings
+    const component = { ...RescreenFulltext, setup(props, context) {
+      bindings = RescreenFulltext.setup(props, context)
+      return bindings
+    } }
+    const html = await render(component, ws)
+    expect(bindings.canBatchLookup.value).toBe(false)
+    expect(html).toContain('单次查找最多 50 篇，请分批选择并执行')
+    bindings.batchLookup()
+    expect(ws.api.lookupStart).not.toHaveBeenCalled()
+    expect(ws.state.selected).toHaveLength(51)
+    ws.state.selected = ws.state.selected.slice(0, 50)
+    expect(bindings.canBatchLookup.value).toBe(true)
+  })
+  it('explains disabled binding during lookup and enables it only when idle', async () => {
+    const ws = workspace()
+    const candidate = { id: 8, asset_id: 4, title: '已下载全文', source: 'europe_pmc', status: 'downloaded' }
+    const item = { id: 3, reference_id: 1, input_version: 1, status: 'found', title: '文献', candidates: [candidate] }
+    ws.state.lookupId = 10
+    ws.state.lookups.items = [{ id: 10, project_number: 1, status: 'running', total: 166, processed: 5, counts: {} }]
+    ws.state.lookupItems.items = [item]
+    ws.state.info.busy = true
+    ws.api.confirmCandidate = vi.fn()
+    ws.action = callback => callback()
+    let bindings
+    const component = { ...RescreenFulltext, setup(props, context) {
+      bindings = RescreenFulltext.setup(props, context)
+      return bindings
+    } }
+    const busy = await render(component, ws)
+    expect(busy).toMatch(/<button[^>]*disabled[^>]*>确认绑定<\/button>/)
+    expect(busy).toContain('全文查找正在进行，任务结束后即可确认绑定。')
+    bindings.confirm(candidate, item)
+    expect(ws.api.confirmCandidate).not.toHaveBeenCalled()
+    expect(busy).toContain('#1 ·')
+    expect(busy).not.toContain('#10 ·')
+    ws.state.info.busy = false
+    ws.state.lookups.items[0].status = 'completed'
+    const idle = await render(component, ws)
+    expect(idle).toMatch(/<button(?![^>]*disabled)[^>]*>确认绑定<\/button>/)
+    expect(idle).not.toContain('全文查找正在进行，任务结束后即可确认绑定。')
+    bindings.confirm(candidate, item)
+    expect(ws.api.confirmCandidate).toHaveBeenCalledWith(8, 1)
+    ws.state.info.busy = true
+    expect(await render(component, ws)).toContain('当前项目有任务正在运行，结束后即可确认绑定。')
   })
   it('shows project-local import numbers without displaying database IDs', async () => {
     const ws = workspace()
@@ -564,6 +730,26 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).not.toContain('预览待导入内容')
     expect(html).toContain('994')
     expect(html).not.toContain('download=')
+  })
+  it('uses combined AI and human export counts and permits AI-only draft exports', async () => {
+    const ws = workspace()
+    ws.state.info.export_counts = { total: 1000, included: 24, excluded: 35, pending: 941, not_retrieved: 0 }
+    ws.state.info.fingerprint = 'current-version'
+    ws.api.startExport = vi.fn().mockResolvedValue({})
+    ws.keyed = (_name, _payload, action) => action('ai-export')
+    ws.action = action => action()
+    let bindings
+    const component = { ...RescreenExport, setup(props, context) { bindings = RescreenExport.setup(props, context); return bindings } }
+    const html = await render(component, ws)
+    expect(html).toMatch(/<b[^>]*>24<\/b><span[^>]*>纳入文献<\/span>/)
+    expect(html).toMatch(/<b[^>]*>35<\/b><span[^>]*>排除文献<\/span>/)
+    expect(html).not.toContain('人工纳入')
+    expect(html).not.toContain('人工排除')
+    expect(html).toContain('AI 结果可直接导出')
+    bindings.scope.value = 'included'
+    await bindings.generate()
+    expect(ws.api.startExport).toHaveBeenCalledWith(ws.state.projectId,
+      { format: 'xlsx', scope: 'included', mode: 'draft', fingerprint: 'current-version' }, 'ai-export')
   })
   it('pagination always supports jump and page size selection, including a single page', async () => {
     const html = await renderToString(

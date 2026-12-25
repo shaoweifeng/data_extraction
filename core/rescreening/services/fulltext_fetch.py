@@ -1,4 +1,4 @@
-"""Sequential lookup/download runner with bounded budgets and stop checkpoints."""
+"""Durable lookup runner: concurrent v1.2 network acquisition, serialized asset commits."""
 from time import monotonic
 from tempfile import TemporaryFile
 from django.conf import settings
@@ -18,8 +18,9 @@ from core.rescreening.services.fulltext_binding import bind_fulltext
 from core.rescreening.services.fulltext_lookup import download_blocker
 
 
-def _download(candidate, item, job, budget, checkpoint):
-    blocker = download_blocker(candidate, job.settings_snapshot['allowed_licenses'])
+def _download(candidate, item, job, budget, checkpoint, prepared=None):
+    blocker = download_blocker(candidate, job.settings_snapshot['allowed_licenses'],
+        require_license=job.settings_snapshot.get('require_download_license', True))
     if blocker:
         if job.mode == 'download':
             raise FulltextError(blocker, '无法下载该候选。')
@@ -29,8 +30,14 @@ def _download(candidate, item, job, budget, checkpoint):
     from core.storage_layout import scratch_directory
     folder = scratch_directory(job.project_id, 'fulltext', task_id=job.task_id)
     with TemporaryFile(dir=folder) as temporary:
-        response = fetch_to(candidate.url, temporary, budget=budget,
-            max_bytes=settings.QA_FULLTEXT_MAX_FILE_BYTES, pdf=True)
+        if prepared:
+            with open(prepared, 'rb') as source_file:
+                from shutil import copyfileobj
+                copyfileobj(source_file, temporary)
+            response = {'url': candidate.url, 'size': temporary.tell()}
+        else:
+            response = fetch_to(candidate.url, temporary, budget=budget,
+                max_bytes=settings.QA_FULLTEXT_MAX_FILE_BYTES, pdf=True)
         temporary.seek(0)
         uploaded = UploadedFile(temporary, name=f'fulltext-{item.reference_id}.pdf',
             size=response['size'], content_type='application/pdf')
@@ -146,10 +153,60 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
         FulltextLookupJob.objects.filter(pk=job.pk, status='running').update(processed_count=job.processed_count)
         if progress:
             progress(job.processed_count, total)
+    executor = None
+    stop_event = None
+    futures, accounted_futures = {}, set()
     try:
-        total = job.items.count()
+        # Jobs are bounded at creation. Do not hold a database cursor across
+        # external requests and progress callbacks, which can recycle connections.
+        items = list(job.items.select_related('reference__project', 'selected_candidate').order_by('pk'))
+        total = len(items)
         cooldown = {}
-        for item in job.items.select_related('reference__project', 'selected_candidate').order_by('pk').iterator(chunk_size=50):
+        prepared_results = {}
+        if job.mode == 'online' and snapshot.get('engine') == 'v12':
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Event
+            from core.fulltext.v12.engine import acquire
+            from core.storage_layout import scratch_directory
+            stop_event = Event()
+            executor = ThreadPoolExecutor(max_workers=snapshot.get('workers', 3), thread_name_prefix='fulltext-v12')
+            per_record = dict(snapshot, max_requests=max(1,snapshot['max_requests']//max(1,total)),
+                max_bytes=max(1,snapshot['max_bytes']//max(1,total)),
+                max_file_bytes=settings.QA_FULLTEXT_MAX_FILE_BYTES)
+            from queue import Queue
+            started = Queue()
+            def network_work(row, folder):
+                started.put(row.pk)
+                return acquire(row.bibliography_snapshot, per_record, folder, stop_event, settings.FULLTEXT_UNPAYWALL_EMAIL)
+            futures = {}
+            for row in items:
+                folder = scratch_directory(job.project_id, 'fulltext', task_id=job.task_id) / f'v12-{row.pk}'
+                folder.mkdir(parents=True,exist_ok=True)
+                if local_candidates(job.project_id, row.bibliography_snapshot, limit=1):
+                    from concurrent.futures import Future
+                    future=Future()
+                    future.set_result({'files':[], 'requests':0, 'bytes':0, 'notes':[]})
+                else:
+                    future = executor.submit(network_work, row, folder)
+                futures[future] = row
+            def completed_items():
+                pending = set(futures)
+                from concurrent.futures import wait, FIRST_COMPLETED
+                while pending:
+                    checkpoint(budget)
+                    while not started.empty():
+                        from core.rescreening.models import FulltextLookupItem
+                        FulltextLookupItem.objects.filter(pk=started.get_nowait(),status='pending').update(status='processing')
+                    done, pending = wait(pending, timeout=.5, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        row=futures[future]
+                        prepared_results[row.pk]=future.result()
+                        accounted_futures.add(future)
+                        budget.requests += prepared_results[row.pk]['requests']
+                        budget.received += prepared_results[row.pk]['bytes']
+                        yield row
+            items = completed_items()
+        for item in items:
             checkpoint(budget)
             ref = item.reference
             if ref.input_version != item.input_version or ref.removed_revision is not None:
@@ -172,7 +229,21 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
                     for asset in local_candidates(job.project_id, item.bibliography_snapshot, limit=snapshot['max_candidates']):
                         candidates.append(FulltextCandidate.objects.create(item=item, asset=asset,
                             source='local', confidence=match_asset(item.bibliography_snapshot, asset), title=asset.original_filename))
-                    if job.mode == 'online' and not candidates:
+                    if job.mode == 'online' and snapshot.get('engine') == 'v12':
+                        result = prepared_results.pop(item.pk)
+                        item.resolver_notes['v12'] = 'candidates_found' if result['files'] else next((n['error'] for n in reversed(result['notes']) if n.get('error')), 'not_found')
+                        item.resolver_notes['_links'] = article_links(item.bibliography_snapshot, result.get('links'))
+                        for file in result['files']:
+                            row = FulltextCandidate.objects.create(item=item, source='v12', url=file['url'],
+                                title=item.bibliography_snapshot.get('title',''), confidence='title',
+                                provenance={'engine':'v12','route':file['source'],'document_kind':file['kind']})
+                            if file.get('path') and snapshot['download']:
+                                _download(row,item,job,budget,checkpoint,prepared=file['path'])
+                                # Identity was checked against the full title; do not infer it from a reference DOI in a supplement.
+                                row.confidence = 'identifier' if file['kind']=='fulltext' and file.get('identifier_verified') else 'candidate'
+                                row.save(update_fields=['confidence'])
+                            candidates.append(row)
+                    elif job.mode == 'online' and not candidates:
                         candidates = _online(item, snapshot, budget, cooldown)
                 for candidate in candidates:
                     if snapshot['download'] and candidate.url and not candidate.asset_id:
@@ -235,5 +306,26 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
             status='cancelled' if cancelled else 'failed', error_code=code, finished_at=timezone.now())
         job.items.filter(status__in=('pending', 'processing')).update(status='cancelled' if cancelled else 'failed', error_code=code)
         raise
+    finally:
+        if stop_event is not None:
+            stop_event.set()
+        if executor is not None:
+            executor.shutdown(wait=True, cancel_futures=True)
+            for future in futures:
+                if future not in accounted_futures and not future.cancelled():
+                    try:
+                        result=future.result()
+                        budget.requests += result['requests']
+                        budget.received += result['bytes']
+                    except Exception:
+                        pass
+            FulltextLookupJob.objects.filter(pk=job.pk,task_id=job.task_id).update(
+                request_count=budget.requests,received_bytes=budget.received)
+        if snapshot.get('engine') == 'v12':
+            from shutil import rmtree
+            from core.storage_layout import scratch_directory
+            folder = scratch_directory(job.project_id, 'fulltext', task_id=job.task_id)
+            for path in folder.glob('v12-*'):
+                if path.is_dir(): rmtree(path, ignore_errors=True)
     job.refresh_from_db()
     return job

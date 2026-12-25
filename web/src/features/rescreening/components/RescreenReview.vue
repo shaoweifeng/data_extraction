@@ -465,7 +465,7 @@ async function save() {
   }
   const result = await ws.action(
     () => ws.api.saveReview(detail.id, payload),
-    '人工决定已保存，统计已同步。',
+    ['included', 'excluded'].includes(payload.decision) ? '' : '人工决定已保存，统计已同步。',
   )
   if (result && ws.state.step === 5 && ws.state.detail?.id === detail.id)
     ws.state.detail = result
@@ -567,8 +567,26 @@ async function chooseDecision(value) {
     reasonPanelOpen.value = true
     return
   }
+  const currentId = ws.state.detail?.id
+  const projectId = ws.state.projectId
+  const filters = JSON.stringify(ws.state.filters)
+  const index = ws.state.refs.items.findIndex(row => row.id === currentId)
+  const nextId = ws.state.refs.items[index + 1]?.id
+  const listPage = ws.state.refs.page
   decision.value = value
-  await save()
+  const result = await save()
+  if (value !== 'included' || !result || index < 0 || ws.state.step !== 5 ||
+      ws.state.projectId !== projectId || ws.state.detail?.id !== currentId ||
+      JSON.stringify(ws.state.filters) !== filters) return
+  // Saving refreshes the filtered list: the current row may disappear and
+  // the first row from the following page may move into its old position.
+  const rows = ws.state.refs.items
+  const currentIndex = rows.findIndex(row => row.id === currentId)
+  const next = rows.find(row => row.id === nextId) ||
+    (ws.state.refs.page === listPage ? rows[currentIndex >= 0 ? currentIndex + 1 : index] : null)
+  if (next) await ws.read(() => ws.selectReference(next.id))
+  else if (listPage < ws.state.refs.pages) await loadList(listPage + 1)
+  else if (currentIndex < 0) ws.clearReference()
 }
 async function confirmExclude() {
   decision.value = 'excluded'

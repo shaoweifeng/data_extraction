@@ -18,6 +18,18 @@ class SearchPresentationTests(TestCase):
         return SearchStrategy.objects.create(project=project or self.project, created_by=self.user,
             snapshot={'topic_id': topic, 'topic': topic, 'query': 'asthma', 'groups': []})
 
+    def test_prompt_version_labels_are_project_local(self):
+        from core.research.models import ResearchPromptVersion
+        self.user.profile.role='researcher'
+        self.user.profile.save(update_fields=['role'])
+        for project in (self.other_project,self.project,self.other_project,self.project):
+            ResearchPromptVersion.objects.create(project=project,created_by=self.user,config={})
+        result=self.client.get('/api/research/prompts/',{'project_id':self.project.pk})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual([r['project_number'] for r in result.data['versions']],[2,1])
+        other=self.client.get('/api/research/prompts/',{'project_id':self.other_project.pk})
+        self.assertEqual([r['project_number'] for r in other.data['versions']],[2,1])
+
     def search(self, topic, version=None, project=None, **fields):
         snapshot = {'topic_id': topic, 'snapshot': {'topic': topic}}
         if version:

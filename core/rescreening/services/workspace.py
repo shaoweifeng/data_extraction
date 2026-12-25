@@ -95,14 +95,24 @@ def reference_query(project):
     # model results as well, so existing deployments need no destructive backfill.
     results = RescreenModelResult.objects.filter(item_id=OuterRef('suggestion_id'), status='completed')
     queryset = queryset.annotate(
+        ai_has_result=Exists(results),
         ai_included=Exists(results.filter(decision='included')),
         ai_excluded=Exists(results.filter(decision='excluded')))
     return queryset.annotate(review_category=Case(
         When(review_valid=True, then=F('current_review__decision')),
-        When(suggestion_status='completed', ai_included=True, ai_excluded=True, then=Value('conflict')),
+        When(Q(suggestion_status='completed') | Q(suggestion_status='partial', ai_has_result=True), ai_included=True, ai_excluded=True, then=Value('conflict')),
+        When(suggestion_status='partial', ai_has_result=True, then=Value('pending')),
         When(suggestion_status='completed', suggestion_decision__in=('included', 'excluded', 'pending', 'conflict'),
              then=F('suggestion_decision')),
         default=Value('unreviewed'), output_field=CharField()))
+
+
+def _suggestion(ref):
+    if ref.suggestion_status != 'completed' and not (ref.suggestion_status == 'partial' and ref.ai_has_result):
+        return None
+    if ref.ai_included and ref.ai_excluded:
+        return 'conflict'
+    return 'pending' if ref.suggestion_status == 'partial' else ref.suggestion_decision
 
 
 def reference_payload(ref):
@@ -115,7 +125,7 @@ def reference_payload(ref):
             'asset_id': asset.pk if asset else None, 'fulltext_status': asset.status if asset else 'missing',
             'ai_ready': ready, 'suggestion_id': ref.suggestion_id, 'suggestion_revision': ref.suggestion_revision or 0,
             'suggestion_status': ref.suggestion_status,
-            'suggestion': 'conflict' if ref.suggestion_status == 'completed' and ref.ai_included and ref.ai_excluded else ref.suggestion_decision,
+            'suggestion': _suggestion(ref),
             'review_category': ref.review_category,
             # A retained review from an older input is display/history data,
             # not the optimistic-lock version of this input's review row.
@@ -129,7 +139,7 @@ def ai_reference_filters():
     """Current input and criteria determine whether a fulltext AI result is reusable."""
     ready = Q(current_binding__asset__status='ready', current_binding__asset__extraction_status='completed',
               current_binding__asset__extraction_truncated=False)
-    completed = Q(suggestion_status='completed')
+    completed = Q(suggestion_status='completed') | Q(suggestion_status='partial', ai_has_result=True)
     return {'ai_pending': ready & (~completed | Q(suggestion_status__isnull=True)),
             'ai_completed': completed}
 
@@ -154,7 +164,7 @@ def workspace_state(project, user):
     counts['finalized'] = sum(counts[key] for key in ('included', 'excluded', 'not_retrieved'))
     counts['remaining'] = counts['total'] - counts['finalized']
     # Classification includes AI suggestions; finalized/remaining above remain
-    # strictly human decisions for export and workflow completion.
+    # strictly human decisions for final export and workflow completion.
     review_counts = refs.aggregate(**{key: Count('pk', filter=Q(review_category=key))
         for key in ('unreviewed', 'included', 'excluded', 'pending', 'conflict', 'not_retrieved')})
     config = configuration(project, user)
@@ -169,7 +179,10 @@ def workspace_state(project, user):
     current_fingerprint = fingerprint(project)
     completed_export = current_final_export(project, current_fingerprint)
     export_busy = RescreenExport.objects.filter(project=project, status__in=('pending', 'running', 'cancelling')).exists()
-    return {'revision': corpus.revision if corpus else 0, 'counts': counts, 'review_counts': review_counts, 'configuration': config,
+    export_counts = {key: review_counts[key] for key in ('included', 'excluded', 'not_retrieved')}
+    export_counts.update(total=counts['total'], pending=sum(review_counts[key] for key in ('pending', 'conflict', 'unreviewed')))
+    return {'revision': corpus.revision if corpus else 0, 'counts': counts, 'review_counts': review_counts,
+        'export_counts': export_counts, 'configuration': config,
         'import_mode': corpus.import_mode if corpus else '',
         'qa_linked_count': project.qa_references.filter(source_rescreen_reference__isnull=False).count(),
         'fingerprint': current_fingerprint, 'export_completed_id': completed_export.pk if completed_export else None,

@@ -13,7 +13,9 @@
         <strong>{{ modelName(model.model_id) }}</strong><span
           class="rs-badge"
           :class="
-            model.decision === 'included'
+            model.status === 'failed'
+              ? 'danger'
+              : model.decision === 'included'
               ? 'success'
               : model.decision === 'excluded'
                 ? 'danger'
@@ -24,10 +26,13 @@
             ? decisionLabel(model.decision)
             : label(model.status)
         }}</span>
+        <span v-if="model.status === 'failed'" class="model-failure">
+          <i class="fas fa-exclamation-circle" aria-hidden="true"></i>
+          {{ failureReason(model) }}
+        </span>
       </summary>
       <div class="model-result-detail">
         <p v-if="model.reason" class="rs-wrap">{{ model.reason }}</p>
-        <p v-if="model.error" class="rs-warning">{{ model.error }}</p>
         <details v-if="compact && model.evidence?.length" class="evidence-disclosure">
           <summary>查看 AI 证据 <span>{{ model.evidence.length }} 条</span></summary>
           <div class="evidence-list">
@@ -95,6 +100,9 @@ const judgments = {
 }
 function evidence(model, id) {
   return model.evidence?.find((row) => row.id === id)
+}
+function failureReason(model) {
+  return model.error || model.error_message || '模型评价未完成，请续跑重试或联系管理员。'
 }
 function modelName(id) {
   return (
@@ -187,7 +195,9 @@ function modelName(id) {
   line-height: 1.5;
 }
 .rs-model-result { border-bottom: 1px solid #eef2f7; }
-.model-result-summary { display: flex; align-items: center; gap: 9px; padding: 10px 0; cursor: pointer; list-style: none; }
+.model-result-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 10px 0; cursor: pointer; list-style: none; }
+.model-failure { flex: 0 0 calc(100% - 19px); min-width: 0; margin-left: 19px; color: #b45309; font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.model-failure i { margin-right: 4px; }
 .model-result-summary::-webkit-details-marker { display: none; }
 .model-result-summary strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; color: #475569; }
 .model-result-summary .rs-badge { flex: none; }
