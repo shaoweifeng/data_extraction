@@ -88,13 +88,10 @@ def create_search(*, project, user, source, query, limit, provenance, strategy_s
     baseline = record_size({'source': source, 'query': query, 'strategy_snapshot': strategy_snapshot,
                             'provenance': provenance, 'limits_snapshot': limits,
                             'task_config': {'source': source, 'query': query, 'limits': limits}}) + 1024
-    stored = global_storage()
-    if stored + baseline > limits['global_storage_bytes']:
-        raise ResearchError('检索存储预算已满，请稍后重试或清理无用项目。', code='search_storage_limit', status=413)
     try:
         enforce_user_storage_quota(owner, baseline)
     except StorageQuotaExceeded as exc:
-        raise ResearchError(str(exc), code=exc.code, status=413) from exc
+        raise ResearchError('项目所属账户' + str(exc), code=exc.code, status=413) from exc
     if LiteratureSearch.objects.filter(created_by=user, created_at__gte=timezone.now()-timedelta(minutes=1)).count() >= 6:
         raise ResearchError('检索请求过于频繁，请稍后重试。', status=429)
     from core.workflow.services import task_launcher
@@ -181,12 +178,12 @@ def save_configuration(model, *, project, user, field, value):
     resource_lock('storage')
     owner = get_user_model().objects.select_for_update().get(pk=project.owner_id)
     incoming = record_size(value)+512
-    if incoming > 256*1024 or global_storage()+incoming > budget()['global_storage_bytes']:
-        raise ResearchError('检索配置或存储预算超过上限。', code='search_storage_limit', status=413)
+    if incoming > 256*1024:
+        raise ResearchError('单份检索配置内容超过 256KiB，请精简配置后重试。', code='search_configuration_too_large', status=413)
     try:
         enforce_user_storage_quota(owner, incoming)
     except StorageQuotaExceeded as exc:
-        raise ResearchError(str(exc), code=exc.code, status=413) from exc
+        raise ResearchError('项目所属账户' + str(exc), code=exc.code, status=413) from exc
     row = model.objects.create(project=project, created_by=user, storage_bytes=incoming, **{field: value})
     adjust_storage(incoming)
     return row
@@ -201,13 +198,10 @@ def persist_page(run, rows):
     limits = run.limits_snapshot or budget()
     metadata_growth = max(0, record_size(run.provenance)-record_size(current.provenance))
     incoming = sum(record_size(row) for row in rows) + metadata_growth
-    total = global_storage()
-    if current.storage_bytes + incoming > limits['run_storage_bytes'] or total + incoming > min(limits['global_storage_bytes'], budget()['global_storage_bytes']):
-        raise ResearchError('检索题录存储预算已达上限，已获取部分保留，请缩小范围。', code='search_storage_limit')
     try:
         enforce_user_storage_quota(owner, incoming)
     except StorageQuotaExceeded as exc:
-        raise ResearchError(str(exc), code=exc.code, status=413) from exc
+        raise ResearchError('项目所属账户' + str(exc) + ' 已获取的题录已保留。', code=exc.code, status=413) from exc
     LiteratureRecord.objects.bulk_create([LiteratureRecord(search=run, **row) for row in rows], batch_size=100)
     current.storage_bytes += incoming
     current.retrieved += len(rows)

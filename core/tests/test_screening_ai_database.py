@@ -334,6 +334,60 @@ class ScreeningAIDatabaseTests(TestCase):
             ).exists()
         )
 
+    def test_incomplete_runs_expose_only_processed_rows_for_review_and_notes(self):
+        run = self._prepare()
+        persist_result_batch(next_result_batch(run, 1), [{'decision': 'included'}])
+        self.client.force_login(self.user)
+        step = self.project.stages.get(stage_key='SCREEN_1').steps.get(step_key='review')
+        url = f'/api/review/runs/{run.pk}/references/{self.references[0].pk}/'
+        for status in (ScreeningRun.Status.RUNNING, ScreeningRun.Status.STOPPING,
+                       ScreeningRun.Status.CANCELLED, ScreeningRun.Status.FAILED):
+            with self.subTest(status=status):
+                ScreeningRun.objects.filter(pk=run.pk).update(status=status)
+                listing = self.client.get('/api/review/list/', {'project':self.project.pk,'step':step.pk})
+                self.assertEqual(listing.status_code, 200, listing.content)
+                self.assertEqual(listing.json()['screening_run_id'], run.pk)
+                self.assertEqual(listing.json()['total'], 1)
+                self.assertTrue(listing.json()['is_current'])
+                stats = self.client.get('/api/review/stats/', {'project':self.project.pk,'run':run.pk})
+                self.assertEqual(stats.json()['total'], 1)
+                self.assertEqual(self.client.get(url, {'project':self.project.pk}).status_code, 200)
+                saved = self.client.patch(url, data={'project':self.project.pk,'step':step.pk,
+                    'decision':'excluded','reason':'人群不符合'}, content_type='application/json')
+                self.assertEqual(saved.status_code, 200, saved.content)
+        missing = f'/api/review/runs/{run.pk}/references/{self.references[1].pk}/'
+        self.assertEqual(self.client.get(missing, {'project':self.project.pk}).status_code, 404)
+        denied = self.client.patch(missing, data={'project':self.project.pk,'step':step.pk,
+            'decision':'included'}, content_type='application/json')
+        self.assertEqual(denied.status_code, 404, denied.content)
+        note = self.client.post(url+'notes/', data={'project':self.project.pk,'step':step.pk,
+            'content':'暂停后仍可备注'}, content_type='application/json')
+        self.assertEqual(note.status_code, 200, note.content)
+        completed = self.client.post('/api/review/complete/', data={'project':self.project.pk,
+            'step':step.pk,'screening_run':run.pk}, content_type='application/json')
+        self.assertEqual(completed.status_code, 409, completed.content)
+        self.assertEqual(completed.json()['error']['code'], 'screening_run_incomplete')
+
+    def test_failed_processed_rows_remain_reviewable_but_new_run_makes_history_read_only(self):
+        from core.screening.services.review_query import review_result_queryset
+        run = self._prepare()
+        persist_result_batch(next_result_batch(run, 1), [{'error':'provider unavailable'}])
+        self.assertEqual(review_result_queryset(self.project.pk).count(), 1)
+        self.client.force_login(self.user)
+        step = self.project.stages.get(stage_key='SCREEN_1').steps.get(step_key='review')
+        new_task = Task.objects.create(project=self.project, task_type='ai_screen', status='running',created_by=self.user)
+        newer = ScreeningRun.objects.create(project=self.project, corpus=self.corpus, corpus_revision=1,
+            task=new_task, status=ScreeningRun.Status.RUNNING, criteria_snapshot=[])
+        latest = review_result_queryset(self.project.pk)
+        self.assertEqual(latest._screening_run.pk, newer.pk)
+        self.assertEqual(latest.count(), 0)
+        historical = review_result_queryset(self.project.pk, run_id=run.pk)
+        self.assertEqual(historical.count(), 1)
+        self.assertFalse(historical._screening_is_current)
+        url=f'/api/review/runs/{run.pk}/references/{self.references[0].pk}/'
+        denied=self.client.patch(url,data={'project':self.project.pk,'step':step.pk,'decision':'included'},content_type='application/json')
+        self.assertEqual(denied.status_code,409,denied.content)
+
     def test_review_list_is_lightweight_and_detail_is_loaded_by_reference(self):
         run = self._completed_run_for_review()
         self.client.force_login(self.user)

@@ -14,9 +14,9 @@ from django.db.models import (
 )
 
 from core.models import ManualReview
-from core.screening.models import ScreeningRun
+from core.screening.models import ScreeningRun, ScreeningResult
 from core.screening.services.screening_run_service import (
-    latest_completed_screening_run,
+    current_screening_run,
     screening_run_is_current,
 )
 
@@ -25,18 +25,22 @@ AI_CONFLICT = Q(consensus='conflict')
 AI_INCLUDED = Q(decision='included')
 AI_EXCLUDED = Q(decision='excluded')
 AI_DECISIVE = Q(decision__in=('included', 'excluded'))
+REVIEW_RESULT_STATUSES = (ScreeningResult.Status.COMPLETED, ScreeningResult.Status.FAILED)
 
 
 def review_result_queryset(project_id, run_id=None):
-    """Return current run results annotated with their human decision."""
+    """Review published per-reference results, including paused/incomplete runs."""
     if run_id is not None:
         run = ScreeningRun.objects.select_related('corpus', 'dedup_run').filter(
             pk=run_id,
             project_id=project_id,
-            status=ScreeningRun.Status.COMPLETED,
         ).first()
     else:
-        run = latest_completed_screening_run(project_id)
+        run = current_screening_run(project_id)
+        if run is None:
+            run = ScreeningRun.objects.select_related('corpus', 'dedup_run').filter(
+                project_id=project_id, results__status__in=REVIEW_RESULT_STATUSES,
+            ).order_by('-created_at', '-pk').first()
     if run is None:
         return None
 
@@ -45,7 +49,7 @@ def review_result_queryset(project_id, run_id=None):
         screening_run=run,
         reference_id=OuterRef('reference_id'),
     )
-    queryset = run.results.select_related('reference').annotate(
+    queryset = run.results.filter(status__in=REVIEW_RESULT_STATUSES).select_related('reference').annotate(
         has_human_review=Exists(reviews),
         human_decision=Subquery(reviews.values('decision')[:1]),
         human_is_override=Subquery(

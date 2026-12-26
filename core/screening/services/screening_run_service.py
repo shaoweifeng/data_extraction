@@ -457,7 +457,7 @@ def screening_run_is_current(run: ScreeningRun) -> bool:
     corpus = run.corpus
     current_dedup_id = getattr(_current_dedup_run(corpus), 'id', None)
     return (
-        run.status == ScreeningRun.Status.COMPLETED
-        and run.corpus_revision == corpus.revision
+        run.corpus_revision == corpus.revision
         and run.dedup_run_id == current_dedup_id
+        and getattr(current_screening_run(run.project_id), 'pk', None) == run.pk
     )

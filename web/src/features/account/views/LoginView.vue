@@ -11,7 +11,7 @@
         <div class="login-logo">
           <i class="fas fa-flask"></i>
         </div>
-        <h1 class="login-title">科研数据提取平台</h1>
+        <h1 class="login-title">MetaFlow 循证研究AI工作平台</h1>
         <p class="login-subtitle">高效完成文献筛选与数据提取全流程</p>
       </div>
 
@@ -161,7 +161,7 @@
       </form>
 
       <p class="login-footer">
-        科研数据提取平台 &copy; {{ new Date().getFullYear() }}
+        MetaFlow 循证研究AI工作平台 &copy; {{ new Date().getFullYear() }}
       </p>
     </div>
   </div>

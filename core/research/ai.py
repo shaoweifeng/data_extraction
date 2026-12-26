@@ -29,7 +29,7 @@ from core.services.storage_quota_service import enforce_user_storage_quota, Stor
 from .errors import ResearchError
 from .limits import budget
 from .models import ResearchAICall
-from .runtime import resource_lock, finish_task, throttle, global_storage, adjust_storage, report_recovery
+from .runtime import resource_lock, finish_task, throttle, adjust_storage, report_recovery
 
 _context = ContextVar('search_ai_call', default=None)
 
@@ -181,13 +181,10 @@ def execute_ai(*, user, project, action, payload, request_key=None, operation_sn
         owner = get_user_model().objects.select_for_update().get(pk=project.owner_id)
         from core.models import Project
         Project.objects.select_for_update().get(pk=project.pk)
-        stored = global_storage()
-        if stored + 1024*1024 > budget()['global_storage_bytes']:
-            raise ResearchError('检索存储预算已满，请清理无用项目后重试。', code='search_storage_limit', status=413)
         try:
             enforce_user_storage_quota(owner, 1024*1024)
         except StorageQuotaExceeded as exc:
-            raise ResearchError(str(exc), code=exc.code, status=413) from exc
+            raise ResearchError('项目所属账户' + str(exc), code=exc.code, status=413) from exc
         version, rates = _rates()
         snapshot = {**(operation_snapshot or {}), 'payload': payload}
         if len(json.dumps(snapshot, ensure_ascii=False).encode()) > 256*1024:

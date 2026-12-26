@@ -23,12 +23,10 @@ BILLING_RESERVATION_ENABLED=true
 | `LITERATURE_SEARCH_GLOBAL_PENDING` | 50 | 全局活动轮数上限，包含排队和运行 |
 | `LITERATURE_SEARCH_USER_PENDING` | 2 | 单用户活动轮数上限，包含排队和运行 |
 | `LITERATURE_SEARCH_RUN_SECONDS` | 3600 | 每轮最长运行秒数 |
-| `LITERATURE_SEARCH_RUN_STORAGE_MB` | 128 | 每轮逻辑存储预算，MiB |
-| `LITERATURE_SEARCH_GLOBAL_STORAGE_MB` | 4096 | 所有检索/策略/提示词/AI 记录的逻辑存储预算，MiB |
 | `LITERATURE_SEARCH_RETENTION_DAYS` | 30 | 未关联初筛的已结束检索及 AI 原文/结果缓存保留天数 |
 | `LITERATURE_SEARCH_AI_MODEL_ID` | deepseek-v4-flash | API 未指定模型时的默认模型；页面可选择其他已配置模型 |
 
-这些参数可以省略，不是新增的强制环境变量。增加系统预算不会提高用户套餐配额。索引、事务日志、备份和 MySQL 的物理磁盘占用不包含在逻辑存储计数中。
+这些参数可以省略，不是新增的强制环境变量。检索题录、策略、提示词与 AI 调用内容统一计入项目所有者的套餐存储配额；同一账户多个项目共用额度，其他账户的存量不阻断该账户检索。旧的 `LITERATURE_SEARCH_RUN_STORAGE_MB`、`LITERATURE_SEARCH_GLOBAL_STORAGE_MB` 环境变量及历史任务快照中的对应限制均不再生效，可在后续维护时删除。全平台逻辑字节计数仍保留用于核对，不再作为业务准入条件。索引、事务日志、备份和 MySQL 的物理磁盘占用不包含在逻辑存储计数中。
 
 固定保护包括：排队 900 秒、心跳 120 秒；单响应 8 MiB、每轮累计网络 256 MiB/2000 次请求；按来源主机跨 Worker 每 400ms 最多一次请求。AI 每用户每分钟 6 次、同时在途 2 次，并继续受现有用户/全局 AI 槽位约束；模型子进程最长 45 秒，槽位租约 105 秒，输入最多 48000 UTF-8 字节、输出最多 4096 tokens。输入或输出限制触发时明确失败，不截断后假报成功。
 

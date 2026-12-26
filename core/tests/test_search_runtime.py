@@ -99,6 +99,24 @@ class SearchAIBillingTests(TestCase):
         self.assertEqual(Task.objects.get(task_type='search_ai').status, 'completed')
         self.assertEqual(self.post(payload={**self.payload, 'definition': 'changed'}).status_code, 409)
 
+    def test_ai_admission_uses_owners_quota_not_other_users_storage(self):
+        from core.research.models import SearchResourceLock
+        other = get_user_model().objects.create_user('other-search-storage')
+        p = Project.objects.create(name='Other account storage',owner=other)
+        LiteratureSearch.objects.create(project=p,source='pubmed',query='old',status='completed',storage_bytes=5*1024**3)
+        SearchResourceLock.objects.update_or_create(key='storage',defaults={'used_bytes':5*1024**3})
+        self.assertEqual(self.post().status_code,200)
+        self.assertEqual(self.invoke.call_count,1)
+
+    def test_ai_admission_explains_owner_quota_and_does_not_call_provider(self):
+        self.user.profile.quota_storage_mb_override=0
+        self.user.profile.save(update_fields=['quota_storage_mb_override'])
+        response=self.post()
+        self.assertEqual(response.status_code,413,response.data)
+        self.assertIn('项目所属账户',str(response.data))
+        self.invoke.assert_not_called()
+        self.assertFalse(ResearchAICall.objects.exists())
+
     def test_researcher_is_charged_while_admin_is_not(self):
         self.user.profile.role = 'researcher'; self.user.profile.save(update_fields=['role'])
         before = self.balance()
@@ -308,18 +326,58 @@ class SearchRuntimeTests(TestCase):
         with self.assertRaises(ResearchError): persist_page(run, [europe_pmc_record(EUROPE_RECORD)])
         self.assertFalse(LiteratureRecord.objects.exists())
 
-    def test_budget_limits_and_plan_storage_quota_are_enforced(self):
+    def test_plan_storage_quota_rejects_page_without_losing_saved_records(self):
         run, _ = claim_search(self.create().pk)
-        run.total = 1
+        run.total = 2
         data = europe_pmc_record(EUROPE_RECORD)
-        run.limits_snapshot['run_storage_bytes'] = 1
-        with self.assertRaises(ResearchError) as caught: persist_page(run, [data])
-        self.assertEqual(caught.exception.code, 'search_storage_limit')
-        run.limits_snapshot = budget()
+        persist_page(run, [data])
         self.user.profile.quota_storage_mb_override = 0; self.user.profile.save(update_fields=['quota_storage_mb_override'])
-        with self.assertRaises(ResearchError) as caught: persist_page(run, [data])
+        second = copy.deepcopy(data); second['identifier'] = 'second'
+        with self.assertRaises(ResearchError) as caught: persist_page(run, [second])
         self.assertEqual(caught.exception.code, 'storage_quota_exceeded')
-        self.assertFalse(LiteratureRecord.objects.exists())
+        self.assertIn('项目所属账户', str(caught.exception))
+        self.assertIn('已获取的题录已保留', str(caught.exception))
+        self.assertEqual(LiteratureRecord.objects.count(), 1)
+        run.refresh_from_db(); self.assertEqual(run.retrieved, 1)
+
+    @override_settings(LITERATURE_SEARCH_GLOBAL_STORAGE_MB=1, LITERATURE_SEARCH_RUN_STORAGE_MB=1)
+    def test_other_users_and_legacy_snapshot_budgets_do_not_block_account_quota(self):
+        from core.research.models import SearchResourceLock
+        other = get_user_model().objects.create_user('large-search-owner')
+        project = Project.objects.create(name='Large unrelated search', owner=other)
+        LiteratureSearch.objects.create(project=project, source='pubmed', query='old search',
+            status='completed', storage_bytes=5*1024**3)
+        SearchResourceLock.objects.update_or_create(key='storage', defaults={'used_bytes':5*1024**3})
+        self.user.profile.quota_storage_mb_override = 512
+        self.user.profile.save(update_fields=['quota_storage_mb_override'])
+        run, _ = claim_search(self.create().pk)
+        # Queued jobs created before this change retain both obsolete limits.
+        run.limits_snapshot.update(run_storage_bytes=128*1024**2, global_storage_bytes=4*1024**3)
+        run.storage_bytes = 129*1024**2
+        run.save(update_fields=['limits_snapshot', 'storage_bytes'])
+        run.total = 1
+        persist_page(run, [europe_pmc_record(EUROPE_RECORD)])
+        run.refresh_from_db()
+        self.assertEqual(run.retrieved, 1)
+        self.assertGreater(run.storage_bytes, 128*1024**2)
+        self.assertNotIn('global_storage_bytes', budget())
+        self.assertNotIn('run_storage_bytes', budget())
+        from core.research.models import SearchStrategy
+        from core.research.runtime import save_configuration
+        config = save_configuration(SearchStrategy, project=self.project, user=self.user,
+                                    field='snapshot', value={'query':'within owner quota'})
+        self.assertTrue(config.pk)
+
+    def test_storage_quota_uses_project_owner_and_shared_projects_cannot_bypass_it(self):
+        owner = get_user_model().objects.create_user('project-storage-owner')
+        owner.profile.quota_storage_mb_override = 0
+        owner.profile.save(update_fields=['quota_storage_mb_override'])
+        other_project = Project.objects.create(name='Shared project', owner=owner)
+        with self.assertRaises(ResearchError) as caught:
+            self.create(other_project)
+        self.assertEqual(caught.exception.code, 'storage_quota_exceeded')
+        self.assertFalse(LiteratureSearch.objects.exists())
+        self.assertFalse(Task.objects.exists())
 
     def test_progress_storage_recovery_and_expiration_preserve_linked_imports(self):
         run, _ = claim_search(self.create().pk)

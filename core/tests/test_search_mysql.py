@@ -77,8 +77,9 @@ class SearchMySQLConcurrencyTests(TransactionTestCase):
         self.assertIn(('search_queue_full', 429), outcomes)
         self.assertEqual(LiteratureSearch.objects.count(), 1)
 
-    @override_settings(LITERATURE_SEARCH_GLOBAL_STORAGE_MB=1)
-    def test_simultaneous_page_commits_cannot_exceed_global_storage(self):
+    def test_simultaneous_page_commits_cannot_exceed_owner_storage_quota(self):
+        self.user.profile.quota_storage_mb_override = 1
+        self.user.profile.save(update_fields=['quota_storage_mb_override'])
         runs = [create_search(project=p, user=self.user, source='pubmed', query='asthma', limit=0,
                 provenance={}, strategy_snapshot={}) for p in self.projects]
         runs = [claim_search(row.pk)[0] for row in runs]
@@ -92,6 +93,7 @@ class SearchMySQLConcurrencyTests(TransactionTestCase):
             return row.pk
         outcomes = self.race(list(by_project), append)
         self.assertEqual(sum(isinstance(result, int) for result in outcomes), 1)
+        self.assertIn(('storage_quota_exceeded', 413), outcomes)
         self.assertEqual(LiteratureRecord.objects.count(), 1)
         self.assertLessEqual(SearchResourceLock.objects.get(pk='storage').used_bytes, 1024*1024)
 

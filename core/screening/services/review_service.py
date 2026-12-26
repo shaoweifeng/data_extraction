@@ -7,6 +7,7 @@ from django.db import transaction
 from core.models import ActivityLog, ManualReview
 from core.screening.models import ScreeningResult, ScreeningRun
 from core.screening.services.screening_run_service import screening_run_is_current
+from core.screening.services.review_query import REVIEW_RESULT_STATUSES
 
 
 class ReviewRunError(RuntimeError):
@@ -20,7 +21,6 @@ def _run_result(project_id, run_id, reference_id, *, lock=False, require_current
     run = ScreeningRun.objects.select_related('corpus', 'dedup_run').filter(
         pk=run_id,
         project_id=project_id,
-        status=ScreeningRun.Status.COMPLETED,
     ).first()
     if run is None:
         raise ReviewRunError('review_result_not_found', '未找到该文献的初筛结果。')
@@ -29,6 +29,7 @@ def _run_result(project_id, run_id, reference_id, *, lock=False, require_current
     queryset = ScreeningResult.objects.filter(
         screening_run=run,
         reference_id=reference_id,
+        status__in=REVIEW_RESULT_STATUSES,
     ).select_related('reference')
     if lock:
         queryset = queryset.select_for_update()

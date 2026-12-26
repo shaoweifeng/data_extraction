@@ -17,6 +17,7 @@ from core.screening.api.serializers import (
 )
 from core.screening.models import ScreeningResult, ScreeningRun
 from core.screening.services.review_query import (
+    REVIEW_RESULT_STATUSES,
     aggregate_review_stats,
     final_decision_filter,
     review_result_queryset,
@@ -156,7 +157,7 @@ def review_reference_item(request, run_id, reference_id):
         'screening_run__corpus', 'screening_run__dedup_run', 'reference',
     ).filter(
         screening_run_id=run_id, screening_run__project_id=project_id,
-        screening_run__status=ScreeningRun.Status.COMPLETED,
+        status__in=REVIEW_RESULT_STATUSES,
         reference_id=reference_id,
     ).first()
     if result is None:
@@ -274,10 +275,14 @@ def review_complete(request):
         return JsonResponse({'error': '无权访问该项目或未找到 review 步骤'}, status=404)
     run = ScreeningRun.objects.select_related('corpus', 'dedup_run').filter(
         pk=data['screening_run'], project_id=data['project'],
-        status=ScreeningRun.Status.COMPLETED,
     ).first()
     if run is None:
         return JsonResponse({'error': '未找到指定的 AI 初筛运行'}, status=404)
+    if run.status != ScreeningRun.Status.COMPLETED:
+        return JsonResponse({'error': {
+            'code': 'screening_run_incomplete',
+            'message': '本轮 AI 初筛尚未完成；可审阅已生成的结果，但不能标记整步完成。',
+        }}, status=409)
     if not screening_run_is_current(run):
         return JsonResponse({'error': {
             'code': 'screening_run_stale',
