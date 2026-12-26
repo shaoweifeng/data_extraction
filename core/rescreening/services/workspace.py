@@ -203,7 +203,8 @@ def workspace_state(project, user):
         'capabilities': {'diagnostics': ProjectAccessPolicy.can_view_research_diagnostics(user),
                          'prompt': ProjectAccessPolicy.can_configure_screening_prompt(user),
                          'max_lookup': settings.FULLTEXT_LOOKUP_MAX_REFERENCES,
-                         'max_run': settings.RESCREEN_MAX_RUN_REFERENCES}}
+                         'max_run': settings.RESCREEN_MAX_RUN_REFERENCES,
+                         'max_export_bytes': settings.RESCREEN_EXPORT_MAX_BYTES}}
 
 
 def save_review(*, project, user, reference_id, input_version, expected_version, criteria_revision_id,

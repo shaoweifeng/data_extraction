@@ -48,6 +48,26 @@ def current_final_export(project, current_fingerprint=None):
         fingerprint=current_fingerprint or fingerprint(project)).exclude(format__in=('pdf', 'metadata')).order_by('-pk').first()
 
 
+def pdf_export_preflight(project, scope='all', *, offset=0, limit=None):
+    """Use the same effective decisions and uncompressed PDF sizes as creation."""
+    if scope not in ('all', 'pending', *FINAL):
+        raise RescreenError('invalid_export', '无效的导出范围。')
+    refs = reference_query(project)
+    if scope == 'pending':
+        refs = refs.filter(review_category__in=('pending', 'conflict', 'unreviewed'))
+    elif scope != 'all':
+        refs = refs.filter(review_category=scope)
+    from django.db.models import Case, When, F, Value, BigIntegerField
+    refs = refs.order_by('pk').annotate(pdf_size=Case(
+        When(current_binding__asset__status='ready', then=F('current_binding__asset__size_bytes')),
+        default=Value(0), output_field=BigIntegerField())).values('pk', 'pdf_size')
+    refs = refs[offset:offset+limit] if limit is not None else refs[offset:]
+    data = refs.aggregate(total_count=Count('pk'), pdf_bytes=Sum('pdf_size'))
+    data['pdf_bytes'] = data['pdf_bytes'] or 0
+    return {**data, 'limit_bytes': settings.RESCREEN_EXPORT_MAX_BYTES,
+            'exceeds_limit': data['pdf_bytes'] > settings.RESCREEN_EXPORT_MAX_BYTES}
+
+
 def snapshot_rows(project, scope='all', *, offset=0, limit=None, include_ai=True):
     """Batch joins of cold metadata/model results, never N+1 or a whole-corpus list."""
     queryset = reference_query(project)

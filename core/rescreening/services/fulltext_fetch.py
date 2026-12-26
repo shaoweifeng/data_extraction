@@ -8,7 +8,7 @@ from django.utils import timezone
 from core.fulltext.discovery import article_links, identifiers
 from core.fulltext.errors import FulltextError
 from core.fulltext.matching import local_candidates, match_asset
-from core.fulltext.network import NetworkBudget, fetch_to
+from core.fulltext.network import NetworkBudget, SharedNetworkBudget, fetch_to
 from core.fulltext.resolvers import europe_pmc, unpaywall, semantic_scholar, crossref
 from core.fulltext.services import create_assets
 from core.fulltext.processing import process_asset
@@ -139,10 +139,12 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
         job.status = 'running'
         job.save(update_fields=['status', 'updated_at'])
     snapshot = job.settings_snapshot
+    shared = None
 
     def checkpoint(budget):
         FulltextLookupJob.objects.filter(pk=job.pk, task_id=job.task_id).update(
-            request_count=budget.requests, received_bytes=budget.received, updated_at=timezone.now())
+            request_count=max(budget.requests, shared.requests if shared else 0),
+            received_bytes=max(budget.received, shared.received if shared else 0), updated_at=timezone.now())
         if _stopped(job) or (check_stop and check_stop()):
             raise FulltextError('lookup_cancelled', '全文查找任务已停止。', status=409)
 
@@ -170,8 +172,13 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
             from core.storage_layout import scratch_directory
             stop_event = Event()
             executor = ThreadPoolExecutor(max_workers=snapshot.get('workers', 3), thread_name_prefix='fulltext-v12')
-            per_record = dict(snapshot, max_requests=max(1,snapshot['max_requests']//max(1,total)),
-                max_bytes=max(1,snapshot['max_bytes']//max(1,total)),
+            record_requests = snapshot.get('record_max_requests', snapshot['max_requests'])
+            # Upgrade old queued snapshots too, without modifying persisted jobs.
+            budget.max_requests = record_requests * total
+            shared = SharedNetworkBudget(budget.max_requests, snapshot['max_bytes'])
+            budget.shared = shared
+            per_record = dict(snapshot, max_requests=record_requests,
+                max_bytes=snapshot['max_bytes'], _shared_budget=shared,
                 max_file_bytes=settings.QA_FULLTEXT_MAX_FILE_BYTES)
             from queue import Queue
             started = Queue()
@@ -219,8 +226,9 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
             # Reserve at least one metadata attempt per remaining document.
             remaining_items = total - job.processed_count - 1
             available = snapshot['max_requests'] - budget.requests
-            budget.max_requests = min(snapshot['max_requests'],
-                                      budget.requests + max(1, available - remaining_items))
+            if shared is None:
+                budget.max_requests = min(snapshot['max_requests'],
+                                          budget.requests + max(1, available - remaining_items))
             candidates = []
             try:
                 if job.mode == 'download':
@@ -320,7 +328,8 @@ def process_lookup(job_id, *, expected_task_id=None, check_stop=None, progress=N
                     except Exception:
                         pass
             FulltextLookupJob.objects.filter(pk=job.pk,task_id=job.task_id).update(
-                request_count=budget.requests,received_bytes=budget.received)
+                request_count=max(budget.requests, shared.requests if shared else 0),
+                received_bytes=max(budget.received, shared.received if shared else 0))
         if snapshot.get('engine') == 'v12':
             from shutil import rmtree
             from core.storage_layout import scratch_directory

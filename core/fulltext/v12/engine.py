@@ -56,6 +56,7 @@ class Search(Arm):
         self.budget = NetworkBudget(snapshot['max_requests'],snapshot['max_bytes'],
             min(snapshot['timeout'],8),min(snapshot['total_seconds'],20),snapshot['max_redirects'],
             checkpoint=lambda _: self.check())
+        self.budget.shared = snapshot.get('_shared_budget')
 
     def check(self):
         if self.stop.is_set():

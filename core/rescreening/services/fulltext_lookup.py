@@ -86,6 +86,7 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
         if mode in ('online', 'download') and budget <= 0:
             raise FulltextError('daily_download_limit', '今日全文网络下载预算已用完。', status=429)
         corpus = RescreenCorpus.objects.get(project=project)
+        v12 = mode == 'online' and settings.FULLTEXT_LOOKUP_ENGINE == 'v12' and not settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE
         job = FulltextLookupJob.objects.create(project=project, created_by=user, mode=mode,
             idempotency_key=idempotency_key, request_hash=request_hash, input_revision=corpus.revision,
             settings_snapshot={'engine': settings.FULLTEXT_LOOKUP_ENGINE if not settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE else 'legacy',
@@ -93,7 +94,8 @@ def start_lookup(*, project, user, ids, mode, idempotency_key, download=False, a
                 'v12_record_seconds': settings.FULLTEXT_LOOKUP_RECORD_SECONDS,
                 'sources': ['openalex','pmc_cloud','crossref','europe_pmc','unpaywall','publisher'] if settings.FULLTEXT_LOOKUP_ENGINE=='v12' and not settings.FULLTEXT_REQUIRE_DOWNLOAD_LICENSE else list(LOOKUP_SOURCES),
                 **({'origin_candidate_id': candidate.pk} if candidate else {}),
-                'max_requests': settings.FULLTEXT_LOOKUP_MAX_REQUESTS,
+                'max_requests': settings.FULLTEXT_LOOKUP_MAX_REQUESTS * len(refs) if v12 else settings.FULLTEXT_LOOKUP_MAX_REQUESTS,
+                **({'record_max_requests': settings.FULLTEXT_LOOKUP_MAX_REQUESTS} if v12 else {}),
                 'max_bytes': max(0, budget), 'timeout': settings.FULLTEXT_LOOKUP_TIMEOUT,
                 'total_seconds': settings.FULLTEXT_LOOKUP_DOWNLOAD_SECONDS,
                 'max_redirects': settings.FULLTEXT_LOOKUP_MAX_REDIRECTS,

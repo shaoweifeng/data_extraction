@@ -9,6 +9,7 @@ from .api import qa_views
 urlpatterns = [
     path('qa-handoff/', qa_views.handoff),
     path('exports/', exports.exports),
+    path('exports/preflight/', exports.preflight),
     path('exports/skip/', exports.skip),
     path('exports/<int:export_id>/cancel/', exports.cancel),
     path('exports/<int:export_id>/purge/', exports.purge),

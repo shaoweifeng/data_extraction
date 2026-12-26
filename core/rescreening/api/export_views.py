@@ -42,6 +42,16 @@ def exports(request):
         request, lambda row: payload(row, current))})
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@boundary
+def preflight(request):
+    data = service.pdf_export_preflight(project_for(request), request.query_params.get('scope', 'all'),
+        offset=integer(request.query_params.get('offset', 0), 'offset', minimum=0, maximum=100000),
+        limit=integer(request.query_params['limit'], 'limit', maximum=100000) if request.query_params.get('limit') is not None else None)
+    return Response({'ok': True, 'data': data})
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 @boundary

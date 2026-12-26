@@ -731,6 +731,48 @@ describe('rescreen component visibility and layout contracts', () => {
     expect(html).toContain('994')
     expect(html).not.toContain('download=')
   })
+  it('checks PDF sizes before generating and blocks an oversized range', async () => {
+    const ws=workspace()
+    ws.api.exportPreflight=vi.fn().mockResolvedValue({pdf_bytes:600*1024**2,limit_bytes:512*1024**2,exceeds_limit:true})
+    ws.api.startExport=vi.fn()
+    let bindings
+    const component={...RescreenExport,setup(props,context){bindings=RescreenExport.setup(props,context);return bindings}}
+    await render(component,ws)
+    bindings.format.value='pdf'
+    expect(await bindings.checkExportSize()).toBe(false)
+    expect(bindings.sizeExceeded.value).toBe(true)
+    expect(bindings.exportDisabled.value).toBe(true)
+    await bindings.generate()
+    expect(ws.api.startExport).not.toHaveBeenCalled()
+    bindings.batched.value=true;bindings.first.value=11;bindings.size.value=10
+    ws.api.exportPreflight.mockResolvedValue({pdf_bytes:100*1024**2,limit_bytes:512*1024**2,exceeds_limit:false})
+    expect(await bindings.checkExportSize()).toBe(true)
+    expect(ws.api.exportPreflight).toHaveBeenLastCalledWith(ws.state.projectId,{scope:'all',offset:10,limit:10})
+    expect(bindings.sizeExceeded.value).toBe(false)
+  })
+  it('shows export limit errors in the export panel and failed history row', async () => {
+    const ws=workspace()
+    ws.state.exports={...emptyPage(),total:1,items:[{id:1,format:'pdf',scope:'all',mode:'draft',status:'failed',error_code:'export_too_large'}]}
+    const component={...RescreenExport,setup(props,context){const b=RescreenExport.setup(props,context);b.format.value='pdf';b.sizeCheck.value={pdf_bytes:600*1024**2,exceeds_limit:true};return b}}
+    const html=await render(component,ws)
+    expect(html).toContain('当前范围 PDF 超过 512MiB 上限')
+    expect(html).toContain('超过 512MiB，请分批导出')
+    expect(html).toContain('role="alert"')
+  })
+  it('ignores a late size response after the export range changes', async () => {
+    const ws=workspace()
+    let resolve
+    ws.api.exportPreflight=vi.fn(()=>new Promise(done=>{resolve=done}))
+    let b
+    const component={...RescreenExport,setup(props,context){b=RescreenExport.setup(props,context);return b}}
+    await render(component,ws)
+    b.format.value='pdf'
+    const pending=b.checkExportSize()
+    b.scope.value='included'
+    resolve({pdf_bytes:600*1024**2,exceeds_limit:true})
+    expect(await pending).toBe(false)
+    expect(b.sizeCheck.value).toBeNull()
+  })
   it('uses combined AI and human export counts and permits AI-only draft exports', async () => {
     const ws = workspace()
     ws.state.info.export_counts = { total: 1000, included: 24, excluded: 35, pending: 941, not_retrieved: 0 }

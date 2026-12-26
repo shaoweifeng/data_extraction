@@ -73,6 +73,12 @@
         <i class="fas fa-file-export" />{{ ws.state.info.export_busy ? '正在生成…' : '生成文件' }}
       </button>
     </div>
+    <p class="export-size-hint">
+      单次导出上限 {{ sizeLabel(exportLimit) }}，超限请分批导出。
+      <span v-if="format === 'pdf' && sizeChecking">正在核算 PDF 大小…</span>
+      <span v-else-if="format === 'pdf' && sizeCheck">当前范围 PDF 合计 {{ sizeLabel(sizeCheck.pdf_bytes) }}。</span>
+    </p>
+    <p v-if="sizeExceeded || exportIssue" class="export-size-error" role="alert">{{ sizeExceeded ? `当前范围 PDF 超过 ${sizeLabel(exportLimit)} 上限，请减少篇数或勾选分批导出。` : exportIssue }}</p>
     <div class="export-batch">
       <label class="rs-checkbox"><input
         v-model="batched"
@@ -131,6 +137,9 @@
                   :class="['record-status', row.status]"
                   :title="row.error_code ? errorLabels[row.error_code] || '文件生成失败，请重试' : ''"
                 >{{ statusLabels[row.status] || row.status }}</span><span
+                  v-if="row.status === 'failed' && row.error_code === 'export_too_large'"
+                  class="export-size-error record-size-error"
+                >超过 {{ sizeLabel(exportLimit) }}，请分批导出</span><span
                   v-if="row.format !== 'skip'"
                   class="record-count"
                 >{{ row.processed_count }} / {{ row.total_count }}</span><progress
@@ -211,9 +220,12 @@ import RescreenPagination from './RescreenPagination.vue'
 import { emptyPage } from '../state'
 const ws = inject('rescreen')
 const counts = computed(() => ws.state.info.counts)
+const exportLimit = computed(() => ws.state.info.capabilities?.max_export_bytes || 512 * 1024 * 1024)
+const sizeCheck = ref(null), sizeChecking = ref(false), exportIssue = ref('')
+const sizeExceeded = computed(() => format.value === 'pdf' && !!sizeCheck.value?.exceeds_limit)
 const exportCounts = computed(() => ws.state.info.export_counts || ws.state.info.review_counts || counts.value)
 const blocked = computed(() => ws.state.working || ws.state.info.busy)
-const exportDisabled = computed(() => blocked.value || ws.state.info.export_busy || (mode.value === 'final' && !!counts.value.remaining))
+const exportDisabled = computed(() => blocked.value || ws.state.info.export_busy || sizeChecking.value || sizeExceeded.value || (mode.value === 'final' && !!counts.value.remaining))
 const invalidBatch = computed(() => batched.value && (!Number.isInteger(first.value) || first.value < 1 || !Number.isInteger(size.value) || size.value < 1 || size.value > 100000))
 const exportPage = computed(() => ws.state.exports || emptyPage())
 const scope = ref('all'),
@@ -222,6 +234,39 @@ const scope = ref('all'),
 const batched = ref(false),
   first = ref(1),
   size = ref(100)
+const sizeParams = computed(() => ({ scope: scope.value, ...(batched.value ? { offset: first.value - 1, limit: size.value } : {}) }))
+const sizeSignature = computed(() => JSON.stringify([ws.state.projectId, format.value, sizeParams.value, ws.state.info.fingerprint]))
+let sizeEpoch = 0, checkedSignature = ''
+function sizeLabel(bytes) { return `${(Number(bytes || 0) / 1048576).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}MiB` }
+async function checkExportSize() {
+  const epoch = ++sizeEpoch, signature = sizeSignature.value
+  sizeCheck.value = null
+  exportIssue.value = ''
+  if (format.value !== 'pdf' || invalidBatch.value || !ws.api.exportPreflight) { sizeChecking.value = false; return true }
+  sizeChecking.value = true
+  try {
+    const result = await ws.api.exportPreflight(ws.state.projectId, sizeParams.value)
+    if (epoch !== sizeEpoch || signature !== sizeSignature.value) return false
+    sizeCheck.value = result
+    checkedSignature = signature
+    return !result.exceeds_limit
+  } catch {
+    if (epoch === sizeEpoch) exportIssue.value = '暂时无法核算 PDF 大小，请稍后重试。'
+    return false
+  } finally {
+    if (epoch === sizeEpoch) sizeChecking.value = false
+  }
+}
+onMounted(() => watch(sizeSignature, (_value, _old, onCleanup) => {
+  sizeEpoch++
+  sizeCheck.value = null
+  sizeChecking.value = false
+  exportIssue.value = ''
+  if (format.value !== 'pdf' || invalidBatch.value || !ws.api.exportPreflight) return
+  sizeChecking.value = true
+  const timer = setTimeout(checkExportSize, 250)
+  onCleanup(() => { clearTimeout(timer); sizeEpoch++ })
+}, { immediate: true }))
 const scopeLabels = {
   all: '所有文献',
   included: '纳入文献',
@@ -260,6 +305,8 @@ function downloadUrl(row) {
 }
 async function generate() {
   if (exportDisabled.value || invalidBatch.value) return
+  if (format.value === 'pdf' && checkedSignature !== sizeSignature.value && !await checkExportSize()) return
+  exportIssue.value = ''
   const payload = {
     format: format.value,
     scope: scope.value,
@@ -267,13 +314,14 @@ async function generate() {
     fingerprint: ws.state.info.fingerprint,
     ...(batched.value ? { offset: first.value - 1, limit: size.value } : {}),
   }
-  await ws.action(
+  const result = await ws.action(
     () =>
       ws.keyed('export', payload, (key) =>
         ws.api.startExport(ws.state.projectId, payload, key),
       ),
     '导出任务已创建，完成后可在生成记录中下载。',
   )
+  if (!result && ws.state.error) exportIssue.value = ws.state.error
 }
 async function purge(row) {
   if (
@@ -316,6 +364,10 @@ watch(mode, value => { if (value === 'final' && scope.value === 'pending') scope
 .summary-grid b { color: #334155; font-size: 1.3rem; }
 .summary-grid span { color: #64748b; font-size: .76rem; }
 .export-warning { margin: 0; color: #b45309; font-size: .78rem; }
+.export-size-hint { margin: 0; font-size: .75rem; line-height: 1.6; color: #64748b; }
+.export-size-hint span { margin-left: 8px; }
+.export-size-error { margin: 0; color: #b91c1c; font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.record-size-error { display: block; white-space: normal; }
 .export-policy { display: flex; flex-wrap: wrap; gap: 4px 16px; color: #64748b; font-size: .78rem; line-height: 1.6; }
 .export-selection { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: end; gap: 14px; }
 .export-selection label { display: flex; flex-direction: column; gap: 7px; color: #64748b; font-size: .76rem; }

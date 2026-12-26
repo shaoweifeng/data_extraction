@@ -11,6 +11,7 @@ import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass
+from threading import Condition, RLock
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from core.fulltext.errors import FulltextError
@@ -103,6 +104,40 @@ def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=Non
     raise FulltextError('network_failed', '全文来源连接失败。')
 
 
+class SharedNetworkBudget:
+    """Task-wide counters reserve read space before concurrent socket IO."""
+    def __init__(self, max_requests, max_bytes):
+        self.max_requests, self.max_bytes = max_requests, max_bytes
+        self.requests = self.received = self.reserved = 0
+        self.condition = Condition(RLock())
+
+    def request(self):
+        with self.condition:
+            if self.requests >= self.max_requests:
+                raise FulltextError('request_budget_exceeded', '本批全文查找请求预算已用完。')
+            if self.received >= self.max_bytes:
+                raise FulltextError('download_budget_exceeded', '本批全文查找流量预算已用完。')
+            self.requests += 1
+
+    def reserve(self, amount, checkpoint):
+        with self.condition:
+            while self.max_bytes - self.received - self.reserved <= 0 and self.reserved:
+                self.condition.wait(.1)
+                checkpoint()
+            available = self.max_bytes - self.received - self.reserved
+            if available <= 0:
+                raise FulltextError('download_budget_exceeded', '本批全文查找流量预算已用完。')
+            amount = min(amount, available)
+            self.reserved += amount
+            return amount
+
+    def commit(self, reserved, received):
+        with self.condition:
+            self.reserved -= reserved
+            self.received += received
+            self.condition.notify_all()
+
+
 @dataclass
 class NetworkBudget:
     max_requests: int
@@ -113,6 +148,23 @@ class NetworkBudget:
     requests: int = 0
     received: int = 0
     checkpoint: object = None
+    shared: object = None
+
+    def read(self, response, amount):
+        if self.shared is None:
+            return response.read(amount)
+        reserved = self.shared.reserve(amount, lambda: self.checkpoint(self) if self.checkpoint else None)
+        received = 0
+        try:
+            try:
+                chunk = response.read(reserved)
+            except http.client.IncompleteRead as exc:
+                received = len(exc.partial)
+                raise
+            received = len(chunk)
+            return chunk
+        finally:
+            self.shared.commit(reserved, received)
 
     def check(self):
         if self.checkpoint:
@@ -134,6 +186,8 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False, semantic_key=""):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise FulltextError('network_timeout', '全文获取超过总超时。')
+            if budget.shared is not None:
+                budget.shared.request()
             budget.requests += 1
             headers = {}
             if semantic_key and hop == 0 and url.startswith('https://api.semanticscholar.org/graph/v1/'):
@@ -175,7 +229,7 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False, semantic_key=""):
                     # Read one extra byte to detect streaming bodies that exceed the limit.
                     allowance = min(max_bytes-received, budget.max_bytes-budget.received)
                     try:
-                        chunk = response.read(min(64*1024, max(1, allowance+1)))
+                        chunk = budget.read(response, min(64*1024, max(1, allowance+1)))
                     except http.client.IncompleteRead as exc:
                         received += len(exc.partial)
                         budget.received += len(exc.partial)
@@ -191,6 +245,8 @@ def fetch_to(url, target, *, budget, max_bytes, pdf=False, semantic_key=""):
                     if pdf and len(header) >= 5 and header != b'%PDF-':
                         raise FulltextError('not_pdf', '全文响应不是有效 PDF。')
                     target.write(chunk)
+                    if budget.shared is not None and declared is not None and received == int(declared):
+                        break
                 if pdf and header != b'%PDF-':
                     raise FulltextError('not_pdf', '全文响应不是有效 PDF。')
                 if declared is not None and received != int(declared):

@@ -58,6 +58,26 @@ class RescreenDeliveryFixture(SharedFulltextFixture):
 
 
 class RescreenExportTests(RescreenDeliveryFixture):
+    def test_pdf_preflight_reports_oversize_before_job_creation_and_respects_scope(self):
+        self.review()
+        self.asset.size_bytes=600*1024**2
+        self.asset.save(update_fields=['size_bytes'])
+        url='/api/rescreening/exports/preflight/'
+        result=self.client.get(url,{'project_id':self.project.pk,'scope':'included'})
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(result.data['data'],{'total_count':1,'pdf_bytes':600*1024**2,
+            'limit_bytes':512*1024**2,'exceeds_limit':True})
+        for selection in ({'scope':'excluded'},{'scope':'included','offset':1,'limit':10}):
+            result=self.client.get(url,{'project_id':self.project.pk,**selection})
+            self.assertEqual(result.data['data']['pdf_bytes'],0)
+            self.assertFalse(result.data['data']['exceeds_limit'])
+        self.assertFalse(RescreenExport.objects.exists())
+        with self.assertRaisesMessage(RescreenError,'PDF 包超过导出大小上限'):
+            self.start(format='pdf',scope='included')
+        self.assertFalse(RescreenExport.objects.exists())
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(url,{'project_id':self.project.pk}).status_code,403)
+
     def test_notes_append_independently_and_mark_list_without_changing_review(self):
         url = f'/api/rescreening/references/{self.ref.pk}/notes/'
         payload = {'input_version': self.ref.input_version, 'text': '第一条独立备注'}

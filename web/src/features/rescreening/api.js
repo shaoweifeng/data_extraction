@@ -84,6 +84,7 @@ export const history = (id, params = {}) =>
   get(`references/${id}/review/history/`, params)
 export const models = async () => (await http.get('/ai-models/')).data
 export const exports = (projectId, params = {}) => get('exports/', { project_id: projectId, ...params })
+export const exportPreflight = (projectId, params = {}) => get('exports/preflight/', { project_id: projectId, ...params })
 export const startExport = (projectId, payload, key) => post('exports/', { project_id: projectId, ...payload }, key, 120000)
 export const cancelExport = (id) => post(`exports/${id}/cancel/`, {})
 export const purgeExport = (id) => post(`exports/${id}/purge/`, {})
