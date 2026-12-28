@@ -197,16 +197,20 @@ def _normalize_embase_item(item, source_file: str, position: int) -> Dict:
             if value:
                 date_parts.append(value.zfill(2) if name != "year" else value)
 
+    # Prefer individual abstract bodies so container labels are not mistaken for text.
+    bodies = [elem for elem in item.iter() if _local_name(elem.tag) == "abstract"]
+    if not bodies:
+        bodies = [elem for elem in item.iter() if _local_name(elem.tag) == "abstracts"]
     abstract_parts = []
-    abstracts = next(
-        (elem for elem in item.iter() if _local_name(elem.tag) == "abstracts"),
-        None,
-    )
-    if abstracts is not None:
-        abstract_parts = [
-            text for elem in abstracts.iter()
-            if _local_name(elem.tag) == "para" and (text := _itext(elem))
+    for body in bodies:
+        paragraphs = [
+            text for elem in body.iter()
+            if _local_name(elem.tag) in {"para", "p"} and (text := _itext(elem))
         ]
+        if paragraphs:
+            abstract_parts.extend(paragraphs)
+        elif text := _itext(body):
+            abstract_parts.append(text)
 
     volume_issue = next(
         (elem for elem in item.iter() if _local_name(elem.tag) == "voliss"),

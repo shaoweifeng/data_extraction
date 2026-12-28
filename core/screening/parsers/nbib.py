@@ -3,6 +3,7 @@
 import os
 from typing import Dict, Iterator
 
+from core.screening.abstracts import first_abstract
 from .enw import _detect_text_encoding
 
 
@@ -85,7 +86,7 @@ def parse_nbib(file_path: str) -> Iterator[Dict]:
             'pmcid': get_first(record, ['PMC', 'PMCID']),  # PMC 是实际标签名称
             'isbn': get_first(record, ['ISBN']),
             'issn': get_first(record, ['IS']),
-            'abstract': get_first(record, ['AB']),
+            'abstract': first_abstract(record.get('AB'), record.get('OAB')),
             'url': url,
             'address': address,
             'keywords': keywords,

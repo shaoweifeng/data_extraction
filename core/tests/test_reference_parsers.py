@@ -24,6 +24,49 @@ FIXTURES = Path(__file__).parent / 'fixtures'
 
 
 class ParserFixtureTests(TestCase):
+    def test_ris_abstract_tag_priority_and_diagnostics(self):
+        records = [
+            'N2  - First line\n      continued',
+            'AB  - Primary\nN2  - Alternate',
+            'N2  - Alternate\nAB  - Primary',
+            'AB  - N/A\nN2  - Actual abstract',
+            'N2  - N/A\nN2  - Second abstract',
+            'N1  - Notes only',
+            'AB  - 原始记录未提供',
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'records.ris'
+            path.write_text(''.join(
+                f'TY  - JOUR\nTI  - Title {i}\n{fields}\nER  -\n'
+                for i, fields in enumerate(records)
+            ), encoding='utf-8')
+            parsed = parse_file(str(path))
+            report = build_parse_report(str(path), parsed)
+
+        self.assertEqual([row['abstract'] for row in parsed], [
+            'First line continued', 'Primary', 'Primary', 'Actual abstract', 'Second abstract', None, None,
+        ])
+        self.assertEqual(parsed[1]['_raw_metadata']['notes_abstract'], 'Alternate')
+        self.assertEqual(report['missing_abstract_entries'], 2)
+
+    def test_medline_other_abstract_and_embase_plain_text(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'records.nbib'
+            path.write_text(
+                'PMID- 123\nOAB - Other abstract\n      continued\nOABL- eng\n'
+                'PMID- 124\nOAB - Translation\nAB  - Primary\n', encoding='utf-8',
+            )
+            self.assertEqual([row['abstract'] for row in parse_file(str(path))],
+                             ['Other abstract continued', 'Primary'])
+            path = path.with_suffix('.xml')
+            path.write_text(
+                '<bibdataset><item><abstracts><abstract>Plain text</abstract></abstracts></item>'
+                '<item><abstract><p>First</p><p>Second</p></abstract></item></bibdataset>',
+                encoding='utf-8',
+            )
+            self.assertEqual([row['abstract'] for row in parse_file(str(path))],
+                             ['Plain text', 'First\nSecond'])
+
     def test_iter_file_yields_before_a_later_xml_syntax_error(self):
         content = """<references>
 <reference><Title>First record</Title><Abstract>Present</Abstract></reference>

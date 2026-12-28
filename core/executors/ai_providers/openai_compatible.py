@@ -13,6 +13,7 @@ import re
 import requests
 from typing import List, Dict, Optional
 
+from core.screening.abstracts import first_abstract
 from core.services.ai_models_config import AI_TIMEOUT
 from core.ai.usage_schema import normalize_provider_usage
 from .base import BaseAIProvider, ScreeningResult
@@ -67,7 +68,7 @@ class OpenAICompatibleProvider(BaseAIProvider):
         title = entry.get("title", "Unknown")
 
         # 使用标准化 JSON 注入当前单篇文献。只发送白名单字段，避免把来源格式
-        # 或完整原始元数据耦合到 Provider；空字段省略以降低 token 消耗。
+        # 或完整原始元数据耦合到 Provider。摘要显式传 null，其余空字段省略。
         literature_record = self._literature_record_json(entry)
         criteria_text = "\n".join(
             f"{i+1}. {c}" for i, c in enumerate(criteria)
@@ -113,16 +114,17 @@ class OpenAICompatibleProvider(BaseAIProvider):
     def _literature_record_json(entry: Dict) -> str:
         """Serialize one normalized screening record for the prompt."""
         field_names = (
-            "reference_id", "title", "abstract", "authors", "journal",
+            "reference_id", "title", "authors", "journal",
             "publication_year", "publication_date", "publication_type",
             "language", "keywords", "volume", "issue", "pages", "doi",
             "pmid", "pmcid", "isbn", "url", "address", "source_identifier",
         )
-        record = {
+        record = {"abstract": first_abstract(entry.get("abstract"))}
+        record.update({
             field: entry[field]
             for field in field_names
             if field in entry and entry[field] not in (None, "", [], {})
-        }
+        })
         if "publication_year" not in record and entry.get("year"):
             record["publication_year"] = entry["year"]
         return json.dumps(record, ensure_ascii=False, indent=2, default=str)

@@ -1,5 +1,6 @@
 """Shared AI quota, provider and usage-settlement contracts."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -157,11 +158,23 @@ class SharedAIInfrastructureTests(TestCase):
         self.assertNotIn('[文献内容]', rendered)
         self.assertIn('1. Exclude reviews', rendered)
         self.assertIn('"reference_id": 42', rendered)
+        self.assertIn('"abstract": "Example abstract"', rendered)
         self.assertIn('"authors": [', rendered)
         self.assertIn('"publication_type": "Journal Article"', rendered)
         self.assertIn('"language": "eng"', rendered)
         self.assertNotIn('"address"', rendered)
         self.assertEqual(result.decision, 'included')
+
+    def test_screening_json_keeps_missing_abstract_as_explicit_null(self):
+        for value in (None, '', '  ', 'N/A', '无摘要', 'No abstract available'):
+            with self.subTest(value=value):
+                record = json.loads(OpenAICompatibleProvider._literature_record_json({'abstract': value}))
+                self.assertEqual(record, {'abstract': None})
+
+        self.assertEqual(json.loads(OpenAICompatibleProvider._literature_record_json({})), {'abstract': None})
+        body = 'No abstract available for previous trials. 本研究报告了新结果。'
+        record = json.loads(OpenAICompatibleProvider._literature_record_json({'abstract': body}))
+        self.assertEqual(record['abstract'], body)
 
     def test_prompt_render_does_not_expand_placeholders_inside_injected_data(self):
         rendered = OpenAICompatibleProvider._render_screening_prompt(

@@ -9,12 +9,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List
 
+from core.screening.abstracts import is_missing_abstract
 from .enw import _detect_text_encoding
-
-
-_EMPTY_ABSTRACT_VALUES = {
-    '', 'n/a', 'na', 'none', 'null', 'not available', 'no abstract available',
-}
 
 
 def _iter_text_candidates(
@@ -181,10 +177,6 @@ def _issue(
     }
 
 
-def _is_missing_abstract(value: Any) -> bool:
-    return str(value or '').strip().lower() in _EMPTY_ABSTRACT_VALUES
-
-
 def build_parse_report(
     file_path: str,
     entries: Iterable[Dict[str, Any]],
@@ -246,7 +238,7 @@ class ParseReportCollector:
                 'missing_title', 'warning', '文献标题缺失。', position=position,
                 identifier=identifier, suggestion='建议补充标题，否则后续去重和筛选准确性会下降。',
             ))
-        if _is_missing_abstract(entry.get('abstract')):
+        if is_missing_abstract(entry.get('abstract')):
             self.missing_abstract_entries += 1
             self._add_issue(_issue(
                 'missing_abstract', 'warning', '文献摘要缺失。', position=position,

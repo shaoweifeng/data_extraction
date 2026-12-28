@@ -4,8 +4,8 @@ import os
 import re
 from typing import Dict, Iterator
 
+from core.screening.abstracts import first_abstract
 from .common import custom_pmcid
-
 from .enw import _detect_text_encoding
 
 try:
@@ -103,7 +103,8 @@ def _normalize_ris_entry(entry: Dict, file_path: str, position: int) -> Dict:
         'pmcid': first_value(entry, ['pmcid', 'PMCID']) or custom_pmcid(first_value(entry, ['custom2', 'C2'])),
         'isbn': first_value(entry, ['isbn', 'ISBN']) or isbn,
         'issn': issn,
-        'abstract': entry.get('abstract'),
+        # rispy maps AB and N2 separately. Keep both original tags in _raw_metadata.
+        'abstract': first_abstract(entry.get('abstract'), entry.get('notes_abstract')),
         'url': url,
         'address': joined_values(entry, ['author_address', 'address', 'AD']),
         'keywords': joined_values(entry, ['keywords', 'KW']),
@@ -149,6 +150,11 @@ def parse_ris(file_path: str) -> Iterator[Dict]:
                     position += 1
                     yield _normalize_ris_entry(record, file_path, position)
                     break
+                # rispy keeps the first scalar even when it is an empty placeholder.
+                if tag in ('AB', 'N2'):
+                    key = parser.mapping[tag]
+                    if key in record and not first_abstract(record[key]) and first_abstract(content):
+                        record.pop(key)
                 parser._add_tag(record, tag, content)
                 last_tag = tag
             else:
