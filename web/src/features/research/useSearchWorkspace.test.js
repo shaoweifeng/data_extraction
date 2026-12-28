@@ -160,6 +160,18 @@ describe('search workspace state and lifecycle', () => {
 
 function aiApi() { return {loadSearchModels:vi.fn(async()=>[{id:'p',sub_models:[{id:'model-1',configured:true,is_default:true}]}]),loadSearchBalance:vi.fn(async()=>({balance:99})),postResearch:vi.fn()} }
 describe('metered search assistance', () => {
+  it('polls while waiting for a slot without resubmitting the AI operation', async () => {
+    const a = aiApi(), ai = createSearchAssistance(1, 19, a)
+    await ai.load()
+    a.wait = vi.fn(async () => {})
+    a.postResearch.mockResolvedValue({ call_id: 42, status: 'pending' })
+    a.getResearch = vi.fn().mockResolvedValueOnce({ call_id: 42, status: 'pending' })
+      .mockResolvedValueOnce({ annotations: {}, billing: {} })
+    await ai.call('strategies/annotate/', { terms: ['exercise'] })
+    expect(a.postResearch).toHaveBeenCalledOnce()
+    expect(a.getResearch).toHaveBeenCalledTimes(2)
+    ai.dispose()
+  })
   it('polls the queued task and recovers by call ID without posting again', async () => {
     const a=aiApi(), ai=createSearchAssistance(1,8,a); await ai.load()
     a.wait=vi.fn(async()=>{})

@@ -31,6 +31,21 @@ class SearchPlatformTaskTests(TestCase):
     def run_ai(self, response):
         return execute_async_step.run(response.data['task_id'], 'search_ai', self.project.pk)
 
+    def test_ai_submissions_use_neither_helper_rate_nor_fixed_pending_cap(self):
+        for index in range(31):
+            response = self.submit_ai(key=f'queued-{index}')
+            self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(ResearchAICall.objects.filter(status='pending').count(), 31)
+        self.invoke.assert_not_called()
+        with patch('core.research.runtime.throttle') as throttle:
+            for action in ('suggest', 'suggest-group', 'annotate', 'translate-terms'):
+                response = self.submit_ai(key=action, payload={**self.payload, 'concept': 'exercise', 'topic': 'exercise'},
+                    endpoint=f'/api/research/strategies/{action}/')
+                self.assertEqual(response.status_code, 202, response.data)
+            throttle.assert_not_called()
+            self.client.post('/api/research/strategies/compile/', self.payload, format='json')
+            throttle.assert_called_once_with(self.user)
+
     def test_http_ai_only_enqueues_and_replay_never_dispatches_twice(self):
         with patch.object(task_launcher, 'create_step_task', wraps=task_launcher.create_step_task) as create, \
              patch.object(task_launcher, 'dispatch_step_task', wraps=task_launcher.dispatch_step_task) as dispatch:

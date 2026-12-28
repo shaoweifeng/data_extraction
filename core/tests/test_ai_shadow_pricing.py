@@ -319,7 +319,7 @@ class VersionedBillingFoundationTests(TestCase):
     def test_plan_catalog_and_draft_and_published_rates_are_seeded(self):
         self.assertEqual(
             list(PlanCatalog.objects.order_by('code').values_list('code', flat=True)),
-            ['LITE', 'PLUS', 'PRO'],
+            ['LITE', 'LITE_TRIAL', 'PLUS', 'PRO'],
         )
         self.assertEqual(
             PlanPriceVersion.objects.filter(version='personal-v1-draft', status='draft').count(),

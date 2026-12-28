@@ -62,6 +62,10 @@ class SearchAIBillingTests(TestCase):
             'position': 1, 'queue_length': 1, 'slots_free': 0, 'slots_total': 4})
         queue.start(); self.addCleanup(queue.stop)
 
+    def test_short_annotation_has_small_output_cap(self):
+        self.assertEqual(self.post().status_code, 200)
+        self.assertEqual(self.invoke.call_args.args[1]['max_output_tokens'], 1408)
+
     def post(self, key='unique-ai-request', payload=None, endpoint=None):
         response = self.client.post(endpoint or self.endpoint, payload or self.payload, format='json', HTTP_IDEMPOTENCY_KEY=key)
         if response.status_code == 202:
@@ -457,11 +461,43 @@ class SearchRuntimeTests(TestCase):
         self.assertEqual(run.records.count(), 1)
         LiteratureSearch.objects.filter(pk=run.pk).update(finished_at=timezone.now()-timedelta(days=31))
         result = recover_and_cleanup()
-        self.assertEqual(result['purged_records'], 1)
-        run.refresh_from_db(); self.assertEqual(run.status, 'expired')
-        self.assertLess(run.storage_bytes, before)
+        self.assertEqual(result['purged_records'], 0)
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'partial')
+        self.assertEqual(run.records.count(), 1)
+        self.assertEqual(run.storage_bytes, before)
         self.assertGreater(run.storage_bytes, 0)
         self.assertEqual(user_storage_usage_bytes(self.user), run.storage_bytes)
+
+    @override_settings(LITERATURE_SEARCH_RETENTION_DAYS=30)
+    def test_only_previews_expire(self):
+        from core.research.api import search_payload
+        old = timezone.now() - timedelta(days=31)
+        full, preview = [LiteratureSearch.objects.create(project=self.project, source='pubmed',
+            query='asthma', status='completed', finished_at=old, provenance={'purpose': purpose})
+            for purpose in ('full', 'preview')]
+        self.assertIsNone(search_payload(full)['retention_expires_at'])
+        self.assertIsNotNone(search_payload(preview)['retention_expires_at'])
+        recover_and_cleanup()
+        full.refresh_from_db()
+        preview.refresh_from_db()
+        self.assertEqual((full.status, preview.status), ('completed', 'expired'))
+
+    def test_old_network_budget_does_not_interrupt_paging_or_shrink_response_limit(self):
+        from core.research.search import run_search
+        run = self.create()
+        run.limits_snapshot['network_bytes'] = 2
+        run.save(update_fields=['limits_snapshot'])
+        run, _ = claim_search(run.pk)
+        def page(session, url, params):
+            self.assertEqual(session._search_max_bytes, 8 * 1024 * 1024)
+            identifier = '12345' if params['cursorMark'] == '*' else '12346'
+            return Mock(content=b'{}', json=lambda: {'hitCount': 2, 'nextCursorMark': 'more',
+                'resultList': {'result': [dict(EUROPE_RECORD, id=identifier)]}})
+        with patch('core.research.search.request', side_effect=page):
+            run_search(run)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.retrieved, run.provenance['network_bytes']), ('completed', 2, 4))
 
     def test_zero_limit_stops_at_disclosed_record_budget_as_partial(self):
         from core.research.search import run_search
@@ -578,17 +614,13 @@ class SearchQuotaAndRecoveryTests(TestCase):
         return create_search(project=self.project, user=self.user, source='europe_pmc', query='evidence',
                              limit=0, provenance=changes, strategy_snapshot={})
 
-    def test_remaining_screening_capacity_caps_full_search_but_allows_preview(self):
+    @override_settings(SCREENING_IMPORT_MAX_REFERENCES=1, LITERATURE_SEARCH_MAX_RECORDS=100000)
+    def test_full_search_independent_of_full_screening_corpus(self):
         from core.screening.models import ScreeningCorpus
-        corpus = ScreeningCorpus.objects.create(project=self.project, active_reference_count=99999)
+        ScreeningCorpus.objects.create(project=self.project, active_reference_count=1)
         run = self.create()
-        self.assertEqual(run.limits_snapshot['max_records'], 1)
-        cancel_search(run)
-        corpus.active_reference_count = 100000; corpus.save()
-        with self.assertRaises(ResearchError) as caught: self.create()
-        self.assertEqual(caught.exception.code, 'screening_capacity_full')
-        preview = self.create(purpose='preview')
-        self.assertGreater(preview.limits_snapshot['max_records'], 1)
+        self.assertEqual(run.limits_snapshot['max_records'], 100000)
+        self.assertNotIn('network_bytes', run.limits_snapshot)
 
     def test_configuration_versions_are_included_in_storage_quota(self):
         from core.research.models import SearchStrategy

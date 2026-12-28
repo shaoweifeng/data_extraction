@@ -240,11 +240,13 @@
             </aside>
           </div>
           <details v-if="currentVersions.length">
-            <summary>历史版本 · {{ currentVersions.length }}</summary>
+            <summary>历史版本 · {{ versionNumber(currentVersions[0]) }}</summary>
+            <button v-if="versionNumber(currentVersions.at(-1)) > 1" :disabled="busy" @click="loadOlder(false)">加载更早版本</button>
             <div v-for="v in currentVersions" :key="v.id" class="version"><div class="version-copy"><span class="version-name" :title="v.snapshot.topic || '手动方案'">#{{ versionNumber(v) }} {{ v.snapshot.topic || '手动方案' }}</span><small>{{ versionRecordLabel(v) }}</small></div><div class="version-actions"><button @click="restore(v)">载入</button><button class="version-delete" @click="deleteTopic(v)">删除</button></div></div>
           </details>
           <details v-if="otherVersions.length">
-            <summary>其他主题历史 · {{ otherVersions.length }}</summary>
+            <summary>其他主题历史 · {{ otherVersions.length }}{{ topicCursor ? '+' : '' }}</summary>
+            <button v-if="topicCursor" :disabled="busy" @click="loadOlder(true)">加载更多主题</button>
             <div v-for="v in otherVersions" :key="v.id" class="version"><div class="version-copy"><span class="version-name" :title="v.snapshot.topic || '手动方案'">#{{ historyNumber(v) }} {{ v.snapshot.topic || '手动方案' }}</span><small>{{ versionRecordLabel(v) }}</small></div><div class="version-actions"><button @click="restore(v)">载入</button><button class="version-delete" @click="deleteTopic(v)">删除</button></div></div>
           </details>
           <details>
@@ -827,7 +829,8 @@ async function deleteTopic(version) {
     const response = await postResearch(`strategies/${version.id}/delete-topic/`, { project_id: props.projectId })
     if (disposed) return
     ++historyGeneration
-    versions.value = response.versions
+    versions.value = versions.value.filter(v => topicKey(v) !== response.topic_id)
+    mergeHistory(response.versions)
     writeSession(`${draftKey()}:topic:${response.topic_id}`, null)
     if (draft.value.topic_id === response.topic_id) {
       committedTopic.value = ''; nextGroupNumber = 0; lastSaved = null
@@ -879,22 +882,43 @@ const otherVersions = computed(() => {
   return versions.value.filter(v => { const key = topicKey(v); if (key === draft.value.topic_id || seen.has(key)) return false; seen.add(key); return true })
 })
 let historyGeneration = 0
+const topicCursor = ref(null)
+function mergeHistory(rows) {
+  const byId = new Map(versions.value.map(v => [v.id, v]))
+  for (const row of rows) byId.set(row.id, row)
+  versions.value = [...byId.values()].sort((a, b) => b.id - a.id)
+}
+function loadOlder(topics) {
+  return run(async () => {
+    const params = topics ? { view: 'topics', before: topicCursor.value }
+      : { topic_id: draft.value.topic_id, before: currentVersions.value.at(-1).id }
+    const page = await getResearch('strategies/', { project_id: props.projectId, ...params })
+    if (disposed) return
+    mergeHistory(page.versions)
+    if (topics) topicCursor.value = page.next_before
+  })
+}
 watch(() => props.historyRefreshKey, async () => {
   const token = ++historyGeneration
-  try { const response = await getResearch('strategies/', { project_id: props.projectId }); if (!disposed && token === historyGeneration) versions.value = response.versions }
+  try { const response = await getResearch('strategies/', { project_id: props.projectId }); if (!disposed && token === historyGeneration) mergeHistory(response.versions) }
   catch { /* Existing versions remain available when refreshing acquisition counts fails. */ }
 })
 
 onMounted(async () => {
   await run(async () => {
-    const response = await getResearch('strategies/', { project_id: props.projectId })
+    const response = await getResearch('strategies/', { project_id: props.projectId, view: 'topics' })
     if (disposed) return
+    topicCursor.value = response.next_before
     versions.value = response.versions
     filters.value = response.filters
     if (response.pubmed_fields?.length) pubmedFields.value = response.pubmed_fields
     const localDraft = readSession(draftKey(), null)
     if (Array.isArray(localDraft?.groups)) {
       restore({ snapshot: localDraft }, true)
+      if (localDraft.topic_id && !currentVersions.value.length) {
+        const page = await getResearch('strategies/', { project_id: props.projectId, topic_id: localDraft.topic_id })
+        if (!disposed) mergeHistory(page.versions)
+      }
     } else if (versions.value.length) {
       restore(versions.value[0], true)
     }

@@ -27,6 +27,12 @@ class ScreeningRegressionBaselineTests(SimpleTestCase):
     def test_real_samples_match_checked_in_baseline(self):
         self.assertEqual(self.actual, self.expected)
 
+    def test_custom2_manufacturers_and_years_are_not_pmcids(self):
+        from core.screening.parsers.common import custom_pmcid
+        self.assertEqual(custom_pmcid('Mesochem(China)'), '')
+        self.assertEqual(custom_pmcid('2019'), '')
+        self.assertEqual(custom_pmcid('pmc1234567'), 'PMC1234567')
+
     def test_parser_output_fields_are_declared_in_reference_contract(self):
         observed = {
             field

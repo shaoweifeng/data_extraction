@@ -29,7 +29,7 @@ from core.services.storage_quota_service import enforce_user_storage_quota, Stor
 from .errors import ResearchError
 from .limits import budget
 from .models import ResearchAICall
-from .runtime import resource_lock, finish_task, throttle, adjust_storage, report_recovery
+from .runtime import resource_lock, finish_task, adjust_storage, report_recovery
 
 _context = ContextVar('search_ai_call', default=None)
 
@@ -83,6 +83,12 @@ def call_ai(prompt):
     if row.usage or row.prompt_sha256:
         raise ResearchError('单次辅助操作不能重复调用模型。', status=409)
     limits = budget()
+    data = row.operation_snapshot.get('payload', {})
+    if row.action in ('annotate', 'translate-terms'):
+        # Bound both the reservation and actual generation by the same limit.
+        limits['ai_output_tokens'] = min(32768, 1024 + 384 * len(data['terms']))
+    elif row.action == 'suggest-group' or (row.action == 'prompt-test' and data.get('mode') == 'concept'):
+        limits['ai_output_tokens'] = 8192
     size = len(prompt.encode('utf-8'))
     if size > limits['ai_input_bytes']:
         raise ResearchError('提示词超过单次输入预算，请精简后重试。', code='search_prompt_too_large', status=400)
@@ -173,7 +179,6 @@ def execute_ai(*, user, project, action, payload, request_key=None, operation_sn
                 return pending_payload(existing)
             raise ResearchError(existing.error_message or '该请求已结束，请使用新的请求编号重试。',
                                 code=existing.error_code or 'search_ai_finished', status=existing.http_status or 409)
-        throttle(user, 'ai', budget()['ai_rate_per_minute'])
         resource_lock('storage')
         get_user_model().objects.select_for_update().get(pk=user.pk)
         if not (settings.MODEL_WEIGHTED_BILLING_ENABLED and settings.CREDIT_BATCH_LEDGER_ENABLED and settings.BILLING_RESERVATION_ENABLED):
@@ -184,8 +189,6 @@ def execute_ai(*, user, project, action, payload, request_key=None, operation_sn
         model_id = model_config['id']
         if not provider_is_configured(model_id):
             raise ResearchError('所选模型未配置，暂时不能调用。', code='search_model_unavailable', status=503)
-        if ResearchAICall.objects.filter(user=user, status__in=('pending', 'running', 'settling')).count() >= budget()['ai_pending_per_user']:
-            raise ResearchError('当前已有 AI 辅助操作进行中。', code='search_ai_busy', status=429)
         owner = get_user_model().objects.select_for_update().get(pk=project.owner_id)
         from core.models import Project
         Project.objects.select_for_update().get(pk=project.pk)

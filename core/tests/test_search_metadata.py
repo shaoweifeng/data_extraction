@@ -394,6 +394,20 @@ class SearchMetadataIntegrationTests(TestCase):
         self.assertEqual(statuses['volume'], 'unknown')
         self.assertEqual(statuses['title'], 'legacy_value')
 
+    def test_cancelled_download_only_with_saved_full_records(self):
+        run = self.run_with_record()
+        run.status = 'cancelled'
+        run.save()
+        url = f'/api/research/searches/{run.pk}/export/'
+        for fmt in ('ris', 'nbib'):
+            response = self.client.get(url, {'export_format': fmt})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(b''.join(response.streaming_content))
+        self.assertEqual(self.client.post(url, {}, format='json').status_code, 400)
+        run.provenance = {'purpose': 'preview'}
+        run.save()
+        self.assertEqual(self.client.get(url).status_code, 400)
+
     def test_non_medline_records_require_ris_instead_of_fake_pmid(self):
         raw = dict(EUROPE_RECORD, source='PMC', id='PMC12345')
         run = self.run_with_record(source='europe_pmc', payload=europe_pmc_record(raw))

@@ -98,6 +98,29 @@ class RechargeCodeAdminTests(TestCase):
         self.admin_user = User.objects.create_superuser('code-admin', password='pw')
         self.client.force_login(self.admin_user)
 
+    @override_settings(PLAN_BILLING_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True)
+    def test_internal_trial_admin_to_redemption_without_public_sale(self):
+        from core.payments.services import create_order, PaymentError
+        trial = PlanPriceVersion.objects.get(plan__code='LITE_TRIAL')
+        lite = PlanPriceVersion.objects.get(plan__code='LITE', status='published', is_listed=True)
+        self.assertEqual((trial.monthly_price_cny, trial.included_credits, trial.is_listed), (99, 8000, False))
+        for field in ('valid_months', 'ai_call_slots', 'project_limit', 'storage_limit_mb'):
+            self.assertEqual(getattr(trial, field), getattr(lite, field))
+        url = '/admin/core/rechargecode/batch-generate/'
+        self.assertContains(self.client.get(url), 'Lite 体验版')
+        self.assertContains(self.client.get('/admin/core/rechargecode/add/'), 'LITE_TRIAL')
+        self.client.post(url, {'count': '1', 'code_type': 'PLAN', 'plan_price_version': trial.pk,
+                               'valid_months': '1', 'prefix': 'trial'})
+        code = RechargeCode.objects.get(plan_price_version=trial)
+        user = User.objects.create_user('trial-owner')
+        self.client.force_login(user)
+        self.assertNotContains(self.client.get('/api/billing/plans/'), 'LITE_TRIAL')
+        with patch('core.payments.services.ensure_configured'), self.assertRaisesRegex(PaymentError, '已下架'):
+            create_order(user, 'plan', trial.pk, 'trial-order')
+        result = self.client.post('/api/billing/redeem/', {'code': code.code}, content_type='application/json')
+        self.assertEqual(result.json()['credits_added'], 8000)
+        self.assertEqual(result.json()['plan']['plan_code'], 'LITE_TRIAL')
+
     def test_secure_generator_uses_unambiguous_75_bit_format(self):
         codes = {generate_secure_recharge_code('sale bad') for _ in range(200)}
 

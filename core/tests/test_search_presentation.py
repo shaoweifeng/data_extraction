@@ -18,6 +18,18 @@ class SearchPresentationTests(TestCase):
         return SearchStrategy.objects.create(project=project or self.project, created_by=self.user,
             snapshot={'topic_id': topic, 'topic': topic, 'query': 'asthma', 'groups': []})
 
+    def test_topic_heads_and_version_cursors_are_independent(self):
+        first = self.version('older')
+        recent = [self.version('new') for _ in range(35)]
+        self.version('outside', self.other_project)
+        def page(**kwargs):
+            return self.client.get('/api/research/strategies/', {'project_id': self.project.pk, **kwargs}).data
+        heads = page(view='topics', page_size=1)
+        self.assertEqual(heads['versions'][0]['id'], recent[-1].pk)
+        self.assertEqual(page(view='topics', before=heads['next_before'])['versions'][0]['id'], first.pk)
+        cursor = page(topic_id='new')['next_before']
+        self.assertEqual([r['display_number'] for r in page(topic_id='new', before=cursor)['versions']], [5,4,3,2,1])
+
     def test_prompt_version_labels_are_project_local(self):
         from core.research.models import ResearchPromptVersion
         self.user.profile.role='researcher'

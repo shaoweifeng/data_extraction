@@ -72,12 +72,6 @@ def create_search(*, project, user, source, query, limit, provenance, strategy_s
     owner = get_user_model().objects.select_for_update().get(pk=project.owner_id)
     Project.objects.select_for_update().get(pk=project.pk)
     limits = budget()
-    from core.screening.models import ScreeningCorpus
-    existing_count = ScreeningCorpus.objects.filter(project=project).values_list('active_reference_count', flat=True).first() or 0
-    if provenance.get('purpose') != 'preview':
-        limits['max_records'] = min(limits['max_records'], max(0, settings_max_references()-existing_count))
-        if not limits['max_records']:
-            raise ResearchError('初筛文献容量已满，请先清理来源或使用新项目。', code='screening_capacity_full', status=409)
     active = LiteratureSearch.objects.filter(status__in=('pending', 'running'))
     if active.filter(project=project).exists():
         raise ResearchError('当前项目已有检索任务运行。', status=409)
@@ -254,19 +248,19 @@ def recover_and_cleanup(*, now=None, task_ids=None):
     from django.conf import settings
     cutoff = now-timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
     candidates = LiteratureSearch.objects.filter(screening_batch__isnull=True,
-        finished_at__lt=cutoff).exclude(status__in=('pending', 'running', 'expired'))
+        provenance__purpose="preview", finished_at__lt=cutoff).exclude(status__in=('pending', 'running', 'expired'))
     for run_id in candidates.values_list('pk', flat=True)[:1000].iterator():
         with transaction.atomic():
             resource_lock('storage')
             run = LiteratureSearch.objects.select_for_update().get(pk=run_id)
-            if run.screening_batch_id or run.status in ('pending', 'running', 'expired'):
+            if run.provenance.get("purpose") != "preview" or run.screening_batch_id or run.status in ('pending', 'running', 'expired'):
                 continue
             purged += run.records.count()
             run.records.all().delete()
             old_size = run.storage_bytes
             run.storage_bytes, run.status = record_size({'query': run.query, 'source': run.source})+512, 'expired'
             run.strategy_snapshot, run.provenance = {}, {'expired': True}
-            run.error = '未转入初筛的检索结果已到保留期限，可重新检索。'
+            run.error = '检索预览已到保留期限，可重新检索。'
             run.save(update_fields=['storage_bytes', 'status', 'error', 'strategy_snapshot', 'provenance'])
             adjust_storage(run.storage_bytes-old_size)
             if run.task_id:
@@ -274,10 +268,6 @@ def recover_and_cleanup(*, now=None, task_ids=None):
                     'source': run.source, 'expired': True})
     return {'recovered': recovered, 'purged_records': purged}
 
-
-def settings_max_references():
-    from django.conf import settings
-    return settings.SCREENING_IMPORT_MAX_REFERENCES
 
 
 def stop_platform_task(task):

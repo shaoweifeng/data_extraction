@@ -592,6 +592,14 @@ class TokenUsageLogAdmin(admin.ModelAdmin):
         return False
 
 
+def redeemable_plan_versions():
+    from django.db.models import Q
+    return PlanPriceVersion.objects.filter(
+        Q(is_listed=True) | Q(plan__code='LITE_TRIAL', version='lite-trial-v1'),
+        status='published', plan__is_active=True,
+    ).select_related('plan').order_by('monthly_price_cny')
+
+
 @admin.register(RechargeCode)
 class RechargeCodeAdmin(admin.ModelAdmin):
     list_display  = [
@@ -605,7 +613,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == 'plan_price_version':
-            kwargs['queryset'] = PlanPriceVersion.objects.filter(is_listed=True, status='published', plan__is_active=True)
+            kwargs['queryset'] = redeemable_plan_versions()
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     @admin.display(description='使用者', ordering='used_by__username')
@@ -695,11 +703,7 @@ class RechargeCodeAdmin(admin.ModelAdmin):
                 if code_type == 'ADDON':
                     addon_version = listed_addon_versions().get(pk=int(request.POST.get('addon_version')))
                 if code_type == 'PLAN':
-                    from core.models_billing import PlanPriceVersion
-                    plan_version = PlanPriceVersion.objects.get(
-                        pk=int(request.POST.get('plan_price_version')), plan__is_active=True, is_listed=True,
-                        status='published',
-                    )
+                    plan_version = redeemable_plan_versions().get(pk=int(request.POST.get('plan_price_version')))
 
                 expires_at = None
                 if expires:
@@ -752,14 +756,11 @@ class RechargeCodeAdmin(admin.ModelAdmin):
             except Exception as e:
                 messages.error(request, f'生成失败：{e}')
 
-        from core.models_billing import PlanPriceVersion
         return render(request, 'admin/rechargecode_batch_generate.html', {
             'title': '批量生成兑换码',
             'opts': self.model._meta,
             'addon_versions': listed_addon_versions(),
-            'plan_versions': PlanPriceVersion.objects.filter(
-                status='published', plan__is_active=True, is_listed=True,
-            ).select_related('plan').order_by('monthly_price_cny'),
+            'plan_versions': redeemable_plan_versions(),
         })
 
     def changelist_view(self, request, extra_context=None):

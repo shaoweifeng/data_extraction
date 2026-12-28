@@ -143,15 +143,11 @@ def run_search(run, *, reporter=None):
             raise ResearchError('本次检索达到执行期限，已获取记录保留，可重试。')
         if not type(run).objects.filter(pk=run.pk, status='running').exists():
             raise ResearchError('检索已停止。', code='cancelled')
-        session._search_max_bytes = min(limits['response_bytes'], limits['network_bytes']-received_bytes)
         session._search_deadline = min(deadline, time.monotonic() + max(0,
             limits['run_seconds']-(timezone.now()-run.started_at).total_seconds()))
-        if session._search_max_bytes <= 0:
-            raise ResearchError('检索网络字节预算已用完。', code='search_network_limit')
         response = request(session, url, params)
+        # Telemetry only, even for queued runs carrying a legacy byte budget.
         received_bytes += len(response.content)
-        if received_bytes > limits['network_bytes']:
-            raise ResearchError('检索网络字节预算已用完。', code='search_network_limit')
         if not type(run).objects.filter(pk=run.pk, status='running').exists():
             raise ResearchError('检索已停止。', code='cancelled')
         responses.append({'endpoint': url, 'sha256': hashlib.sha256(response.content).hexdigest(),

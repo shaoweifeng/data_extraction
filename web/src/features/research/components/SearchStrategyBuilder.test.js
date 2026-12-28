@@ -2,10 +2,32 @@ import {afterEach,describe,it,expect,vi} from 'vitest'
 import {createSSRApp,ref} from 'vue'
 import {renderToString} from '@vue/server-renderer'
 import Builder from './SearchStrategyBuilder.vue'
-import { postResearch } from '../api'
+import { getResearch, postResearch } from '../api'
 vi.mock('../api',()=>({getResearch:vi.fn(),postResearch:vi.fn()}))
 afterEach(()=>vi.unstubAllGlobals())
 describe('search entry points',()=>{
+ it('pages older topics and versions independently without duplicating a head', async()=>{
+  let b
+  const component = {...Builder, setup(props, context) {
+   b = Builder.setup(props, context)
+   b.draft.value.topic_id = 'one'
+   b.versions.value = [{id:40, display_number:2, snapshot:{topic_id:'one'}}]
+   b.topicCursor.value = 40
+   return b
+  }}
+  await renderToString(createSSRApp(component,{projectId:1}))
+  const head = {id:35,display_number:1,snapshot:{topic_id:'two'}}
+  vi.mocked(getResearch).mockResolvedValueOnce({versions:[head],next_before:null})
+    .mockResolvedValueOnce({versions:[{id:30,display_number:1,snapshot:{topic_id:'one'}}]})
+  await b.loadOlder(true)
+  expect(getResearch).toHaveBeenLastCalledWith('strategies/',{project_id:1,view:'topics',before:40})
+  await b.loadOlder(false)
+  expect(getResearch).toHaveBeenLastCalledWith('strategies/',{project_id:1,topic_id:'one',before:40})
+  b.mergeHistory([head])
+  expect(b.currentVersions.value.map(v=>v.id)).toEqual([40,30])
+  expect(b.otherVersions.value.map(v=>v.id)).toEqual([35])
+  expect(b.topicCursor.value).toBeNull()
+ })
  it('presents phrase guidance and opens the matching field-specific term editor without changing the query',async()=>{
   let b
   const component={...Builder,setup(props,context){

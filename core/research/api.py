@@ -85,7 +85,7 @@ def search_payload(row):
     result['screening_active_count'] = availability['active_reference_count'] if availability else 0
     result['screening_batch_status'] = row.screening_batch.status if row.screening_batch_id else None
     result['retention_expires_at'] = (row.finished_at + timedelta(days=settings.LITERATURE_SEARCH_RETENTION_DAYS)
-        if row.finished_at and not row.screening_batch_id else None)
+        if row.finished_at and row.provenance.get('purpose') == 'preview' and not row.screening_batch_id else None)
     return result
 
 
@@ -213,7 +213,7 @@ def search_export(request, run_id):
                    '已交给现有初筛导入流程。' if created else '已转入初筛，继续查看已有导入批次。')
         return Response({'batch_id': batch.pk, 'batch_status': batch.status, 'message': message,
                          **({'error': message} if failed else {})}, status=503 if failed else 202 if created else 200)
-    validate_exportable(row)
+    validate_exportable(row, download=True)
     export_format = request.query_params.get('export_format', 'ris')
     if export_format not in ('ris', 'nbib'):
         raise ResearchError('导出格式支持 RIS 或 NBIB。')
@@ -254,7 +254,12 @@ def strategies(request):
     from .strategy import compile_strategy, FILTERS, FILTER_VERSION, PUBMED_FIELDS, SOURCE
     project = project_for(request)
     if request.method == 'GET':
-        return Response({'versions': strategy_versions(project),
+        params = request.query_params
+        size = integer(params.get('page_size', 30), maximum=50)
+        before = integer(params['before'], maximum=2**63-1) if 'before' in params else None
+        rows = strategy_versions(project, topics=params.get('view') == 'topics',
+            topic_id=params.get('topic_id'), before=before, size=size + 1)
+        return Response({'versions': rows[:size], 'next_before': rows[size-1]['id'] if len(rows) > size else None,
             'filters': FILTERS, 'filter_version': FILTER_VERSION, 'source': SOURCE,
             'pubmed_fields': [{'tag': tag, 'label': label} for tag, label in PUBMED_FIELDS.items()]})
     snapshot = compile_strategy(request.data)
@@ -262,7 +267,7 @@ def strategies(request):
     throttle(request.user)
     row = save_configuration(SearchStrategy, project=project, user=request.user, field='snapshot', value=snapshot)
     audit(request, project, 'search_strategy_save', {'version_id': row.pk})
-    return Response(next(item for item in strategy_versions(project) if item['id'] == row.pk), status=201)
+    return Response(strategy_versions(project, version_id=row.pk)[0], status=201)
 
 
 @api_view(['POST'])
@@ -271,13 +276,8 @@ def strategies(request):
 def strategy_action(request, action):
     from .strategy import compile_strategy, mesh_lookup, preview, verify_mesh_candidates
     project = project_for(request)
-    from .runtime import throttle
-    throttle(request.user)
-
     if action in ('translate-terms', 'annotate'):
         return submit_ai(request, project, action)
-    if action == 'verify-mesh':
-        return Response({'items': verify_mesh_candidates(request.data.get('candidates'))})
     if action == 'suggest-group':
         if not isinstance(request.data.get('concept'), str) or not request.data['concept'].strip():
             raise ResearchError('请先填写本组的概念名称。')
@@ -288,6 +288,11 @@ def strategy_action(request, action):
         from .prompts import active_config
         config, revision = active_config(project)
         return submit_ai(request, project, action, prompt_config=config, prompt_revision=revision)
+    # Only synchronous helpers share a rate bucket. AI uses the platform slot queue.
+    from .runtime import throttle
+    throttle(request.user)
+    if action == 'verify-mesh':
+        return Response({'items': verify_mesh_candidates(request.data.get('candidates'))})
     if action == 'mesh':
         return Response({'items': mesh_lookup(request.data.get('label'))})
     snapshot = compile_strategy(request.data)

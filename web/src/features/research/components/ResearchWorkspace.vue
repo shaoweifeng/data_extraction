@@ -39,10 +39,10 @@
 
                       <button v-if="active(run.status)" :disabled="s.busy" @click="ws.cancel(run.id)">停止获取</button>
                       <button v-if="retryable(run)" :disabled="s.busy || !!s.activeRun" @click="ws.retry(run.id)">新一轮重试</button>
-                      <template v-if="!isPreview(run) && ['completed', 'partial'].includes(run.status) && run.retrieved">
+                      <template v-if="!isPreview(run) && ['completed', 'partial', 'cancelled'].includes(run.status) && run.retrieved">
                         <button :disabled="s.busy" @click="ws.download(run.id, 'ris')">下载 RIS</button>
                         <button :disabled="s.busy" @click="ws.download(run.id, 'nbib')">下载 NBIB</button>
-                        <button v-if="!run.screening_batch_id || run.screening_import_state === 'removed'" class="primary" :disabled="s.busy" @click="handoff(run)">转入初筛</button>
+                        <button v-if="run.status !== 'cancelled' && (!run.screening_batch_id || run.screening_import_state === 'removed')" class="primary" :disabled="s.busy" @click="handoff(run)">转入初筛</button>
                       </template>
                     </div>
                   </div>
