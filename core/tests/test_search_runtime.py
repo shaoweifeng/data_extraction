@@ -99,6 +99,71 @@ class SearchAIBillingTests(TestCase):
         self.assertEqual(Task.objects.get(task_type='search_ai').status, 'completed')
         self.assertEqual(self.post(payload={**self.payload, 'definition': 'changed'}).status_code, 409)
 
+    def test_suggestion_overflow_is_published_with_warning_and_settled_once(self):
+        self.invoke.return_value=(json.dumps({'groups':[{'name':'成年人','definition':'成年人群',
+            'free_terms':[f'adult term {i}' for i in range(31)],'mesh_candidates':[]}]}),usage())
+        response=self.post(endpoint='/api/research/strategies/suggest/',payload={'project_id':self.project.pk,'topic':'成年人运动研究'})
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(len(response.data['groups'][0]['terms']),30)
+        self.assertIn('31 个自由词',response.data['warnings'][0])
+        row=ResearchAICall.objects.get()
+        self.assertEqual(row.status,'completed')
+        self.assertEqual(row.result['warnings'],response.data['warnings'])
+        self.assertEqual(TokenUsageLog.objects.count(),1)
+
+    def test_invalid_suggestion_reason_is_saved_and_returned_without_user_charge(self):
+        before=self.balance()
+        self.invoke.return_value=('{}',usage())
+        response=self.post(endpoint='/api/research/strategies/suggest/',payload={'project_id':self.project.pk,'topic':'成年人运动研究'})
+        self.assertEqual(response.status_code,502,response.data)
+        row=ResearchAICall.objects.get()
+        self.assertEqual(row.error_code,'search_protocol_invalid')
+        self.assertIn('groups 必须是非空数组',row.error_message)
+        self.assertIn(row.error_message,str(response.data))
+        self.assertEqual(self.balance(),before)
+
+    def test_output_length_stop_is_saved_and_explained_without_user_charge(self):
+        before=self.balance()
+        self.invoke.return_value=('{"groups":[', {**usage(),'finish_reason':'length'})
+        response=self.post(endpoint='/api/research/strategies/suggest/',payload={'project_id':self.project.pk,'topic':'成年人运动研究'})
+        self.assertEqual(response.status_code,502,response.data)
+        row=ResearchAICall.objects.get()
+        self.assertEqual(row.error_code,'search_output_truncated')
+        self.assertIn('32768 tokens',row.error_message)
+        self.assertEqual(row.response,'{"groups":[')
+        self.assertEqual(self.balance(),before)
+        config=self.invoke.call_args.args[1]
+        self.assertEqual(config['max_output_tokens'],32768)
+        self.assertEqual(config['response_format'],{'type':'json_object'})
+        self.assertTrue(config['capture_finish_reason'])
+        self.assertEqual(config['timeout'],170)
+
+    def test_large_complete_response_is_not_rejected_by_old_64k_budget(self):
+        raw=json.dumps({'groups':[{'name':f'概念{n}','definition':f'概念{n}的检索范围','free_terms':[f'term{i}' for i in range(30)],
+            'mesh_candidates':[], 'annotation_zh':{f'term{i}':'术语中文注释'*16 for i in range(30)}} for n in range(8)]},ensure_ascii=False)
+        self.assertGreater(len(raw.encode()),65536)
+        self.invoke.return_value=(raw,{**usage(),'finish_reason':'stop'})
+        response=self.post(endpoint='/api/research/strategies/suggest/',payload={'project_id':self.project.pk,'topic':'成年人运动研究'})
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(len(response.data['groups']),8)
+        self.assertTrue(all(len(g['terms'])==30 for g in response.data['groups']))
+        self.assertEqual(ResearchAICall.objects.get().response,raw)
+
+    def test_task_486_invalid_result_is_not_published_or_charged(self):
+        raw=(Path(__file__).parent/'fixtures/research/task_486_concept_response.txt').read_text()
+        self.invoke.return_value=(raw,{**usage(),'finish_reason':'stop'})
+        before=self.balance()
+        response=self.post(endpoint='/api/research/strategies/suggest/',payload={
+            'project_id':self.project.pk,'topic':'可穿戴活动追踪器对成年人每日步数的影响'})
+        self.assertEqual(response.status_code,502,response.data)
+        row=ResearchAICall.objects.get()
+        self.assertEqual(row.status,'failed')
+        self.assertEqual(row.response,raw)
+        self.assertEqual(row.result,{})
+        self.assertEqual(self.balance(),before)
+        self.assertEqual(self.invoke.call_args.args[1]['response_format'],{'type':'json_object'})
+        self.assertEqual(TokenUsageLog.objects.count(),1)
+
     def test_ai_admission_uses_owners_quota_not_other_users_storage(self):
         from core.research.models import SearchResourceLock
         other = get_user_model().objects.create_user('other-search-storage')
@@ -478,11 +543,12 @@ class SearchTransportIntegrationTests(SimpleTestCase):
 import requests
 from types import SimpleNamespace
 body = {'id': 'local-test-only', 'model': 'deepseek-flash',
-        'choices': [{'message': {'content': '{"exercise":"运动"}'}}],
+        'choices': [{'message': {'content': '{"exercise":"运动"}'}, 'finish_reason': 'stop'}],
         'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}}
 def fake_post(url, headers, json, timeout):
     assert url == 'http://local-test.invalid/v1/chat/completions'
-    assert json['max_tokens'] == 4096
+    assert json['max_tokens'] == 32768
+    assert json['response_format'] == {'type': 'json_object'}
     assert headers['Authorization'] == 'Bearer local-test-key'
     return SimpleNamespace(status_code=200, headers={}, json=lambda: body)
 requests.post = fake_post
@@ -494,10 +560,12 @@ main()
         with patch('core.research.ai.subprocess.run', side_effect=isolated_run):
             response, stats = _invoke_provider('deepseek-v4-flash', {
                 'id': 'deepseek-v4-flash', 'provider': 'deepseek', 'model': 'deepseek-flash', 'api_key': 'local-test-key',
-                'api_url': 'http://local-test.invalid/v1', 'max_output_tokens': 4096,
+                'api_url': 'http://local-test.invalid/v1', 'max_output_tokens': 32768, 'capture_finish_reason': True,
+                'response_format': {'type':'json_object'},
                 'timeout': 2, 'region': 'global', 'service_tier': 'standard'}, 'exercise')
         self.assertEqual(json.loads(response), {'exercise': '运动'})
         self.assertEqual(stats['total'], 15)
+        self.assertEqual(stats['finish_reason'],'stop')
         self.assertEqual(stats['call_details'][0]['provider_request_id'], 'local-test-only')
 
 

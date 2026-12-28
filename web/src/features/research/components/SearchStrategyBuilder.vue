@@ -11,6 +11,7 @@
       </div>
     </header>
     <p v-if="error" role="alert" class="feedback error">{{ error }}</p><p v-if="notice" role="status" class="feedback">{{ notice }}</p>
+    <div v-if="suggestionWarnings.length" class="feedback suggestion-warnings" role="status"><p v-for="warning in suggestionWarnings" :key="warning">{{ warning }}</p></div>
     <PromptSettings v-if="canConfigurePrompt" :key="projectId" :project-id="projectId" :open="promptOpen" @close="promptOpen=false" @saved="number => { notice = `提示词版本 #${number} 已生效` }" />
     <fieldset :disabled="busy || loading || disabled || assistance?.busy.value">
       <section class="topic-card">
@@ -28,11 +29,12 @@
           </div>
           <div class="wizard-scroll-region" role="region" aria-label="概念配置内容" tabindex="0">
             <p v-if="wizardError" class="error" role="alert">{{ wizardError }}</p>
+            <div v-if="suggestionWarnings.length" class="feedback suggestion-warnings" role="status"><p v-for="warning in suggestionWarnings" :key="warning">{{ warning }}</p></div>
             <fieldset :disabled="wizardBusy">
               <div class="wizard-body">
                 <div v-if="wizardStep === 'mode'" class="mode-choices">
                   <label v-for="choice in decompositionChoices" :key="choice.value" :class="{chosen: pendingMode === choice.value}">
-                    <input v-model="pendingMode" type="radio" :value="choice.value" />
+                    <input v-model="pendingMode" type="radio" name="decomposition-mode" :value="choice.value" />
                     <strong>{{ choice.title }}</strong>
                     <span class="hint">{{ choice.description }}</span>
                   </label>
@@ -218,9 +220,24 @@
             <div v-if="diagnostics(preflight.errors).length" class="error" role="alert">
               <strong>PubMed 返回的错误</strong><ul><li v-for="text in diagnostics(preflight.errors)" :key="text">{{ text }}</li></ul>
             </div>
-            <div v-if="diagnostics(preflight.warnings).length" class="hint">
-              <strong>PubMed 返回的警告</strong><ul><li v-for="text in diagnostics(preflight.warnings)" :key="text">{{ text }}</li></ul>
-            </div>
+            <aside v-for="hint in preflightHints" :key="hint.kind" class="search-hint" role="note">
+              <svg class="search-hint-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6m0-10v1" /></svg>
+              <div class="search-hint-content">
+                <strong>{{ hint.title }}</strong><p>{{ hint.description }}</p>
+                <div v-if="hint.terms.length" class="hint-terms">
+                  <template v-for="term in hint.terms" :key="`${term.text}:${term.field}`">
+                    <span v-if="findHintTerm(term)" class="hint-term">
+                      <span class="hint-term-label">{{ term.text }}</span>
+                      <span class="hint-term-actions">
+                        <button class="hint-term-action" :title="`修改 ${term.text}`" :aria-label="`修改检索词 ${term.text}`" @click="editHintTerm(term)">编辑</button>
+                        <button class="hint-term-action hint-term-delete" :title="`删除 ${term.text}`" :aria-label="`删除检索词 ${term.text}`" @click="deleteHintTerm(term)">删除</button>
+                      </span>
+                    </span>
+                    <span v-else class="hint-term"><span class="hint-term-label">{{ term.text }}</span></span>
+                  </template>
+                </div>
+              </div>
+            </aside>
           </div>
           <details v-if="currentVersions.length">
             <summary>历史版本 · {{ currentVersions.length }}</summary>
@@ -244,6 +261,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getResearch, postResearch } from '../api'
 import { readSession, writeSession } from '../searchState'
 import { dateRangeLabel } from '../dateRange'
+import { buildSearchHints } from '../searchHints'
 import PublicationDateFilter from './PublicationDateFilter.vue'
 import { formatTerm, renumberGroups, buildQuery, dateFields } from '../strategy'
 import { mergeTerms, replaceTerm, termKey, validateTerm } from '../terms'
@@ -255,9 +273,15 @@ const props = defineProps({ historyRefreshKey: { type: String, default: '' }, pr
 const emit = defineEmits(['apply', 'strategy-change', 'topic-change', 'strategy-status'])
 const assistance = inject('researchAssistance', null)
 const canUseAi = computed(() => assistance?.ready.value && !assistance.pending.value && !assistance.busy.value)
-const aiPost = (path, payload) => {
+const suggestionWarnings = ref([])
+const aiPost = async (path, payload) => {
   if (!assistance) throw Error('AI 设置尚未就绪，请刷新页面。')
-  return assistance.call(path, payload)
+  const response = await assistance.call(path, payload)
+  if (disposed) return response
+  if (Array.isArray(response.warnings)) {
+    suggestionWarnings.value = [...new Set([...suggestionWarnings.value, ...response.warnings.filter(item => typeof item === 'string')])]
+  }
+  return response
 }
 let disposed = false, noticeTimer
 onBeforeUnmount(() => { disposed = true; clearTimeout(noticeTimer) })
@@ -361,6 +385,27 @@ watch([draft, logicError], ([strategy, error]) => {
 function diagnostics(data) {
   return Object.entries(data || {}).flatMap(([key, values]) => [values].flat().map(value => `${key}: ${value}`))
 }
+const preflightHints = computed(() => buildSearchHints(preflight.value?.warnings))
+function findHintTerm(hint) {
+  const normalized = value => value.trim().replace(/\s+/g, ' ').toLowerCase()
+  for (const item of draft.value.groups.filter(group => group.enabled)) {
+    const index = item.terms.findIndex(term => term.field !== 'Mesh' && normalized(term.text) === normalized(hint.text)
+      && (!hint.field || term.field.toLowerCase() === hint.field || pubmedFields.value.some(field => field.tag === term.field && field.label.toLowerCase() === hint.field)))
+    if (index !== -1) return { item, index }
+  }
+  return null
+}
+function editHintTerm(hint) {
+  const match = findHintTerm(hint)
+  if (!match) return
+  groupExpansion.value[match.item.key] = true
+  expanded.value = match.item.key
+  openTermEntry(match.item, 'free', match.index)
+}
+function deleteHintTerm(hint) {
+  const match = findHintTerm(hint)
+  if (match) removeTerm(match.item, match.index)
+}
 const hasUnverified = computed(() => draft.value.groups.some(g => g.enabled &&
   g.terms.some(t => t.field === 'Mesh' && !t.mesh_uri)))
 const draftKey = () => `research-search-draft-v2:${props.userId}:${props.projectId}`
@@ -385,6 +430,7 @@ function reviewRow(data = {}) {
 function openWizard(step, singleGroup) {
   addingGroup.value = singleGroup
   wizardError.value = ''
+  suggestionWarnings.value = []
   reviewRows.value = singleGroup ? [reviewRow()] : []
   wizardStep.value = step
   groupWizard.value.showModal()
@@ -533,6 +579,7 @@ function resetDraft() {
   rememberTopicDraft(topicDraft)
   committedTopic.value = ''; nextGroupNumber = 0; lastSaved = null
   draft.value = emptyDraft()
+  suggestionWarnings.value = []
   emit('topic-change', '')
   adoptedTopic.value = ''
   reviewRows.value = []
@@ -724,6 +771,7 @@ async function regenerateGroup(item) {
   const context = groupContext(item)
   regenerating.value = item.key
   error.value = ''
+  suggestionWarnings.value = []
   try {
     const row = await loadCandidates({ name: item.name, definition: item.definition })
     if (!draft.value.groups.includes(item) || context !== groupContext(item)) return
@@ -810,6 +858,7 @@ function commitTopic() {
 function restore(v, initial = false) {
   if (!initial && !window.confirm('载入版本将替换当前未保存的编辑，是否继续？')) return
   if (!initial) rememberTopicDraft(topicDraft)
+  suggestionWarnings.value = []
   lastSaved = null
   const snapshot = renumberGroups({ date_range: {}, custom_study_types: {}, ...v.snapshot, topic_id: v.snapshot.topic_id || (v.id ? `legacy:${v.id}` : globalThis.crypto.randomUUID()) })
   committedTopic.value = (snapshot.topic || '').trim()
@@ -914,7 +963,19 @@ button.primary:hover:not(:disabled) { background: #5945ca; }
 button.quiet { background: transparent; border-color: transparent; padding: 4px 7px; font-size: 12px; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #9d8ce8; outline-offset: 2px; }
 .hint, .section-title h2 span { color: var(--design-muted); font-size: 12px; }
-.editor-layout { display: grid; grid-template-columns: minmax(0,1fr) 330px; gap: 20px; margin-top: 22px; align-items: start; }
+.search-hint { display:flex; gap:8px; margin-top:10px; padding:10px; border:1px solid #e4e0f5; border-radius:10px; background:#f8f7ff; font-size:12px; line-height:1.6; color:#62647b; }
+.search-hint-icon { width:16px; height:16px; flex-shrink:0; margin-top:2px; color:#8170cd; }
+.search-hint-content { min-width:0; flex:1; }
+.search-hint-content > strong { color:#5a527e; font-weight:600; }
+.search-hint-content > p { margin:3px 0 0; overflow-wrap:anywhere; }
+.hint-terms { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
+.hint-term { display:inline-flex; align-items:baseline; gap:8px; min-width:0; max-width:100%; padding:3px 7px; border:1px solid #e0dced; border-radius:6px; background:#fff; color:#5c5676; font-size:12px; line-height:1.6; text-align:left; }
+.hint-term-label { min-width:0; overflow-wrap:anywhere; }
+.hint-term-actions { display:inline-flex; align-items:center; flex-shrink:0; gap:6px; }
+.hint-term-actions .hint-term-action { border:0; padding:0 2px; background:transparent; color:var(--design-accent); font-size:11px; line-height:20px; white-space:nowrap; border-radius:4px; }
+.hint-term-actions .hint-term-delete { color:#9a7180; }
+.hint-term-actions .hint-term-delete:hover:not(:disabled) { background:#fff1f2; color:#be123c; }
+.editor-layout { display: grid; grid-template-columns: minmax(0,1fr) 360px; gap: 20px; margin-top: 22px; align-items: start; }
 .concept-column > .section-title { margin-bottom: 12px; }
 .empty { text-align: center; padding: 52px 20px; background: white; border: 1px dashed #dce0ed; border-radius: 12px; }
 .empty > span { font-size: 28px; color: #8b74db; }
@@ -960,10 +1021,11 @@ pre { margin: 5px 0 8px; padding: 12px; max-height: 270px; overflow: auto; white
 .query-logic { padding-bottom: 12px; margin-bottom: 11px; border-bottom: 1px solid #edf0f6; }
 .query-logic .hint { margin-top: 5px; }
 .preflight-result { margin-top: 12px; padding: 10px; background: #f6f7fb; border-radius: 8px; overflow-wrap: anywhere; }
-.preflight-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.preflight-copy { flex: 1; min-width: 140px; }
-.preflight-copy .hint { margin: 4px 0 0; }
-.preflight-summary button { flex-shrink: 0; margin-left: auto; }
+.preflight-summary { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; }
+.preflight-copy { min-width:0; }
+.preflight-copy strong { display:block; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+.preflight-copy .hint { margin:3px 0 0; font-size:11px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.preflight-summary > button { margin:0; padding:6px 9px; min-height:32px; border-radius:8px; font-size:12px; line-height:18px; white-space:nowrap; }
 .term-annotation { margin-left: 5px; color: var(--design-muted); font-size: 11px; }
 .query-actions, .dialog-actions { display: flex; gap: 8px; margin-top: 16px; }
 .query-actions > button { flex: 1; }
@@ -1024,9 +1086,11 @@ summary { cursor: pointer; }
 .wizard-footer > button { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .group-wizard .wizard-scroll-region > .error { margin: 9px 24px 0; }
 .mode-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-.mode-choices label { padding: 16px; border: 1px solid #dce1ee; border-radius: 10px; cursor: pointer; }
+.mode-choices label { display:grid; grid-template-columns:18px minmax(0,1fr); column-gap:10px; row-gap:8px; align-items:center; padding:16px; border:1px solid #dce1ee; border-radius:10px; cursor:pointer; }
+.mode-choices input[type=radio] { grid-column:1; grid-row:1; width:16px; height:16px; padding:0; margin:0; align-self:center; }
+.mode-choices strong { grid-column:2; grid-row:1; min-width:0; line-height:1.5; }
 .mode-choices label.chosen { border-color: var(--design-accent); background: #f5f6ff; }
-.mode-choices span { display: block; margin-top: 5px; }
+.mode-choices .hint { grid-column:1 / -1; margin:0; line-height:1.7; }
 .review-concepts { display:grid; gap:12px; margin:16px 0; }
 .review-concept-card { padding:14px 16px; border:1px solid #e2e8f0; border-radius:12px; background:#fafbff; }
 .review-concept-heading { display:flex; align-items:flex-end; gap:12px; margin-bottom:12px; }
@@ -1042,6 +1106,8 @@ summary { cursor: pointer; }
 .group-term-count { color:#94a3b8; font-size:.68rem; white-space:nowrap; }
 @media(max-width:600px) { .review-concept-card { padding:12px; }.review-concept-heading { gap:8px; }.review-concept-badge { max-width:100px; }.group-term-count { width:100%; padding-left:32px; }.concept-list-actions { width:100%; } }
 .feedback { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: #eeebff; color: #5240b7; }
+.suggestion-warnings { overflow-wrap: anywhere; }
+.suggestion-warnings p { margin: 4px 0; font-size: 13px; line-height: 1.6; }
 .error, .feedback.error { color: #a42643; }
 @media (max-width: 1050px) { .editor-layout { grid-template-columns: minmax(0,1fr); } .query-panel { position: static; } }
 @media (max-width: 600px) {

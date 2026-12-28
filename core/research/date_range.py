@@ -37,6 +37,4 @@ def apply_date_range(query, value=None):
     start = dates.get('from', '1000-01-01').replace('-', '/')
     end = dates.get('to', '3000-12-31').replace('-', '/')
     result = f'({query.strip()}) AND ("{start}"[dp] : "{end}"[dp])'
-    if len(result) > 5000:
-        raise ResearchError('添加日期后的检索式超过 5000 字符，请精简词条。')
     return result

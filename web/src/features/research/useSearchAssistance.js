@@ -46,7 +46,8 @@ export function createSearchAssistance(projectId, userId, api = { getResearch, l
         ? await api.getResearch(`ai-calls/${request.callId}/`)
         : await api.postResearch(request.path, request.payload, { headers: { 'Idempotency-Key': request.id } })
       notifyTasks()
-      const deadline = Date.now() + 120000
+      // The worker allows 180s generation plus settlement/recovery time.
+      const deadline = Date.now() + 300000
       while (result?.call_id) {
         request.callId = result.call_id; pending.value = request; save()
         if (disposed || Date.now() >= deadline) throw Error('AI 任务仍在后台执行，请通过任务与日志查看进度或恢复上次结果。')

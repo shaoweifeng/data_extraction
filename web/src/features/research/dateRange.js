@@ -19,7 +19,6 @@ export function applyDateRange(query, value) {
   const start = (dates.from || '1000-01-01').replaceAll('-', '/')
   const end = (dates.to || '3000-12-31').replaceAll('-', '/')
   const result = `(${query.trim()}) AND ("${start}"[dp] : "${end}"[dp])`
-  if (result.length > 5000) throw Error('添加日期后的检索式超过5000字符。')
   return result
 }
 export function dateRangeLabel(value) {

@@ -20,7 +20,7 @@
                   <label>数据库<select v-model="s.form.source"><option value="pubmed">PubMed</option></select></label>
                   <label>预览范围<select v-model.number="s.form.limit"><option :value="50">前 50 条</option><option :value="100">前 100 条</option><option :value="200">前 200 条</option></select></label>
                 </div>
-                <label>检索式<textarea v-model="s.form.query" rows="4" minlength="2" maxlength="5000" required placeholder="粘贴数据库原生检索式，也可返回第一步设计" /></label>
+                <label>检索式<textarea v-model="s.form.query" rows="4" minlength="2" required placeholder="粘贴数据库原生检索式，也可返回第一步设计" /></label>
                 <PublicationDateFilter v-model="s.form.date_range" :disabled="s.busy" />
                 <div class="execute-actions"><button class="primary" :disabled="s.busy || !s.initialized || !!s.activeRun">获取预览</button><span class="hint">{{ s.activeRun ? `检索 #${runNumber(s.activeRun)} 正在${statusLabel(s.activeRun.status)}，可在下方停止。` : '数据库检索不消耗 AI 积分。' }}</span></div>
               </form>

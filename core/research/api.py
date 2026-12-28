@@ -123,8 +123,8 @@ def searches(request):
         data['active_run'] = search_payload(running) if running else None
         return Response(data)
     source, query = request.data.get('source'), request.data.get('query')
-    if source not in ('pubmed', 'europe_pmc') or not isinstance(query, str) or not 2 <= len(query.strip()) <= 5000:
-        raise ResearchError('请选择 PubMed/Europe PMC，并提供 2–5000 字符的检索式。')
+    if source not in ('pubmed', 'europe_pmc') or not isinstance(query, str) or len(query.strip()) < 2:
+        raise ResearchError('请选择 PubMed/Europe PMC，并提供至少 2 字符的检索式。')
     from .date_range import normalize_date_range, apply_date_range
     date_range = normalize_date_range(request.data.get('date_range'))
     if date_range and source != 'pubmed':

@@ -89,7 +89,7 @@ class StrategyTests(SimpleTestCase):
 
     @patch('core.research.ai.call_ai')
     def test_ai_proposes_free_terms_and_unverified_mesh(self, factory):
-        factory.return_value = (json.dumps({'groups': [{'name': '运动', 'free_terms': ['exercise'], 'mesh_candidates': ['Exercise']}]}), {}, 'mock')
+        factory.return_value = (json.dumps({'groups': [{'name': '运动', 'definition': '运动干预相关研究', 'free_terms': ['exercise'], 'mesh_candidates': ['Exercise']}]}), {}, 'mock')
         result = suggest('运动与认知')
         self.assertEqual(result['groups'][0]['terms'], [{'text': 'exercise', 'field': 'tiab'}])
         self.assertEqual(result['groups'][0]['mesh_candidates'], ['Exercise'])
@@ -181,13 +181,13 @@ class BooleanLogicTests(SimpleTestCase):
 class SingleConceptTests(SimpleTestCase):
     @patch('core.research.ai.call_ai')
     def test_one_concept_without_whole_topic_and_no_implicit_verification(self, factory):
-        factory.return_value = (json.dumps({'groups': [{'name': 'different label', 'free_terms': ['cognition','cognitive function'], 'mesh_candidates': ['Cognition']}]}), {}, 'mock')
+        factory.return_value = (json.dumps({'groups': [{'name': 'different label', 'definition':'认知功能及其领域', 'free_terms': ['cognition','cognitive function'], 'mesh_candidates': ['Cognition']}]}), {}, 'mock')
         result = suggest('', concept='认知功能')
         self.assertEqual(len(result['groups']),1)
         self.assertEqual(result['groups'][0]['name'],'认知功能')
         self.assertEqual(result['groups'][0]['terms'][0]['field'],'tiab')
         self.assertEqual(result['groups'][0]['mesh_candidates'],['Cognition'])
-        self.assertEqual(result['prompt_version'],'concept-group-v2')
+        self.assertEqual(result['prompt_version'],'concept-group-v3')
         self.assertIn('指定概念', factory.call_args[0][0])
         with self.assertRaises(ResearchError): suggest('', concept='')
 

@@ -1,11 +1,99 @@
 import {afterEach,describe,it,expect,vi} from 'vitest'
-import {createSSRApp} from 'vue'
+import {createSSRApp,ref} from 'vue'
 import {renderToString} from '@vue/server-renderer'
 import Builder from './SearchStrategyBuilder.vue'
 import { postResearch } from '../api'
 vi.mock('../api',()=>({getResearch:vi.fn(),postResearch:vi.fn()}))
 afterEach(()=>vi.unstubAllGlobals())
 describe('search entry points',()=>{
+ it('presents phrase guidance and opens the matching field-specific term editor without changing the query',async()=>{
+  let b
+  const component={...Builder,setup(props,context){
+   b=Builder.setup(props,context)
+   b.draft.value.topic='每日步数'
+   b.draft.value.groups=[b.group({name:'标题词',enabled:true,terms:[{text:'step count per day',field:'ti'}]}),b.group({name:'结局',enabled:true,terms:[{text:'step count per day',field:'tiab'}]})]
+   b.preflight.value={sourceQuery:b.localQuery.value,count:100,checked_at:'2026-12-28T12:00:00Z',errors:{},warnings:{quotedphrasesnotfound:['"step count per day"[tiab]']}}
+   return b
+  }}
+  const html=await renderToString(createSSRApp(component,{projectId:1}))
+  expect(html).toContain('检索词优化建议')
+  expect(html).toContain('核对表达方式')
+  expect(html).toContain('aria-label="修改检索词 step count per day"')
+  expect(html).toContain('aria-label="删除检索词 step count per day"')
+  expect(html).toContain('进入题录预览')
+  expect(html).not.toContain('PubMed 返回的警告')
+  expect(html).not.toContain('quotedphrasesnotfound:')
+  const originalQuery=b.localQuery.value
+  const showModal=vi.fn();b.termDialog.value={showModal}
+  b.editHintTerm(b.preflightHints.value[0].terms[0])
+  expect(showModal).toHaveBeenCalledOnce()
+  expect(b.termEntry.value.groupKey).toBe(b.draft.value.groups[1].key)
+  expect(b.termEntry.value.text).toBe('step count per day')
+  expect(b.groupIsOpen(b.draft.value.groups[1])).toBe(true)
+  expect(b.localQuery.value).toBe(originalQuery)
+ })
+ it('deletes the linked free term and updates the query while preserving other fields and MeSH terms',async()=>{
+  let b
+  const component={...Builder,setup(props,context){
+   b=Builder.setup(props,context)
+   b.draft.value.groups=[b.group({name:'标题',enabled:true,terms:[{text:'step count per day',field:'ti'}]}),
+    b.group({name:'步数',enabled:true,terms:[{text:'daily steps',field:'tiab'},{text:'step count per day',field:'tiab'},{text:'step count per day',field:'Mesh'}]})]
+   b.preflight.value={sourceQuery:b.localQuery.value,count:100,checked_at:'2026-12-28T12:00:00Z',errors:{},warnings:{quotedphrasesnotfound:['"step count per day"[tiab]']}}
+   return b
+  }}
+  await renderToString(createSSRApp(component,{projectId:1}))
+  const hint=b.preflightHints.value[0].terms[0]
+  const oldQuery=b.localQuery.value
+  b.deleteHintTerm(hint)
+  expect(b.draft.value.groups[0].terms).toEqual([{text:'step count per day',field:'ti'}])
+  expect(b.draft.value.groups[1].terms).toEqual([{text:'daily steps',field:'tiab'},{text:'step count per day',field:'Mesh'}])
+  expect(b.localQuery.value).not.toContain('"step count per day"[tiab]')
+  expect(b.localQuery.value).toContain('"daily steps"[tiab]')
+  expect(b.localQuery.value).toContain('"step count per day"[ti]')
+  expect(b.localQuery.value).not.toBe(oldQuery)
+  expect(b.preflight.value.sourceQuery).not.toBe(b.localQuery.value)
+  b.deleteHintTerm(hint)
+  expect(b.draft.value.groups[1].terms).toHaveLength(2)
+ })
+ it('escapes unlinked phrases and retains generic guidance without exposing upstream messages',async()=>{
+  const phrase='<img src=x onerror=alert(1)> '+ 'very long phrase '.repeat(12)
+  const component={...Builder,setup(props,context){
+   const b=Builder.setup(props,context)
+   b.draft.value.groups=[b.group({name:'主题',enabled:true,terms:[{text:'daily steps',field:'tiab'}]})]
+   b.preflight.value={sourceQuery:b.localQuery.value,count:1,checked_at:'2026-12-28T12:00:00Z',errors:{},warnings:{quotedphrasesnotfound:[`"${phrase}"[tiab]`],outputmessages:['unknown-code-from-provider']}}
+   return b
+  }}
+  const html=await renderToString(createSSRApp(component,{projectId:1}))
+  expect(html).toContain('&lt;img')
+  expect(html).not.toContain('<img src=x')
+  expect(html).not.toContain('aria-label="修改检索词')
+  expect(html).toContain('检索条件检查提示')
+  expect(html).not.toContain('unknown-code-from-provider')
+ })
+ it('shows quantity adjustments inside the confirmation dialog and preserves specific failures',async()=>{
+  const warning='第 1 组「成年人」返回 16 个自由词，已按返回顺序保留前 15 个。'
+  const call=vi.fn().mockResolvedValue({groups:[{name:'成年人',definition:'成年人群',terms:[{text:'adult',field:'tiab'}]}],warnings:[warning]})
+  const ai={call,ready:ref(true),pending:ref(null),busy:ref(false),loading:ref(false),providers:ref([]),modelId:ref('mock')}
+  let b
+  const component={...Builder,async setup(props,context){
+   b=Builder.setup(props,context)
+   b.draft.value.topic='成年人研究'
+   await b.loadDecomposition()
+   return b
+  }}
+  const html=await renderToString(createSSRApp(component,{projectId:1}).provide('researchAssistance',ai))
+  expect(b.reviewRows.value).toHaveLength(1)
+  expect(b.suggestionWarnings.value).toEqual([warning])
+  const dialog=html.match(/<dialog[^>]*group-wizard[\s\S]*?<\/dialog>/)[0]
+  expect(dialog).toContain(warning)
+  call.mockRejectedValueOnce({response:{data:{error:'AI 概念建议解析失败：第 1 组的 free_terms 必须是非空数组。'}}})
+  b.wizardStep.value='mode'
+  await b.advanceWizard()
+  expect(b.wizardError.value).toContain('free_terms 必须是非空数组')
+  expect(b.reviewRows.value).toHaveLength(1)
+  b.restore({snapshot:{topic:'其他主题',groups:[]}},true)
+  expect(b.suggestionWarnings.value).toEqual([])
+ })
  it('deletes the selected topic history after confirmation and clears its current draft',async()=>{
   vi.stubGlobal('window',{confirm:vi.fn(()=>true)})
   let b

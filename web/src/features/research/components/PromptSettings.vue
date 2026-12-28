@@ -22,7 +22,7 @@ const emit=defineEmits(['close','saved'])
 const assistance=inject('researchAssistance',null)
 let disposed=false,noticeTimer
 onBeforeUnmount(()=>{disposed=true;clearTimeout(noticeTimer)})
-const dialog=ref(null),loading=ref(false),busy=ref(false),loaded=ref(false),error=ref(''),message=ref(''),config=ref({topic_prompt:'',concept_prompt:'',free_limit:15,mesh_limit:5}),defaults=ref(null),activeConfig=ref(null),versions=ref([]),activeId=ref(null),historyId=ref(''),mode=ref('concept'),topic=ref(''),concept=ref(''),result=ref(null),rendered=ref(''),stale=ref(false)
+const dialog=ref(null),loading=ref(false),busy=ref(false),loaded=ref(false),error=ref(''),message=ref(''),config=ref({topic_prompt:'',concept_prompt:'',free_limit:30,mesh_limit:5}),defaults=ref(null),activeConfig=ref(null),versions=ref([]),activeId=ref(null),historyId=ref(''),mode=ref('concept'),topic=ref(''),concept=ref(''),result=ref(null),rendered=ref(''),stale=ref(false)
 const activeNumber=computed(()=>versions.value.find(v=>v.id===activeId.value)?.project_number)
 const dirty=computed(()=>activeConfig.value && ['topic_prompt','concept_prompt','free_limit','mesh_limit'].some(k=>config.value[k]!==activeConfig.value[k]))
 const clone=v=>JSON.parse(JSON.stringify(v))

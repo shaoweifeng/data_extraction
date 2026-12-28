@@ -151,6 +151,10 @@ class OpenAICompatibleProvider(BaseAIProvider):
             "temperature": 0.1,
             "max_tokens": int(self.config.get('max_output_tokens', 4000)),
         }
+        # Callers requiring machine-readable output opt in at the API level.
+        # Other AI features keep their existing request format.
+        if self.config.get('response_format') is not None:
+            payload['response_format'] = self.config['response_format']
         # 各厂商的 OpenAI 兼容接口使用不同扩展字段：Qwen 使用顶层布尔值，
         # DeepSeek 与豆包使用 thinking.type。初筛默认关闭，任务可显式开启。
         if self.provider_id in ("glm", "kimi"):
@@ -199,6 +203,8 @@ class OpenAICompatibleProvider(BaseAIProvider):
                     service_tier=body.get("service_tier") or self.service_tier,
                     provider_request_id=request_id,
                 )
+                if token_usage is not None and self.config.get('capture_finish_reason'):
+                    token_usage['finish_reason'] = body['choices'][0].get('finish_reason')
                 if not content.strip():
                     logger.warning("[%s] 未返回完整回答", self.model)
                     return None, token_usage

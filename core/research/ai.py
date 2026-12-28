@@ -66,7 +66,7 @@ def _invoke_provider(model_id, config, prompt):
             input=json.dumps({'model_id': model_id, 'config': config, 'prompt': prompt}),
             capture_output=True, text=True, timeout=budget()['ai_seconds'], cwd=str(Path(__file__).resolve().parents[2]),
             env={**os.environ, 'DJANGO_SETTINGS_MODULE': os.environ.get('DJANGO_SETTINGS_MODULE', 'platform_backend.settings')})
-        if result.returncode or len(result.stdout.encode('utf-8')) > 256*1024:
+        if result.returncode or len(result.stdout.encode('utf-8')) > budget()['ai_runner_bytes']:
             raise ValueError('provider failed')
         body = json.loads(result.stdout)
         if not isinstance(body, dict):
@@ -111,15 +111,23 @@ def call_ai(prompt):
         raise ResearchError('AI 操作缺少公共执行器的并发租约。', code='search_slots_unavailable', status=503)
     if not Task.objects.filter(pk=row.task_id, status='running').exists():
         raise ResearchError('AI 操作已被停止。', code='search_ai_stopped', status=409)
-    config = {**config, 'timeout': 35, 'thinking_enabled': False, 'max_output_tokens': limits['ai_output_tokens'],
-              'reject_prompt_truncation': True}
+    config = {**config, 'timeout': limits['ai_seconds']-10, 'thinking_enabled': False,
+              'max_output_tokens': limits['ai_output_tokens'],
+              'reject_prompt_truncation': True, 'capture_finish_reason': True,
+              'response_format': {'type': 'json_object'}}
     response, usage = _invoke_provider(row.model_id, config, prompt)
     row.usage, row.response = usage or {}, response if isinstance(response, str) else ''
     row.save(update_fields=['usage', 'response'])  # Journal BEFORE protocol/JSON validation.
     if not usage or not usage.get('call_details') or not (usage.get('total') or usage.get('total_tokens')):
         raise ResearchError('模型未返回可审计用量，本次不发布结果、不扣积分。', code='search_usage_missing', status=502)
-    if not row.response or len(row.response.encode('utf-8')) > 65536:
-        raise ResearchError('模型响应为空或超过输出预算，请重试。', code='search_response_invalid', status=502)
+    if usage.get('finish_reason') in ('length', 'max_tokens'):
+        raise ResearchError(f'模型因输出长度上限提前结束（本次请求上限 {limits["ai_output_tokens"]} tokens），结果可能不完整，未发布建议。请减少一次生成的概念组或词条数后重试。',
+                            code='search_output_truncated', status=502)
+    if not row.response:
+        raise ResearchError('模型未返回回答正文，请重试或更换模型。', code='search_response_invalid', status=502)
+    if len(row.response.encode('utf-8')) > limits['ai_response_bytes']:
+        raise ResearchError('模型回答超过单次响应大小预算（512 KiB），未截取或发布建议，请减少一次生成的概念组或词条数。',
+                            code='search_response_too_large', status=502)
     return row.response, row.usage, row.model_id
 
 

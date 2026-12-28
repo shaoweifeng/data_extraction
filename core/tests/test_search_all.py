@@ -43,6 +43,31 @@ class AllSearchApiTests(TestCase):
         self.client=APIClient();self.client.force_authenticate(self.user)
 
     @patch('core.executors.celery_tasks.execute_async_step.apply_async')
+    def test_long_query_is_preserved_when_creating_and_reading_a_search(self,delay):
+        delay.return_value.id='long-query-task'
+        query=' OR '.join(f'"research synonym {i}"[tiab]' for i in range(500))
+        response=self.client.post('/api/research/searches/',{'project_id':self.project.pk,'source':'pubmed',
+            'query':query,'date_range':{'from':'2020-01-01'},'preview':True},format='json')
+        self.assertEqual(response.status_code,202,response.data)
+        row=LiteratureSearch.objects.get(pk=response.data['id'])
+        self.assertGreater(len(row.query),10000)
+        self.assertIn(query,row.query)
+        self.assertEqual(row.strategy_snapshot['input_query'],query)
+        fetched=self.client.get(f'/api/research/searches/{row.pk}/')
+        self.assertEqual(fetched.data['query'],row.query)
+
+    def test_network_failure_is_saved_and_returned_with_specific_reason(self):
+        run=LiteratureSearch.objects.create(project=self.project,source='pubmed',query='asthma',limit=50)
+        with patch('core.research.network.paced'),patch('core.research.network._open_pinned',side_effect=ConnectionRefusedError()):
+            with self.assertRaises(ResearchError):run_search(run)
+        run.refresh_from_db()
+        self.assertEqual(run.status,'failed')
+        self.assertIn('拒绝连接',run.error)
+        response=self.client.get(f'/api/research/searches/{run.pk}/')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.data['error'],run.error)
+
+    @patch('core.executors.celery_tasks.execute_async_step.apply_async')
     def test_default_is_all_and_cancel_queued_job(self, delay):
         delay.return_value.id = 'test-search-delivery'
         response=self.client.post('/api/research/searches/',dict(project_id=self.project.pk,source='pubmed',query='asthma'),format='json')

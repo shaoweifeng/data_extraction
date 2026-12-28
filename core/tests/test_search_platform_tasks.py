@@ -142,7 +142,8 @@ class SearchPlatformTaskTests(TestCase):
         ResearchAICall.objects.filter(pk=row.pk).update(status='running', created_at=timezone.now()-timedelta(hours=1))
         Task.objects.filter(pk=row.task_id).update(status='running', started_at=timezone.now())
         self.assertEqual(recover_ai_calls(), 0)
-        Task.objects.filter(pk=row.task_id).update(started_at=timezone.now()-timedelta(minutes=2))
+        from core.research.limits import budget
+        Task.objects.filter(pk=row.task_id).update(started_at=timezone.now()-timedelta(seconds=budget()['ai_seconds']+61))
         self.assertEqual(recover_ai_calls(), 1)
         row.refresh_from_db()
         self.assertEqual(row.status, 'failed')

@@ -73,12 +73,14 @@ class _PinnedHTTPS(_PinnedHTTP):
             raise
 
 
-def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=None, request_headers=None):
+def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=None, request_headers=None,
+                 method='GET', body=None):
     parsed = urlsplit(checked_url(url))
     port = 443 if parsed.scheme == 'https' else 80
     addresses = public_addresses(parsed.hostname, port, timeout)
     connection = None
     timed_out = False
+    last_error = None
     for index, address in enumerate(addresses):
         if index and budget:
             budget.check()
@@ -91,17 +93,18 @@ def _open_pinned(url, *, timeout, deadline=None, budget=None, response_class=Non
         if response_class is not None:
             connection.response_class = response_class
         try:
-            connection.request('GET', urlunsplit(('', '', parsed.path, parsed.query, '')),
+            connection.request(method, urlunsplit(('', '', parsed.path, parsed.query, '')), body=body,
                 headers={'User-Agent': 'MetaFlow-Fulltext/1.0', 'Accept-Encoding': 'identity',
                          'Accept': 'application/json, application/pdf, application/octet-stream;q=0.8',
                          **(request_headers or {})})
             return connection, connection.getresponse()
         except (OSError, http.client.HTTPException) as exc:
+            last_error = exc
             timed_out |= isinstance(exc, TimeoutError)
             connection.close()
     if timed_out:
-        raise FulltextError('network_timeout', '全文来源未及时响应。')
-    raise FulltextError('network_failed', '全文来源连接失败。')
+        raise FulltextError('network_timeout', '全文来源未及时响应。') from last_error
+    raise FulltextError('network_failed', '全文来源连接失败。') from last_error
 
 
 class SharedNetworkBudget:

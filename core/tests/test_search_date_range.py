@@ -5,6 +5,15 @@ from core.research.strategy import compile_strategy
 
 
 class PublicationDateTests(SimpleTestCase):
+    def test_long_compiled_query_and_date_filter_are_not_cut_at_5000(self):
+        data={'topic':'长检索式','groups':[{'name':f'概念{g}','terms':[
+            {'text':f'long research concept {g} synonym {i}','field':'tiab'} for i in range(30)]} for g in range(8)],
+            'date_range':{'from':'2020-01-01'}}
+        result=compile_strategy(data)
+        self.assertGreater(len(result['query']),10000)
+        self.assertIn('long research concept 7 synonym 29',result['query'])
+        self.assertTrue(result['query'].endswith('"3000/12/31"[dp])'))
+
     def test_ranges_are_outer_and_constraints_even_with_not_or_logic(self):
         dates = {'from':'2020-01-01','to':'2024-02-29'}
         data={'topic':'日期测试','operator':'OR','study_operator':'NOT','study_types':['cohort'],

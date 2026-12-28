@@ -19,9 +19,12 @@ def request(session, url, params):
             return bounded_get(url, params, checkpoint=getattr(session, '_search_checkpoint', lambda: None),
                                max_bytes=getattr(session, '_search_max_bytes', 8*1024*1024),
                                total_deadline=getattr(session, '_search_deadline', None))
-        except requests.HTTPError:
+        except requests.HTTPError as exc:
             if attempt == 2:
-                raise
+                status=exc.response.status_code if exc.response is not None else None
+                if status == 429:
+                    raise ResearchError('检索来源限流（HTTP 429），已重试 3 次，请稍后再试。',code='search_upstream_rate_limited',status=503) from exc
+                raise ResearchError(f'检索来源暂不可用（HTTP {status or "未知"}），已重试 3 次，请稍后再试。',code='search_upstream_unavailable',status=502) from exc
             getattr(session, '_search_checkpoint', lambda: None)()
             time.sleep(.5*(attempt+1))
 
@@ -33,7 +36,10 @@ def content(node, path):
 
 def parse_pubmed(text):
     from .metadata import pubmed_record
-    root = ET.fromstring(text)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ResearchError('PubMed 返回的题录 XML 格式无效，请稍后重试。',code='search_invalid_xml',status=502) from exc
     if root.find('.//ERROR') is not None:
         raise ResearchError('PubMed 返回错误，请修改检索式后重试。')
     records = []
@@ -45,24 +51,44 @@ def parse_pubmed(text):
     return records
 
 
+def read_json(response, key=None):
+    try:
+        data=response.json()
+    except (ValueError,TypeError) as exc:
+        raise ResearchError('检索来源返回的 JSON 格式无效，请稍后重试。',code='search_invalid_json',status=502) from exc
+    if not isinstance(data,dict) or (key is not None and not isinstance(data.get(key),dict)):
+        raise ResearchError('检索来源响应缺少预期的数据字段，请稍后重试。',code='search_invalid_response',status=502)
+    return data[key] if key is not None else data
+
+
+def source_count(value):
+    try:
+        if isinstance(value,bool):raise ValueError()
+        count=int(value)
+        if count<0:raise ValueError()
+        return count
+    except (ValueError,TypeError,OverflowError) as exc:
+        raise ResearchError('检索来源返回的文献数量缺失或无效，请稍后重试。',code='search_invalid_response',status=502) from exc
+
+
 def pubmed_batches(get, query, result, all_records, limit):
     """Disjoint UID partitions avoid PubMed's per-query 9999-ID ceiling."""
     def search(expression, maximum):
-        data = get('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',
+        data = read_json(get('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',
             {'db': 'pubmed', 'term': expression, 'retmode': 'json', 'retmax': maximum,
-             'sort': 'pub date'}).json()['esearchresult']
+             'sort': 'pub date'}),'esearchresult')
         if data.get('error') or data.get('errorlist'):
             raise ResearchError('PubMed 未接受检索式或分片条件。')
         return data
 
     def split(lo, hi, parent):
-        count = int(parent['count'])
+        count = source_count(parent.get('count'))
         if count <= 9999:
             ids = parent.get('idlist', [])
             if len(ids) != count:
                 parent = search(f'({query}) AND {lo}:{hi}[uid]', 9999)
                 ids = parent.get('idlist', [])
-            if len(ids) != int(parent['count']):
+            if len(ids) != source_count(parent.get('count')):
                 raise ResearchError('PubMed 分片取号不完整，请重试。')
             for i in range(0, len(ids), 100):
                 yield ids[i:i+100]
@@ -72,7 +98,7 @@ def pubmed_batches(get, query, result, all_records, limit):
         mid = (lo + hi) // 2
         left = search(f'({query}) AND {lo}:{mid}[uid]', 9999)
         right = search(f'({query}) AND {mid+1}:{hi}[uid]', 9999)
-        if int(left['count']) + int(right['count']) != count:
+        if source_count(left.get('count')) + source_count(right.get('count')) != count:
             raise ResearchError('PubMed 索引在获取期间变化或分片数量不一致，请重试。')
         yield from split(lo, mid, left)
         yield from split(mid+1, hi, right)
@@ -143,8 +169,8 @@ def run_search(run, *, reporter=None):
     seen = set()
     try:
         if run.source == 'pubmed':
-            result = get(base + 'esearch.fcgi', {'db': 'pubmed', 'term': run.query, 'retmode': 'json',
-                'retmax': min(9999, target_count), 'sort': 'pub date'}).json()['esearchresult']
+            result = read_json(get(base + 'esearch.fcgi', {'db': 'pubmed', 'term': run.query, 'retmode': 'json',
+                'retmax': min(9999, target_count), 'sort': 'pub date'}),'esearchresult')
             run.provenance = {**run.provenance, 'database_diagnostics': {
                 'translation': result.get('querytranslation'),
                 'warnings': result.get('warninglist', {}),
@@ -152,7 +178,7 @@ def run_search(run, *, reporter=None):
             }}
             if result.get('error') or result.get('errorlist'):
                 raise ResearchError('PubMed 未接受检索式，请检查字段与布尔表达式。')
-            run.total = int(result['count'])
+            run.total = source_count(result.get('count'))
             run.save(update_fields=['total'])
             pages = iter(pubmed_batches(get, run.query, result, target_count > 9999, target_count))
         cursor = '*'
@@ -166,10 +192,10 @@ def run_search(run, *, reporter=None):
                 if not rows:
                     raise ResearchError('PubMed 题录批次为空，已保存记录保留，请重试。')
             else:
-                result = get('https://www.ebi.ac.uk/europepmc/webservices/rest/search', {
+                result = read_json(get('https://www.ebi.ac.uk/europepmc/webservices/rest/search', {
                     'query': run.query, 'format': 'json', 'resultType': 'core',
-                    'pageSize': min(100, target_count-len(seen)), 'cursorMark': cursor}).json()
-                run.total = int(result['hitCount'])
+                    'pageSize': min(100, target_count-len(seen)), 'cursorMark': cursor}))
+                run.total = source_count(result.get('hitCount'))
                 from .metadata import europe_pmc_record
                 rows = [europe_pmc_record(r) for r in result.get('resultList', {}).get('result', [])]
             new_rows = list({r['identifier']: r for r in rows if r['identifier'] not in seen}.values())

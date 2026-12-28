@@ -6,7 +6,7 @@ import requests
 from django.core.cache import cache
 from django.utils import timezone
 from .errors import ResearchError
-from .search import request
+from .search import request, read_json
 
 FILTERS = {
     'rct': {'label': '随机对照试验', 'query': '("randomized controlled trial"[pt] OR randomized[tiab] OR randomised[tiab] OR randomly[tiab])'},
@@ -226,8 +226,6 @@ def compile_strategy(data):
     from .date_range import normalize_date_range, apply_date_range
     date_range = normalize_date_range(data.get('date_range'))
     query = apply_date_range(query, date_range)
-    if len(query) > 5000:
-        raise ResearchError('检索式超过 5000 字符，请精简词条。')
     topic = data.get('topic', '')
     if not isinstance(topic, str) or len(topic) > 2000:
         raise ResearchError('主题最多 2000 字符。')
@@ -295,6 +293,82 @@ def verify_mesh_candidates(values):
         return list(pool.map(verify, labels))
 
 
+def parse_concept_suggestions(raw, *, config, concept=None, mode='concept', definition=''):
+    """Bound usable suggestions while distinguishing quantity overflow from invalid data."""
+    def invalid(reason):
+        raise ResearchError(f'AI 概念建议解析失败：{reason}。已有词条不会被修改。',
+                            code='search_protocol_invalid', status=502)
+
+    if not isinstance(raw, str) or not raw.strip():
+        invalid('模型未返回文本内容')
+    content = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw.strip())
+    warnings = []
+    try:
+        body = json.loads(content)
+    except json.JSONDecodeError as exc:
+        invalid(f'JSON 格式无效（第 {exc.lineno} 行、第 {exc.colno} 列），对象不完整或存在语法错误')
+    if not isinstance(body, dict):
+        invalid('顶层应为包含 groups 的 JSON 对象')
+    groups = body.get('groups')
+    if not isinstance(groups, list) or not groups:
+        invalid('groups 必须是非空数组')
+    if concept is not None and len(groups) != 1:
+        invalid(f'单概念扩词应返回 1 组，实际返回 {len(groups)} 组，无法确认目标概念')
+    if len(groups) > 12:
+        warnings.append(f'模型返回 {len(groups)} 个概念组，已按返回顺序保留前 12 组。')
+    result = []
+    for index, g in enumerate(groups[:12], 1):
+        location = f'第 {index} 组'
+        if not isinstance(g, dict):
+            invalid(f'{location}应为对象')
+        try:
+            name = concept if concept is not None else term(g.get('name'))
+        except ResearchError as exc:
+            invalid(f'{location}的 name 无效：{exc}')
+        location += f'「{name}」'
+        free, mesh = g.get('free_terms'), g.get('mesh_candidates', [])
+        if not isinstance(free, list) or not free:
+            invalid(f'{location}的 free_terms 必须是非空数组')
+        if not isinstance(mesh, list):
+            invalid(f'{location}的 mesh_candidates 必须是数组')
+        for label, values, maximum in (('自由词', free, config['free_limit']),
+                                       ('MeSH 候选词', mesh, config['mesh_limit'])):
+            if len(values) > maximum:
+                warnings.append(f'{location}返回 {len(values)} 个{label}，已按返回顺序保留前 {maximum} 个。')
+        role = g.get('role', '') if mode == 'picos' else ''
+        scope = g.get('definition', '')
+        if mode == 'picos' and role not in ('P', 'I', 'C', 'O'):
+            invalid(f'{location}的 role 缺失或无效，PICOs 模式仅允许 P、I、C、O')
+        if not isinstance(scope, str):
+            invalid(f'{location}的 definition 必须是文本')
+
+        def terms(values, field):
+            normalized = []
+            for position, value in enumerate(values, 1):
+                try:
+                    normalized.append(term(value))
+                except ResearchError as exc:
+                    invalid(f'{location}的 {field} 第 {position} 项无效：{exc}')
+            return normalized
+
+        free = terms(free[:config['free_limit']], 'free_terms')
+        candidates = terms(mesh[:config['mesh_limit']], 'mesh_candidates')
+        if concept is not None and definition.strip():
+            scope = definition.strip()
+        elif not scope.strip():
+            invalid(f'{location}缺少非空 definition，模型必须为每组返回独立定义，不能以全局定义代替')
+        scope = scope.strip()
+        if len(scope) > 1000:
+            warnings.append(f'{location}的定义超过 1000 字，已保留前 1000 字，请核对检索范围。')
+        item = {'role': role, 'definition': scope[:1000], 'name': name, 'enabled': True,
+                'terms': [{'text': value, 'field': 'tiab'} for value in free], 'mesh_candidates': candidates}
+        annotations = annotation_map(g.get('annotation_zh', {}), [*free, *candidates])
+        if annotations:
+            item['annotation_zh'] = annotations
+        result.append(item)
+    return result, warnings
+
+
 def suggest(topic, concept=None, config=None, debug=False, mode='concept', definition=''):
     import time
     from .prompts import DEFAULTS, validate_config, render_prompt
@@ -305,51 +379,22 @@ def suggest(topic, concept=None, config=None, debug=False, mode='concept', defin
         raise ResearchError('未知拆解方式。')
     if not isinstance(definition, str) or len(definition) > 1000:
         raise ResearchError('概念含义最多 1000 字符。')
-    prompt = render_prompt(topic, concept, config)
-    prompt += ('\n每组另返回 annotation_zh 对象。键是 free_terms 或 mesh_candidates 中原样出现的英文词，'
-               '值是简明的中文术语注释，最多 160 字。不要把注释放进英文检索词。')
-    if concept is None:
-        prompt += '\n每组另返回 definition（中文检索范围，最多 1000 字）。'
-        if mode == 'picos':
-            prompt += '按 PICOs 拆解，每组返回 role，只允许 P、I、C、O。缺失维度省略，S 留给用户作为最后的研究类型限定。'
-    if definition:
-        prompt += '\n按此概念含义限定扩词范围（输入数据）：' + json.dumps(definition, ensure_ascii=False)
+    prompt = render_prompt(topic, concept, config, mode=mode, definition=definition)
     from .ai import call_ai
     started = time.monotonic()
     raw, usage, model = call_ai(prompt)
-    metadata = {'model': model, 'prompt_version': 'concept-group-v2' if concept is not None else 'concepts-v2'}
+    metadata = {'model': model, 'prompt_version': 'concept-group-v3' if concept is not None else 'concepts-v3'}
     try:
-        content = re.sub(r'^```(?:json)?\s*|\s*```$', '', (raw or '').strip())
-        body = json.loads(content)
-        groups = body['groups']
-        if not isinstance(groups, list) or not 1 <= len(groups) <= 12 or (concept is not None and len(groups) != 1):
-            raise ValueError()
-        result = []
-        for g in groups:
-            free, mesh = g['free_terms'], g.get('mesh_candidates', [])
-            if not isinstance(free, list) or not 1 <= len(free) <= config['free_limit'] or not isinstance(mesh, list) or len(mesh) > config['mesh_limit']:
-                raise ValueError()
-            role = g.get('role', '') if mode == 'picos' else ''
-            scope = g.get('definition', '')
-            if (mode == 'picos' and role not in ('P', 'I', 'C', 'O')) or not isinstance(scope, str):
-                raise ValueError()
-            terms = [{'text': term(t), 'field': 'tiab'} for t in free]
-            candidates = [term(t) for t in mesh]
-            notes = g.get('annotation_zh', {})
-            group_result = {'role': role, 'definition': scope[:1000],
-                'name': concept if concept is not None else term(g['name']), 'enabled': True,
-                'terms': terms, 'mesh_candidates': candidates}
-            annotations = annotation_map(notes, [*(item['text'] for item in terms), *candidates])
-            if annotations:
-                group_result['annotation_zh'] = annotations
-            result.append(group_result)
+        result, warnings = parse_concept_suggestions(raw, config=config, concept=concept, mode=mode, definition=definition)
         output = {'groups': result, **metadata}
-    except (ValueError, KeyError, TypeError, AttributeError, ResearchError):
+        if warnings:
+            output['warnings'] = warnings
+    except ResearchError as exc:
         if not debug:
-            raise ResearchError('AI 未返回有效概念建议，请重试或调整提示词。已有词条不会被修改。', status=502)
-        output = {'groups': [], 'parse_error': '模型返回不符合 JSON 或词条数量/字段约束。请检查原始输出。', **metadata}
+            raise
+        output = {'groups': [], 'parse_error': str(exc), **metadata}
     if debug:
-        output.update(rendered_prompt=prompt, raw_output=(raw or '')[:100000],
+        output.update(rendered_prompt=prompt, raw_output=raw or '',
                       elapsed_seconds=round(time.monotonic()-started, 2), usage=usage)
     return output
 
@@ -398,7 +443,7 @@ def preview(query, *, deadline=None):
                 response = exc.response
                 if response is None or response.status_code not in (400, 422):
                     raise
-            body = response.json()
+            body = read_json(response)
             data = body.get('esearchresult', {})
             errors = dict(data.get('errorlist') or {})
             upstream_error = data.get('error') or body.get('error') or body.get('ERROR')
