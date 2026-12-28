@@ -25,10 +25,19 @@
                 <div class="execute-actions"><button class="primary" :disabled="s.busy || !s.initialized || !!s.activeRun">获取预览</button><span class="hint">{{ s.activeRun ? `检索 #${runNumber(s.activeRun)} 正在${statusLabel(s.activeRun.status)}，可在下方停止。` : '数据库检索不消耗 AI 积分。' }}</span></div>
               </form>
               <section class="panel run-list">
-                <div class="section-title"><h2>获取进度与检索记录</h2><div class="actions"><span class="hint">部分结果会保留，重试会新建一轮</span><button :disabled="s.busy || s.loading" @click="ws.refresh()">{{ s.loading ? '刷新中…' : '刷新' }}</button></div></div>
+                <div class="section-title">
+                  <h2>获取进度与检索记录</h2>
+                  <div class="actions">
+                    <select class="history-scope" aria-label="检索记录范围" :value="s.historyScope" :disabled="s.busy || s.loading" @change="ws.setHistoryScope($event.target.value)">
+                      <option value="topic">当前主题</option><option value="project">项目全部主题</option>
+                    </select>
+                    <span class="hint">部分结果会保留，重试会新建一轮</span>
+                    <button :disabled="s.busy || s.loading" @click="ws.refresh()">{{ s.loading ? '刷新中…' : '刷新' }}</button>
+                  </div>
+                </div>
                 <div v-if="s.activeRun && !s.searches.some(run => run.id === s.activeRun.id)" class="active-summary" role="status"><span v-if="s.activeRun.topic && s.activeRun.topic !== s.topic">其他主题「{{ s.activeRun.topic }}」 · </span>检索 #{{ runNumber(s.activeRun) }} {{ statusLabel(s.activeRun.status) }} · 已保存 {{ number(s.activeRun.retrieved) }} 条 <button :disabled="s.busy" @click="ws.view(s.activeRun.id)">查看当前运行</button><button :disabled="s.busy" @click="ws.cancel(s.activeRun.id)">停止获取</button></div>
                 <p v-if="s.loading && !s.initialized" class="empty">正在读取检索记录…</p>
-                <p v-else-if="!s.searches.length" class="empty">尚未执行检索。请先设计或粘贴检索式。</p>
+                <p v-else-if="!s.searches.length" class="empty">{{ s.historyScope === 'project' ? '项目暂无检索记录。' : '当前主题暂无检索记录，可切换至项目全部主题查看。' }}</p>
                 <article v-for="run in s.searches" :key="run.id" class="run">
                   <div class="run-line">
                     <div class="run-copy">
@@ -47,6 +56,7 @@
                     </div>
                   </div>
                   <div class="run-meta">
+                    <span v-if="s.historyScope === 'project'">{{ run.topic || '手动检索' }}</span>
                     <button class="run-query-toggle" :aria-expanded="!!expandedRunQueries[run.id]" :aria-controls="`run-query-${run.id}`" @click="expandedRunQueries[run.id] = !expandedRunQueries[run.id]">{{ expandedRunQueries[run.id] ? '▾' : '▸' }} 查看检索式</button>
                     <span>已保存 <b>{{ number(run.retrieved) }}</b> 条 · 命中 {{ number(run.total) }} 条</span><time class="hint" :datetime="run.created_at">{{ date(run.created_at) }}</time>
                     <small v-if="runDateRange(run).from || runDateRange(run).to" class="run-date-range">发表日期：{{ dateRangeLabel(runDateRange(run)) }}</small>
@@ -90,6 +100,7 @@ import { onMounted, onBeforeUnmount, provide, ref, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/features/account/store'
 import { useScreeningStore } from '@/features/screening/store'
+import { useProjectStore } from '@/features/projects/store'
 import { createPoller } from '@/shared/composables/usePolling'
 import { createSearchWorkspace } from '../useSearchWorkspace'
 import { createSearchAssistance } from '../useSearchAssistance'
@@ -105,7 +116,9 @@ import WorkflowStepIndicator from '@/shared/components/WorkflowStepIndicator.vue
 
 const props = defineProps({ projectId: { type: Number, required: true } })
 const auth = useAuthStore(), router = useRouter()
-const ws = createSearchWorkspace(props.projectId, auth.user?.id || 0), s = ws.state
+const project = useProjectStore()
+const projectHistory = auth.isAdmin && project.currentProject?.owner != null && Number(project.currentProject.owner) !== Number(auth.user?.id)
+const ws = createSearchWorkspace(props.projectId, auth.user?.id || 0, undefined, { projectHistory }), s = ws.state
 const ai = createSearchAssistance(props.projectId, auth.user?.id || 0)
 provide('researchAssistance', ai)
 const migrationDraft = ref(null)
@@ -170,6 +183,7 @@ onBeforeUnmount(() => { disposed = true; poller.cancel(); ws.dispose(); ai.dispo
 .run-feedback button { border:0; background:transparent; color:inherit; padding:0 3px; }
 @media(max-width:700px) { .run-line { grid-template-columns:minmax(0,1fr); }.run-actions { justify-content:flex-start; max-width:none; } }
 .research-shell { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.actions .history-scope { width: auto; }
 .research-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container:research-main / inline-size; }
 .research-body { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
 .search-step-bar { flex-shrink: 0; padding: 10px 24px; background: #fff; border-bottom: 1px solid #f1f5f9; overflow-x: auto; }

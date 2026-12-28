@@ -1,10 +1,7 @@
 """Prompt construction and extraction-field instructions for AI screening."""
 
 import json
-from pathlib import Path
 from typing import Dict, List
-
-from django.conf import settings
 
 
 class ScreeningPromptBuilder:
@@ -15,7 +12,7 @@ class ScreeningPromptBuilder:
         return getattr(self._handler, name)
 
     def _get_prompt_template(self) -> str:
-            """读取 prompt 模板（自定义 > prompt1.txt > 内置默认），追加字段提取指令。"""
+            """读取项目模板或全局默认模板，再追加现有字段提取指令。"""
             try:
                 meta = self.project_obj.metadata or {}
                 if meta.get('use_custom_prompt') and meta.get('custom_prompt', '').strip():
@@ -28,17 +25,8 @@ class ScreeningPromptBuilder:
             except Exception as e:
                 self.logger.warning(f"[Prompt] 读取自定义 Prompt 失败: {e}")
 
-            prompt_path = Path(settings.BASE_DIR) / "core/resources/prompts/prompt1.txt"
-            if prompt_path.exists():
-                base_prompt = prompt_path.read_text(encoding="utf-8")
-            else:
-                self.logger.warning(f"[警告] prompt1.txt 不存在，使用内置默认")
-                base_prompt = (
-                    '你是文献筛选助手，请根据以下排除标准判断文献是否纳入，返回JSON格式：'
-                    '[{"exclusion_reason": "", "number_exclusion_reason": "", "include_or_not": "yes"}]\n'
-                    '<exclusion_criteria>\n{screening_criteria}\n</exclusion_criteria>\n'
-                    '<literature_record>\n{literature_record}\n</literature_record>'
-                )
+            from core.services.screening_prompts import default_prompt
+            base_prompt = default_prompt('screen')
             return self._append_extraction_block(base_prompt)
 
     def _append_extraction_block(self, base_prompt: str) -> str:

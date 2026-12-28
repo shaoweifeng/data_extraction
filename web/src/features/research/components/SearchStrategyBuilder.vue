@@ -904,7 +904,7 @@ watch(() => props.historyRefreshKey, async () => {
   catch { /* Existing versions remain available when refreshing acquisition counts fails. */ }
 })
 
-onMounted(async () => {
+async function initializeStrategy() {
   await run(async () => {
     const response = await getResearch('strategies/', { project_id: props.projectId, view: 'topics' })
     if (disposed) return
@@ -913,7 +913,8 @@ onMounted(async () => {
     filters.value = response.filters
     if (response.pubmed_fields?.length) pubmedFields.value = response.pubmed_fields
     const localDraft = readSession(draftKey(), null)
-    if (Array.isArray(localDraft?.groups)) {
+    const hasLocalContent = localDraft?.topic?.trim() || localDraft?.groups?.length || localDraft?.expression?.trim()
+    if (Array.isArray(localDraft?.groups) && hasLocalContent) {
       restore({ snapshot: localDraft }, true)
       if (localDraft.topic_id && !currentVersions.value.length) {
         const page = await getResearch('strategies/', { project_id: props.projectId, topic_id: localDraft.topic_id })
@@ -924,7 +925,8 @@ onMounted(async () => {
     }
   })
   if (!disposed) loading.value = false
-})
+}
+onMounted(initializeStrategy)
 </script>
 <style scoped>
 .design-tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; min-width: 0; }

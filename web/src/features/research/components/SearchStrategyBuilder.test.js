@@ -6,6 +6,20 @@ import { getResearch, postResearch } from '../api'
 vi.mock('../api',()=>({getResearch:vi.fn(),postResearch:vi.fn()}))
 afterEach(()=>vi.unstubAllGlobals())
 describe('search entry points',()=>{
+ it('loads the server topic over an empty cached draft while preserving a real local draft', async()=>{
+  const server = {id: 10, snapshot: {topic_id:'owner-topic',topic:'Owner topic',groups:[],operator:'AND',study_types:[],query:'asthma'}}
+  for (const [localTopic, expectedTopic] of [['', 'Owner topic'], ['Unsaved topic', 'Unsaved topic']]) {
+   vi.stubGlobal('sessionStorage', {getItem:()=>JSON.stringify({topic:localTopic,topic_id:'local',groups:[],operator:'AND',study_types:[]}),setItem:vi.fn()})
+   vi.mocked(getResearch).mockResolvedValue({versions:[server],filters:[],next_before:null})
+   let b
+   const component={...Builder,setup(props,context){b=Builder.setup(props,context);return b}}
+   await renderToString(createSSRApp(component,{projectId:1,userId:99}))
+   await b.initializeStrategy()
+   expect(b.draft.value.topic).toBe(expectedTopic)
+   expect(b.draft.value.topic_id).toBe(localTopic ? 'local' : 'owner-topic')
+   expect(b.versions.value[0].id).toBe(10)
+  }
+ })
  it('pages older topics and versions independently without duplicating a head', async()=>{
   let b
   const component = {...Builder, setup(props, context) {

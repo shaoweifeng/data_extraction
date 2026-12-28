@@ -11,7 +11,7 @@ from .models import (
     RoleTemplatePermission, Project, ProjectStage, StageStep,
     DataFile, DataFileVersion, Task, ManualReview, QAEvaluationRun,
     QAFulltextAsset, QAModelSignalResult, QAReviewContext, ServiceContactSetting,
-    SystemOperationState,
+    SystemOperationState, ScreeningPromptSetting,
 )
 from .models_billing import (
     CreditAccount, CreditTransaction, TokenUsageLog, RechargeCode,
@@ -21,6 +21,49 @@ from .models_billing import (
     AddonProduct, AddonProductVersion, UserConcurrencyGrant, UserStorageGrant,
 )
 from core.rescreening import admin as _rescreening_admin  # noqa: F401
+
+
+class ScreeningPromptSettingForm(forms.ModelForm):
+    class Meta:
+        model = ScreeningPromptSetting
+        fields = '__all__'
+        widgets = {'template': forms.Textarea(attrs={'rows': 30, 'cols': 110})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and not self.instance.template:
+            from core.services.screening_prompts import builtin_prompt
+            self.initial['template'] = builtin_prompt(self.instance.stage)
+
+
+@admin.register(ScreeningPromptSetting)
+class ScreeningPromptSettingAdmin(admin.ModelAdmin):
+    form = ScreeningPromptSettingForm
+    list_display = ['stage', 'enabled', 'updated_by', 'updated_at']
+    readonly_fields = ['stage', 'updated_by', 'updated_at']
+    fields = ['stage', 'enabled', 'template', 'updated_by', 'updated_at']
+    actions = None
+
+    def has_module_permission(self, request):
+        from core.services.access_policy import ProjectAccessPolicy
+        return request.user.is_active and request.user.is_staff and ProjectAccessPolicy.is_platform_admin(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.updated_by = request.user
+        obj.full_clean()
+        super().save_model(request, obj, form, change)
 
 
 class BillingAuditAdmin(admin.ModelAdmin):

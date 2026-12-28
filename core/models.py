@@ -1311,6 +1311,45 @@ class QAChartSettings(models.Model):
         return f"{self.project.name} | {self.quality_method}"
 
 
+class ScreeningPromptSetting(models.Model):
+    class Stage(models.TextChoices):
+        SCREEN = 'screen', '初筛'
+        RESCREEN = 'rescreen', '复筛'
+
+    stage = models.CharField('筛选阶段', max_length=16, choices=Stage.choices, primary_key=True)
+    enabled = models.BooleanField('启用全局提示词', default=False,
+        help_text='关闭后恢复系统内置提示词。初筛项目自定义模板仍优先，复筛项目补充提示仍会追加。')
+    template = models.TextField('全局提示词', blank=True)
+    updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+', verbose_name='最后修改人')
+    updated_at = models.DateTimeField('最后修改时间', auto_now=True)
+
+    class Meta:
+        db_table = 'plat_screening_prompt_setting'
+        verbose_name = '初筛与复筛提示词'
+        verbose_name_plural = '初筛与复筛提示词'
+
+    def __str__(self):
+        return self.get_stage_display()
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        super().clean()
+        if not self.enabled:
+            return
+        if not self.template.strip():
+            raise ValidationError({'template': '启用时必须填写提示词。'})
+        required = (
+            ('{screening_criteria}', '{literature_record}')
+            if self.stage == self.Stage.SCREEN
+            else ('criteria', 'evidence', 'decision', 'criteria_results', 'criterion_id', 'judgment', 'evidence_ids',
+                  'included', 'excluded', 'pending', 'satisfied', 'violated', 'unclear')
+        )
+        missing = [value for value in required if value not in self.template]
+        if missing:
+            raise ValidationError({'template': '缺少必要占位符或输出协议字段：' + '、'.join(missing)})
+
+
 # core 是一个 Django app；数据库化初筛模型按领域放在 core.screening 中，
 # 在此导入以便 Django 的模型发现与迁移自动检测仍归属 core app。
 from core.screening import models as _screening_models  # noqa: E402,F401

@@ -10,16 +10,10 @@ Prompt 业务服务层
 调用方（project_views.py）只需调用这三个函数，不再直接操作 metadata 或文件路径。
 """
 
-from pathlib import Path
 from typing import Dict
-
-from django.conf import settings
 
 from core.models import ActivityLog, Project
 
-
-# 默认 Prompt 文件路径（相对 BASE_DIR）
-_DEFAULT_PROMPT_REL = "core/resources/prompts/prompt1.txt"
 
 # Prompt 必须包含的占位符
 _REQUIRED_PLACEHOLDERS = ('{screening_criteria}', '{literature_record}')
@@ -40,8 +34,8 @@ def get_prompt(project: Project) -> Dict:
     custom_prompt = meta.get('custom_prompt', '')
     use_custom = meta.get('use_custom_prompt', False)
 
-    prompt_path = Path(settings.BASE_DIR) / _DEFAULT_PROMPT_REL
-    default_prompt = prompt_path.read_text(encoding='utf-8') if prompt_path.exists() else ''
+    from core.services.screening_prompts import default_prompt as resolve_default_prompt
+    default_prompt = resolve_default_prompt('screen')
 
     return {
         'custom_prompt': custom_prompt,

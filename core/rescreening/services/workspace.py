@@ -7,11 +7,12 @@ from core.models import ActivityLog, Project
 from core.rescreening.errors import RescreenError
 from core.rescreening.models import (RescreenCorpus, RescreenSettings, RescreenCriteriaRevision,
     RescreenReference, RescreenReferenceNote, RescreenRunItem, RescreenModelResult, RescreenReview, RescreenReviewEvent)
-from core.rescreening.services.ai_protocol import PROMPT, normalize_criteria, limits_snapshot
+from core.rescreening.services.ai_protocol import normalize_criteria, limits_snapshot
 from core.rescreening.services.ai_runs import _permission, ACTIVE_RUN_STATUSES
 from core.rescreening.services.imports import _require_idle
 from core.services.access_policy import ProjectAccessPolicy
 from core.services.ai_models_config import get_model_config
+from core.services.screening_prompts import default_prompt
 
 
 def configuration(project, user=None):
@@ -22,13 +23,13 @@ def configuration(project, user=None):
             'criteria': criteria.criteria if criteria else [], 'model_ids': config.model_ids if config else []}
     if user and ProjectAccessPolicy.can_configure_screening_prompt(user):
         data['custom_prompt'] = config.custom_prompt if config else ''
-        data['protocol_prompt'] = PROMPT
+        data['protocol_prompt'] = default_prompt('rescreen')
     return data
 
 
 def prompt_configuration(project):
     config = RescreenSettings.objects.filter(corpus__project=project).first()
-    return ((config.custom_prompt + '\n\n' if config and config.custom_prompt else '') + PROMPT,
+    return ((config.custom_prompt + '\n\n' if config and config.custom_prompt else '') + default_prompt('rescreen'),
             config.version if config else 0)
 
 

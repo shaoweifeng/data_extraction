@@ -13,6 +13,40 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function api() { return { getResearch:vi.fn(async path => path === 'searches/' ? page() : detail(run(Number(path.split('/')[1])))), postResearch:vi.fn(), downloadResearch:vi.fn() } }
 
 describe('search workspace state and lifecycle', () => {
+  it('shows project history for an administrator without a topic session and keeps topic switching scoped', async () => {
+    const a = api()
+    a.getResearch.mockResolvedValue(page([run(11, 'completed', { topic: 'Owner topic', topic_id: 'owner-topic' })]))
+    const ws = createSearchWorkspace(1, 99, a, { projectHistory: true })
+    await ws.initialize()
+    expect(ws.state.step).toBe(1)
+    expect(ws.state.searches[0].id).toBe(11)
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/', { project_id: 1, page: 1, page_size: 10 })
+    await ws.setTopic({ topic: 'Owner topic', topic_id: 'owner-topic' })
+    expect(ws.state.historyScope).toBe('project')
+    expect(ws.state.step).toBe(1)
+    await ws.setHistoryScope('topic')
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/', expect.objectContaining({ topic_id: 'owner-topic' }))
+    await nextTick()
+    ws.dispose()
+    const restored = createSearchWorkspace(1, 99, a, { projectHistory: true })
+    expect(restored.state.historyScope).toBe('topic')
+    restored.dispose()
+  })
+
+  it('does not filter a fresh session by an empty topic or reuse another accounts selection', async () => {
+    const a = api()
+    const owner = createSearchWorkspace(1, 8, a)
+    await owner.setTopic({ topic: 'Owner draft', topic_id: 'draft' })
+    await nextTick()
+    const admin = createSearchWorkspace(1, 99, a, { projectHistory: true })
+    await admin.initialize()
+    expect(admin.state.topic_id).toBe('')
+    expect(owner.state.topic_id).toBe('draft')
+    expect(a.getResearch).toHaveBeenLastCalledWith('searches/', { project_id: 1, page: 1, page_size: 10 })
+    owner.dispose()
+    admin.dispose()
+  })
+
   it('submits and restores publication dates with a historical preview',async()=>{
     const a=api(),ws=createSearchWorkspace(1,8,a)
     ws.state.form={source:'pubmed',query:'asthma',limit:50,date_range:{from:'2020-01-01'}}

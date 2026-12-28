@@ -4,11 +4,31 @@ import { createPinia } from 'pinia'
 import { renderToString } from '@vue/server-renderer'
 import ResearchWorkspace from './ResearchWorkspace.vue'
 import SearchAssistanceBar from './SearchAssistanceBar.vue'
+import { useAuthStore } from '@/features/account/store'
+import { useProjectStore } from '@/features/projects/store'
 const push = vi.hoisted(() => vi.fn())
 vi.mock('../api', () => ({ getResearch: vi.fn(), postResearch: vi.fn(), downloadResearch: vi.fn(), loadSearchModels: vi.fn(), loadSearchBalance: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 afterEach(() => vi.unstubAllGlobals())
 describe('standalone literature search workspace', () => {
+  it.each([
+    [{ id: 99, is_superuser: true }, 8, 'project', 1],
+    [{ id: 99, profile: { role: 'admin' } }, 8, 'project', 1],
+    [{ id: 8 }, 8, 'topic', 0],
+    [{ id: 99, is_superuser: true }, 99, 'topic', 0],
+  ])('initializes the record scope for user %j and project owner %s', async (user, owner, scope, step) => {
+    const pinia = createPinia()
+    useAuthStore(pinia).user = user
+    useProjectStore(pinia).currentProject = { id: 1, owner }
+    let bindings
+    const component = { ...ResearchWorkspace, setup(props, context) {
+      bindings = ResearchWorkspace.setup(props, context)
+      return bindings
+    } }
+    await renderToString(createSSRApp(component, { projectId: 1 }).use(pinia))
+    expect(bindings.s.historyScope).toBe(scope)
+    expect(bindings.s.step).toBe(step)
+  })
   it('offers only PubMed for new searches without extraction or meta-analysis UI', async () => {
     const html = await renderToString(createSSRApp(ResearchWorkspace, { projectId: 1 }).use(createPinia()))
     expect(html).toContain('PubMed')
