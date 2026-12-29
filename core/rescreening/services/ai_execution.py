@@ -32,7 +32,6 @@ def _stop(run, task, check_stop):
 def _evaluate_batch(result, run, task, check_stop, package, criteria, prompt):
     item = result.item
     limits = run.config_snapshot['limits']
-    input_tokens = protocol.call_budget(prompt, result.model_id, limits)
     live_config = get_model_config(result.model_id)
     if not live_config or not provider_is_configured(result.model_id):
         raise RescreenError('model_not_configured', '模型凭据不可用。', status=503)
@@ -48,7 +47,7 @@ def _evaluate_batch(result, run, task, check_stop, package, criteria, prompt):
     from core.services.concurrency_service import refresh_task_slots
     if not refresh_task_slots(task, stop_checker=lambda: _stop(run, task, check_stop)):
         return False
-    billing.before_call(task, run, billing.estimated_call(result.model_id, input_tokens, limits['output_tokens']))
+    billing.before_call(task, run, billing.estimate_request(result.model_id, prompt, len(criteria), limits))
     if _stop(run, task, check_stop):
         return False
     with transaction.atomic():

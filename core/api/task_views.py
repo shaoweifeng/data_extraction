@@ -45,6 +45,8 @@ class TaskViewSet(viewsets.ModelViewSet):
             raise drf_serializers.ValidationError(f"启动失败: {str(e)}")
 
     def perform_update(self, serializer):
+        if serializer.instance.task_type == 'ai_screen' or serializer.validated_data.get('task_type') == 'ai_screen':
+            raise drf_serializers.ValidationError('初筛任务的配置和计费快照不能直接修改，请使用筛选或续筛操作。')
         if serializer.instance.task_type in ('literature_search', 'search_ai') or serializer.validated_data.get('task_type') in ('literature_search', 'search_ai'):
             raise drf_serializers.ValidationError('检索任务与计费记录只能通过专用接口操作。')
         serializer.save()
@@ -52,6 +54,19 @@ class TaskViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.task_type in ('literature_search', 'search_ai'):
             raise drf_serializers.ValidationError('检索任务包含来源或计费审计记录，不能直接删除。')
+        if instance.task_type == 'ai_screen':
+            from django.db import transaction
+            from core.models_billing import CreditReservation
+            from core.screening.services.reservation_policy import finish_task_hold
+            with transaction.atomic():
+                locked = Task.objects.select_for_update().get(pk=instance.pk)
+                protected = CreditReservation.objects.filter(task=locked,
+                    user_charge_cap__isnull=False, status='reserved').exists()
+                if protected and locked.status in ('pending', 'queuing', 'running', 'stopping'):
+                    raise drf_serializers.ValidationError('初筛仍在执行，请先暂停并等待停止后再删除。')
+                finish_task_hold(locked, preserve_pause=False)
+                locked.delete()
+            return
         instance.delete()
 
     @action(detail=True, methods=['post'])

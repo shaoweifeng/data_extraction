@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from django.core.files import File
+from django.db import transaction
 from django.db.models import Count, Q
 
 from core.models import ActivityLog, DataFile, StageStep
@@ -165,6 +166,7 @@ def get_ai_screen_stats(project) -> Dict:
     }
 
 
+@transaction.atomic
 def clear_ai_screen_outputs(project, user) -> Dict:
     """
     清除 AI 初筛输出产物，并写入操作日志。
@@ -181,6 +183,9 @@ def clear_ai_screen_outputs(project, user) -> Dict:
         return {'message': '未找到 ai_screen 步骤，无需清除', 'deleted_count': 0}
 
     from core.screening.models import ScreeningRun
+
+    from core.screening.services.reservation_policy import settle_project_holds
+    settle_project_holds(project)
 
     database_result_count = ScreeningRun.objects.filter(
         project=project,

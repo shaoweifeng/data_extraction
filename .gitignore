@@ -104,3 +104,6 @@ private_keys/
 /alipayPublicKey_RSA2.txt
 # Local live-test scripts, reports, isolated databases and downloaded PDFs.
 /test_reports/
+
+# Uploaded platform tutorial content (never source code).
+/platform_content/

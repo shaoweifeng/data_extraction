@@ -81,6 +81,10 @@ def _release_credit_reservation(task_obj, *, status='released', reason=''):
         # failure. Generic cleanup must never release an unsettled usage hold.
         return
     try:
+        if task_obj.task_type == 'ai_screen':
+            from core.screening.services.reservation_policy import finish_task_hold
+            if finish_task_hold(task_obj):
+                return
         if task_obj.task_type == 'rescreen_ai':
             from core.rescreening.services.ai_billing import settle_task
             settle_task(task_obj)

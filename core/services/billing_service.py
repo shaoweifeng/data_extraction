@@ -77,14 +77,12 @@ def tokens_to_credits(total_tokens: int) -> int:
     return max(1, total_tokens // ratio)
 
 
-def estimate_credits(ref_count: int, model_ids: list = None, *, feature: str = 'ai_screen') -> int:
+def estimate_credits(ref_count: int, model_ids: list = None, *, feature: str = 'ai_screen', workload=None) -> int:
     """
     预估筛选 N 篇文献所需的 credits。
 
-    所有模型吃的是相同的 prompt+abstract，token 量基本一致（~1200–1900 tokens/篇）。
-    以 settings.BILLING_ESTIMATE_CREDITS_PER_REF（默认 2，对应 2000 tokens）作为每篇上限估算。
-
-    model_ids 参数保留接口兼容，实际不影响单篇费率——多模型时等价于 per_ref × model_count。
+    新版按模型费率与输入工作量估算；未提供项目工作量时使用功能基准。
+    旧版计费仍沿用每篇固定积分，以兼容尚未启用模型费率的部署。
     """
     if (
         getattr(settings, 'MODEL_WEIGHTED_BILLING_ENABLED', False)
@@ -96,6 +94,7 @@ def estimate_credits(ref_count: int, model_ids: list = None, *, feature: str = '
             ref_count,
             list(model_ids),
             feature=feature,
+            workload=workload,
         )['reserve_credits']
     if feature == 'qa_eval':
         per_ref = getattr(settings, 'BILLING_ESTIMATE_QA_CREDITS_PER_REF_PER_MODEL', 27)

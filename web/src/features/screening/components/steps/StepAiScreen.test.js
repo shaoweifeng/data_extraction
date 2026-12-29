@@ -71,7 +71,7 @@ describe('completed AI screening rerun', () => {
     bindings.beginRerun()
     // Wait for the asynchronous balance and whole-corpus estimate.
     for (let i = 0; i < 10; i++) await Promise.resolve()
-    expect(api.estimate).toHaveBeenCalledWith(3, 'old')
+    expect(api.estimate).toHaveBeenCalledWith(3, 'old', { enable_thinking: false })
     s.selectedAiModels = ['new']
     s.enableThinking = false
     await bindings.startScreening()
@@ -84,4 +84,16 @@ describe('completed AI screening rerun', () => {
       config: expect.objectContaining({ ai_models: ['new'], enable_thinking: false }),
     }))
   })
+  it('uses distinct expected and reserved values from the quote response', async () => {
+    const { bindings } = await mountCompletedRun()
+    api.estimate.mockResolvedValue({ data: { expected_credits: 18, reserve_credits: 20,
+      estimated_credits: 20, sufficient: true, reservation_enabled: true,
+      overage_policy: 'platform_covers_above_hold' } })
+    bindings.beginRerun()
+    await bindings.loadBilling()
+    expect(bindings.billing.value.baseEstimated).toBe(18)
+    expect(bindings.billing.value.estimated).toBe(20)
+    expect(bindings.billing.value.overagePolicy).toBe('platform_covers_above_hold')
+  })
+
 })

@@ -37,6 +37,19 @@ def estimated_call(model_id, input_tokens, output_tokens):
             'charge_bearer': 'user'}
 
 
+def estimate_request(model_id, prompt, criteria_count, limits):
+    """Price probable usage while retaining the separate context safety check."""
+    from core.fulltext.chunks import estimate_tokens
+    from core.rescreening.services.ai_protocol import call_budget
+    call_budget(prompt, model_id, limits)
+    config = get_model_config(model_id)
+    output = 160 + 100 * criteria_count
+    if config.get('is_reasoning'):
+        output += 1000
+    return estimated_call(model_id, estimate_tokens(prompt) + 32,
+                          min(limits['output_tokens'], output))
+
+
 def reserve(task, estimate):
     if is_unlimited_ai_user(task.created_by):
         return

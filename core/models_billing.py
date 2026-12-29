@@ -682,6 +682,9 @@ class CreditReservation(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending', db_index=True)
     estimated_credits = models.PositiveIntegerField(default=0)
     reserved_credits = models.PositiveIntegerField(default=0)
+    user_charge_cap = models.PositiveIntegerField(null=True, blank=True,
+        help_text='新初筛任务的用户扣费上限；空值保留旧任务及其他功能的结算规则。')
+    estimate_snapshot = models.JSONField(default=dict, blank=True)
     settled_credits = models.PositiveIntegerField(default=0)
     actual_credits = models.PositiveIntegerField(default=0)
     platform_covered_credits = models.PositiveIntegerField(default=0)

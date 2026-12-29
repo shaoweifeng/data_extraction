@@ -37,6 +37,9 @@ class AIScreenHandler(BaseStepHandler):
                 model_ids=model_ids,
                 config=self.config,
             )
+            self._freeze_run_inputs(run)
+            criteria = list(run.criteria_snapshot.get('criteria') or criteria)
+            model_ids = self._model_ids()
             remaining_count = max(0, run.total_count - run.processed_count)
             self.logger.info(
                 f'[数据] 文献集修订 r{run.corpus_revision}，共 {run.total_count} 篇，'
@@ -44,6 +47,8 @@ class AIScreenHandler(BaseStepHandler):
             )
             self.logger.info(f'[标准] 排除标准: {len(criteria)} 条')
             self._preflight_quota(remaining_count, model_ids)
+            from core.screening.services.reservation_policy import bind_run_hold
+            bind_run_hold(run, self.task_obj)
 
             concurrency = self._concurrency()
             self.logger._progress_sync_interval = concurrency
@@ -129,6 +134,28 @@ class AIScreenHandler(BaseStepHandler):
                 pause_screening_run(run.id)
             raise
 
+    def _freeze_run_inputs(self, run):
+        """A task must estimate and execute the same prompt, including on retry."""
+        from django.db import transaction
+        from core.screening.models import ScreeningRun
+        with transaction.atomic():
+            locked = ScreeningRun.objects.select_for_update().get(pk=run.pk)
+            snapshot = dict(locked.model_config_snapshot or {})
+            if 'prompt_template' not in snapshot:
+                snapshot['prompt_template'] = self._get_prompt_template()
+                snapshot['extraction_fields'] = self._get_extraction_fields()
+                snapshot['billing_pricing_version'] = self.config.get('billing_pricing_version')
+                locked.model_config_snapshot = snapshot
+                locked.save(update_fields=['model_config_snapshot', 'updated_at'])
+        self._screening_prompt_snapshot = snapshot['prompt_template']
+        self._screening_fields_snapshot = snapshot.get('extraction_fields') or []
+        self.config['ai_models'] = list(snapshot.get('model_ids') or self._model_ids())
+        self.config['enable_thinking'] = snapshot.get('enable_thinking') is True
+        if snapshot.get('billing_pricing_version'):
+            self.config['billing_pricing_version'] = snapshot['billing_pricing_version']
+            self.task_obj.config['billing_pricing_version'] = snapshot['billing_pricing_version']
+        self.config['criteria'] = list(run.criteria_snapshot.get('criteria') or [])
+
     def _model_ids(self) -> List[str]:
         model_ids = list(self.config.get('ai_models') or [])
         if not model_ids:
@@ -144,14 +171,20 @@ class AIScreenHandler(BaseStepHandler):
         if is_unlimited_ai_user(user):
             self.logger.info('[计费] 管理员账户，跳过余额预检')
             return
+        from core.services.billing_estimate_service import screening_workload
+        workload = screening_workload(self.project_obj,
+            thinking=self.config.get('enable_thinking') is True,
+            criteria=self.config.get('criteria'),
+            prompt_template=self._get_prompt_template(), fields=self._get_extraction_fields())
         estimated = AIQuotaService.preflight(
             user,
             reference_count,
             model_ids,
             feature='ai_screen',
             task=self.task_obj,
+            workload=workload,
         )
-        self.logger.info(f'[计费] 余额预检通过，预估消耗 {estimated} credits')
+        self.logger.info(f'[计费] 整任务余额预检通过，预占 {estimated} 积分；按实结算')
 
     def _concurrency(self) -> int:
         from core.services.concurrency_service import get_user_concurrency

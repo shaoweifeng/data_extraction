@@ -76,7 +76,7 @@
             </p>
             <strong>{{
               validEstimate
-                ? `${validEstimate.reserve_credits.toLocaleString()} 积分预占`
+                ? `预计 ${(validEstimate.base_credits ?? validEstimate.reserve_credits).toLocaleString()} 积分，预占 ${validEstimate.reserve_credits.toLocaleString()} 积分`
                 : '选择文献和模型后自动预估'
             }}</strong><small>实际消费按返回用量结算，未用积分自动释放。</small><small v-if="balance">{{
               balance.is_unlimited

@@ -13,6 +13,9 @@ class ScreeningPromptBuilder:
 
     def _get_prompt_template(self) -> str:
             """读取项目模板或全局默认模板，再追加现有字段提取指令。"""
+            frozen = getattr(self._handler, '_screening_prompt_snapshot', None)
+            if isinstance(frozen, str) and frozen:
+                return frozen
             try:
                 meta = self.project_obj.metadata or {}
                 if meta.get('use_custom_prompt') and meta.get('custom_prompt', '').strip():
@@ -75,6 +78,9 @@ class ScreeningPromptBuilder:
             return base_prompt + block
 
     def _get_extraction_fields(self) -> List[Dict]:
+            frozen = getattr(self._handler, '_screening_fields_snapshot', None)
+            if isinstance(frozen, list):
+                return frozen
             try:
                 fe_step = self.executor.get_previous_step("field_extraction")
                 if fe_step and fe_step.metadata:

@@ -150,4 +150,6 @@ def delete_project(instance: Project, user) -> None:
         if (LiteratureSearch.objects.filter(project=instance, status__in=('pending', 'running')).exists()
                 or ResearchAICall.objects.filter(project=instance, status__in=('pending', 'running', 'settling')).exists()):
             raise PermissionError('项目仍有检索任务或待结算的 AI 操作，请停止并等待结算完成后再删除。')
+        from core.screening.services.reservation_policy import settle_project_holds
+        settle_project_holds(instance)
         instance.delete()

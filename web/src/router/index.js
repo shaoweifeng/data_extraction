@@ -3,6 +3,12 @@ import { useAuthStore } from '@/features/account/store'
 
 const routes = [
   {
+    path: '/tutorials',
+    name: 'Tutorials',
+    component: () => import('@/features/tutorials/TutorialsView.vue'),
+    meta: { requiresAuth: false },
+  },
+  {
     path: '/',
     name: 'Landing',
     component: () => import('@/features/landing/views/LandingView.vue'),

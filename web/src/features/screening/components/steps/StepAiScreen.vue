@@ -324,23 +324,13 @@
         <div v-if="s.latestAiScreenTask?.result?.token_stats?.credits_consumed != null" class="ai-token-summary">
           <i class="fas fa-coins mr-1 text-amber-500"></i>
           本次实际消耗 <b>{{ s.latestAiScreenTask.result.token_stats.credits_consumed }}</b> 积分
+          <span v-if="s.latestAiScreenTask.result.token_stats.platform_covered_credits > 0" class="ai-covered-note">另有 {{ s.latestAiScreenTask.result.token_stats.platform_covered_credits }} 积分由平台承担，未向你扣取</span>
         </div>
       </div>
 
       <!-- 操作区 -->
       <div class="ai-action-area">
-        <div v-if="showConfiguration" class="billing-bar" :class="billing.sufficient === false ? 'billing-bar-danger' : 'billing-bar-ok'">
-          <span class="billing-item">
-            <i class="fas fa-coins mr-1"></i>余额：<b>{{ billing.balance ?? '...' }}</b> credits
-          </span>
-          <span v-if="estimateRefCount > 0" class="billing-item">
-            预计：<b>{{ billing.baseEstimated ?? '...' }}～{{ billing.estimated ?? '...' }}</b> credits
-            （{{ estimateRefCount }} 篇，{{ selectedModels.length }} 个模型）
-          </span>
-          <span v-if="billing.sufficient === false" class="billing-warn">
-            <i class="fas fa-exclamation-triangle mr-0.5"></i>余额不足
-          </span>
-        </div>
+        <ScreeningBillingSummary v-if="showConfiguration" :billing="billing" :ref-count="estimateRefCount" :model-count="selectedModels.length" />
 
         <p v-if="showConfiguration && billingError" class="text-xs text-red-500">{{ billingError }} <button type="button" class="underline" @click="loadBilling">重新预估</button></p>
         <template v-if="(!s.latestAiScreenTask || ['completed','failed'].includes(s.latestAiScreenTask.status)) && showConfiguration">
@@ -392,8 +382,9 @@
 </template>
 
 <script setup>
+import ScreeningBillingSummary from '../ScreeningBillingSummary.vue'
 import AiModelPicker from '@/shared/components/AiModelPicker.vue'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useScreeningStore } from '@/features/screening/store'
 import { useProjectStore } from '@/features/projects/store'
 import { useTaskStore } from '@/features/workflow/store'
@@ -668,15 +659,18 @@ async function loadBilling() {
     const balRes = await controller.loadBalance()
     if (generation !== billingGeneration || !isCurrentProject(projectId)) return
     if (balRes.data.is_unlimited) {
-      billing.value = { balance: '∞', baseEstimated: null, estimated: null, sufficient: true }
+      billing.value = { balance: '∞', baseEstimated: null, estimated: null, sufficient: true, isUnlimited: true }
       return
     }
-    const estimate = count > 0 && modelIds ? (await controller.estimate(count, modelIds)).data : null
+    const estimate = count > 0 && modelIds ? (await controller.estimate(count, modelIds, { enable_thinking: s.enableThinking })).data : null
     if (generation !== billingGeneration || !isCurrentProject(projectId)) return
     billing.value = {
       balance: balRes.data.balance,
-      estimated: estimate?.estimated_credits ?? null,
-      baseEstimated: estimate?.estimate_detail?.base_credits ?? estimate?.estimated_credits ?? null,
+      estimated: estimate?.reserve_credits ?? estimate?.estimated_credits ?? null,
+      baseEstimated: estimate?.expected_credits ?? estimate?.estimate_detail?.expected_credits ?? estimate?.estimate_detail?.base_credits ?? estimate?.estimated_credits ?? null,
+      overagePolicy: estimate?.overage_policy ?? estimate?.estimate_detail?.overage_policy ?? null,
+      reservationEnabled: estimate?.reservation_enabled,
+      isUnlimited: false,
       sufficient: estimate?.sufficient ?? true,
     }
   } catch (e) {
@@ -689,6 +683,7 @@ async function loadBilling() {
     if (generation === billingGeneration) billingLoading.value = false
   }
 }
+watch(() => s.enableThinking, loadBilling)
 
 async function loadModelMultipliers() {
   const ids = flatModels.value.filter(m => m.configured).map(m => m.id)
@@ -1418,16 +1413,7 @@ onUnmounted(() => {
 }
 .ai-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* 余额栏 */
-.billing-bar {
-  display: flex; align-items: center; flex-wrap: wrap;
-  gap: 8px; padding: 6px 10px; border-radius: 8px;
-  font-size: 0.78rem; border: 1px solid #e2e8f0;
-}
-.billing-bar-ok { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
-.billing-bar-danger { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
-.billing-item { white-space: nowrap; }
-.billing-warn { font-weight: 600; margin-left: auto; }
+.ai-covered-note { color: #8592a8; font-size: 12px; overflow-wrap: anywhere; }
 
 /* ── Prompt 设置区 ── */
 .ai-prompt-section {

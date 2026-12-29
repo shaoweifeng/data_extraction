@@ -2,12 +2,13 @@ import http from '@/shared/api/http'
 
 export const fetchBalance = () => http.get('/billing/balance/')
 
-export const estimateUsage = (refCount, modelIds, feature = 'ai_screen') =>
+export const estimateUsage = (refCount, modelIds, feature = 'ai_screen', options = {}) =>
   http.get('/billing/estimate/', {
     params: {
       ref_count: refCount,
       model_ids: Array.isArray(modelIds) ? modelIds.join(',') : modelIds,
       feature,
+      ...options,
     },
   })
 

@@ -49,6 +49,7 @@ router.register(r'activity-logs', api.ActivityLogViewSet, basename='activity-log
 router.register(r'screening-imports', api.ScreeningImportViewSet, basename='screening-import')
 
 urlpatterns = [
+    path('tutorials/', include('core.tutorials.urls')),
     path('payments/', include('core.payments.urls')),
     path('research/', include('core.research.urls')),
     path('fulltext/', include('core.fulltext.urls')),

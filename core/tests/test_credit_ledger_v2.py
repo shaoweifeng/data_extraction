@@ -393,3 +393,28 @@ class CreditLedgerConcurrencyTests(TransactionTestCase):
         self.assertEqual(account.balance, 3)
         self.assertEqual(batch.remaining_amount, 3)
         self.assertEqual(batch.reserved_amount, 7)
+
+    def test_concurrent_fixed_cap_settlement_cannot_charge_twice(self):
+        user = User.objects.create_user('fixed-cap-race', password='pw')
+        grant_batch_credits(user, 500, batch_type='WELCOME', batch_key='race:cap-grant')
+        hold = reserve_credits(user, 100, task=None, idempotency_key='race:cap-hold',
+                               pricing_version='test-v2', user_charge_cap=100)
+        barrier = Barrier(2)
+
+        def settle(_):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=5)
+                return settle_reservation(CreditReservation.objects.get(pk=hold.pk), 180).pk
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ids = list(pool.map(settle, range(2)))
+        account = CreditAccount.objects.get(user=user)
+        hold.refresh_from_db()
+        self.assertEqual(ids[0], ids[1])
+        self.assertEqual(account.balance, 400)
+        self.assertEqual(account.total_consumed, 100)
+        self.assertEqual(hold.platform_covered_credits, 80)
+        self.assertEqual(account_reconciliation(account)['difference'], 0)

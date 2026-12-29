@@ -339,11 +339,15 @@ def reserve_credits(
     idempotency_key: str,
     pricing_version: str,
     expires_at=None,
+    user_charge_cap=None,
+    estimate_snapshot=None,
 ):
     from core.models_billing import CreditReservation, CreditReservationAllocation
 
     if amount <= 0:
         raise CreditLedgerError('预占积分必须为正整数')
+    if user_charge_cap is not None and (int(user_charge_cap) != amount):
+        raise CreditLedgerError('固定扣费上限必须等于首次整任务预占额度')
     account = _lock_account(user)
     existing = CreditReservation.objects.select_for_update().filter(
         idempotency_key=idempotency_key,
@@ -357,7 +361,7 @@ def reserve_credits(
         # Worker/Celery retry may resume only the unfinished subset of the same
         # task.  Keep the original, larger reservation instead of reserving or
         # releasing funds again mid-task.
-        if amount > existing.estimated_credits:
+        if amount > existing.estimated_credits and existing.user_charge_cap is None:
             raise CreditLedgerError('重试任务的预估额度超过原预占')
         return existing
 
@@ -370,6 +374,8 @@ def reserve_credits(
         status='reserved',
         estimated_credits=amount,
         reserved_credits=amount,
+        user_charge_cap=user_charge_cap,
+        estimate_snapshot=estimate_snapshot or {},
         expires_at=expires_at or timezone.now() + timedelta(
             seconds=getattr(settings, 'BILLING_RESERVATION_TTL_SECONDS', 86400),
         ),
@@ -397,6 +403,8 @@ def extend_reservation(reservation, required_credits: int):
     ref = CreditReservation.objects.only('account_id').get(pk=reservation.pk)
     account = CreditAccount.objects.select_for_update().get(pk=ref.account_id)
     reservation = CreditReservation.objects.select_for_update().get(pk=reservation.pk)
+    if reservation.user_charge_cap is not None:
+        raise CreditLedgerError('固定上限任务不允许中途追加预占或提高扣费上限')
     if reservation.status != 'reserved':
         raise CreditLedgerError('只有活动预占可补充额度')
     amount = max(0, int(required_credits) - reservation.reserved_credits)
@@ -437,7 +445,10 @@ def settle_reservation(reservation, actual_credits: int, *, note: str = ''):
         reservation=reservation,
     ).select_related('batch').order_by('batch__expires_at', 'batch_id'))
 
-    remaining_actual = actual_credits
+    # New screening holds are an immutable user-authorized ceiling. Keep actual
+    # provider cost separately; an estimation miss must not drain other tasks.
+    charge_target = min(actual_credits, reservation.user_charge_cap) if reservation.user_charge_cap is not None else actual_credits
+    remaining_actual = charge_target
     consumed_by_batch = defaultdict(int)
     for allocation in allocation_rows:
         available_reserved = max(
@@ -461,7 +472,7 @@ def settle_reservation(reservation, actual_credits: int, *, note: str = ''):
     # Actual usage may exceed the estimate.  Consume currently available batches;
     # if those are exhausted, the platform bears the remainder instead of creating
     # a negative user balance after the provider has already charged the platform.
-    if remaining_actual:
+    if remaining_actual and reservation.user_charge_cap is None:
         _expire_due_locked(account)
         for batch in list(_active_batches(account)):
             consume = min(batch.remaining_amount, remaining_actual)
@@ -481,7 +492,7 @@ def settle_reservation(reservation, actual_credits: int, *, note: str = ''):
             if remaining_actual == 0:
                 break
 
-    charged = actual_credits - remaining_actual
+    charged = charge_target - remaining_actual
     now = timezone.now()
     for allocation in allocation_rows:
         allocation.refresh_from_db()
@@ -533,7 +544,7 @@ def settle_reservation(reservation, actual_credits: int, *, note: str = ''):
     reservation.status = 'settled'
     reservation.settled_credits = charged
     reservation.actual_credits = actual_credits
-    reservation.platform_covered_credits = remaining_actual
+    reservation.platform_covered_credits = actual_credits - charged
     reservation.settlement_transaction = txn
     reservation.save(update_fields=[
         'status', 'settled_credits', 'actual_credits', 'platform_covered_credits',

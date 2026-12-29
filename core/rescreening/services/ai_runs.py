@@ -80,16 +80,17 @@ def prepare(project, ids, criteria, models, *, limits=None, version=None, rates=
             raise RescreenError('asset_project_mismatch', '全文资产不属于该项目。', status=409)
         bibliography = bibliography_snapshot(ref)
         package = protocol.build_batches(asset, bibliography, criteria, models, limits, template=template)
-        for _, _, prompt in protocol.requests_for(package, bibliography, criteria, template=template):
+        for _, subset, prompt in protocol.requests_for(package, bibliography, criteria, template=template):
             for model in models:
-                calls.append(billing.estimated_call(model, protocol.call_budget(prompt, model, limits), limits['output_tokens']))
+                calls.append(billing.estimate_request(model, prompt, len(subset), limits))
         rows.append((ref, asset, bibliography, package))
     priced = billing.price_calls(calls, rates, version)
     return {'corpus': corpus, 'criteria': criteria, 'models': models, 'rows': rows,
             'rates': rates, 'pricing_version': version, 'limits': limits,
             'template': template, 'settings_version': settings_version,
             'estimate': {'feature': 'ai_rescreen', 'ref_count': len(rows), 'call_count': len(calls),
-                         'reserve_credits': max(1, priced['task_credits']), 'pricing_version': version}}
+                         'base_credits': priced['task_credits'],
+                         'reserve_credits': max(1, (priced['task_credits'] * 115 + 99) // 100), 'pricing_version': version}}
 
 
 def _dispatch(run_id, task_id):
@@ -197,13 +198,13 @@ def retry_run(*, run_id, user, acknowledge_unknown=False, maintenance=False):
             if result.calls.count() >= run.config_snapshot['limits']['max_calls']:
                 raise RescreenError('call_limit', '已达到单文献单模型调用上限，请检查后创建新运行。', status=409)
             completed = {tuple(call.criterion_ids) for call in result.calls.filter(status='completed')}
-            for package, _, prompt in protocol.requests_for(result.item.evidence_package, result.item.bibliography_snapshot,
+            for package, subset, prompt in protocol.requests_for(result.item.evidence_package, result.item.bibliography_snapshot,
                     run.criteria_revision.criteria, template=run.config_snapshot['prompt_template']):
                 if tuple(package['criterion_ids']) in completed:
                     continue
-                calls.append(billing.estimated_call(result.model_id, protocol.call_budget(prompt, result.model_id,
-                    run.config_snapshot['limits']), run.config_snapshot['limits']['output_tokens']))
-        estimate = billing.price_calls(calls, run.config_snapshot['rates'], run.pricing_version)['task_credits']
+                calls.append(billing.estimate_request(result.model_id, prompt, len(subset), run.config_snapshot['limits']))
+        base = billing.price_calls(calls, run.config_snapshot['rates'], run.pricing_version)['task_credits']
+        estimate = (base * 115 + 99) // 100
         # Known previous usage must already be settled before creating another hold.
         if run.task_id:
             billing.settle_task(run.task)

@@ -2,6 +2,7 @@
   <SystemStatusBanner />
   <router-view />
   <FeedbackWidget />
+  <TutorialOverlay />
   <div v-if="operations.isMaintenance && !auth.isAdmin" class="maintenance-overlay">
     <div class="maintenance-card">
       <i class="fas fa-screwdriver-wrench"></i>
@@ -18,6 +19,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/features/account/store'
 import { useOperationsStore } from '@/features/operations/store'
 import SystemStatusBanner from '@/shared/components/SystemStatusBanner.vue'
+import TutorialOverlay from '@/features/tutorials/TutorialOverlay.vue'
 import FeedbackWidget from '@/features/feedback/FeedbackWidget.vue'
 
 const auth = useAuthStore()

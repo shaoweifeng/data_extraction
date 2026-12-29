@@ -44,6 +44,10 @@
       <!-- 主页时显示新建项目按钮 -->
       <slot name="actions" />
 
+      <button class="header-ops header-tutorials" type="button" :title="route.name === 'Workspace' ? '当前功能教程' : '使用教程'" aria-label="使用教程" @click="openTutorials">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="m10 8 6 4-6 4V8Z" fill="currentColor"/></svg><span>教程</span>
+      </button>
+
       <button v-if="auth.isAdmin" @click="router.push('/operations')" class="header-ops" title="系统运维">
         <i class="fas fa-gauge-high"></i><span>运维</span>
       </button>
@@ -96,6 +100,10 @@ import * as billingApi from '@/features/billing/api'
 
 const router = useRouter()
 const route = useRoute()
+function openTutorials() {
+  const feature = route.name === 'Workspace' ? project.currentStage : route.name === 'Billing' ? 'BILLING' : ''
+  window.dispatchEvent(new CustomEvent('tutorials:open', { detail: { feature } }))
+}
 const auth = useAuthStore()
 const project = useProjectStore()
 
@@ -301,6 +309,7 @@ async function handleLogout() {
   color: #4f46e5; font-size: .78rem; font-weight: 600; cursor: pointer;
 }
 .header-ops:hover { background: #e0e7ff; }
+.header-username { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-feedback {
   display: flex; align-items: center; justify-content: center; gap: 5px;
   min-width: 32px; height: 32px; padding: 0 11px;
@@ -323,5 +332,12 @@ async function handleLogout() {
   .header-user { padding: 4px; }
   .header-logout, .header-ops { padding: 7px 8px; }
   .header-balance { padding-inline: 8px; }
+}
+@media (max-width: 480px) {
+  .header-right :deep(.btn-primary) { font-size: 0 !important; padding: 7px 8px !important; }
+  .header-right :deep(.btn-primary i) { font-size: 12px; margin: 0 !important; }
+}
+@media (max-width: 380px) {
+  .header-brand-text, .header-breadcrumb { display: none; }
 }
 </style>

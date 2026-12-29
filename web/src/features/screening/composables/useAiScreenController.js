@@ -18,7 +18,7 @@ export function createAiScreenController(projectId) {
       screeningApi.fetchReviewList({ project: targetProjectId, ...params }, config)
     ),
     loadBalance: billingApi.fetchBalance,
-    estimate: (refCount, modelIds) => billingApi.estimateUsage(refCount, modelIds),
+    estimate: (refCount, modelIds, options = {}) => billingApi.estimateUsage(refCount, modelIds, 'ai_screen', { project_id: projectId(), ...options }),
     loadModels: workflowApi.fetchAiModels,
     loadTask: workflowApi.fetchTask,
     createTask: payload => workflowApi.createTask(payload, { noTimeout: true }),

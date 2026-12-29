@@ -765,3 +765,10 @@ if min(LITERATURE_SEARCH_MAX_RECORDS, LITERATURE_SEARCH_GLOBAL_RUNNING,
 CELERY_BEAT_SCHEDULE['recover-literature-search-minute'] = {
     'task': 'core.research.tasks.maintain_searches', 'schedule': 60.0,
 }
+
+# Platform-owned tutorials; independent of project storage quota and cleanup.
+TUTORIAL_STORAGE_ROOT = os.path.abspath(os.path.expanduser(
+    os.environ.get('TUTORIAL_STORAGE_ROOT') or str(BASE_DIR / 'platform_content' / 'tutorials')))
+TUTORIAL_MAX_UPLOAD_MB = int(os.environ.get('TUTORIAL_MAX_UPLOAD_MB', '500'))
+# Enable only after installing deployment/nginx/tutorials.conf locally/on deployment.
+TUTORIAL_NGINX_ACCEL = os.environ.get('TUTORIAL_NGINX_ACCEL', 'false').lower() == 'true'

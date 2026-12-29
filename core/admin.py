@@ -1071,10 +1071,14 @@ class ModelUsageDetailAuditAdmin(BillingAuditAdmin):
 class CreditReservationAuditAdmin(BillingAuditAdmin):
     list_display = [
         'idempotency_key', 'account', 'task', 'status', 'pricing_version',
-        'estimated_credits', 'reserved_credits', 'actual_credits',
+        'expected_charge', 'estimated_credits', 'reserved_credits', 'user_charge_cap', 'actual_credits',
         'settled_credits', 'platform_covered_credits',
     ]
     list_filter = ['status', 'pricing_version']
+
+    @admin.display(description='预计消耗')
+    def expected_charge(self, obj):
+        return (obj.estimate_snapshot or {}).get('expected_credits')
 
 
 @admin.register(CreditReservationAllocation)
@@ -1090,3 +1094,5 @@ from core.screening import admin as _screening_admin  # noqa: E402,F401
 
 from core.payments import admin as _payment_admin  # noqa: E402,F401
 from core.research import admin as _research_admin  # noqa: E402,F401
+
+from core.tutorials import admin as _tutorial_admin  # noqa: E402,F401

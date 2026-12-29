@@ -111,6 +111,8 @@ def prepare_screening_run(
                 raise ScreeningRunError('invalid_resume_run', '原 AI 初筛运行不可恢复。')
             if run.corpus_revision != corpus.revision or run.dedup_run_id != getattr(dedup_run, 'id', None):
                 raise ScreeningRunError('corpus_revision_conflict', '文献集或去重结果已变化，不能继续旧任务。')
+            from core.screening.services.reservation_policy import claim_run_hold
+            claim_run_hold(run, locked_task)
             run.status = ScreeningRun.Status.RUNNING
             run.task = locked_task
             run.started_at = run.started_at or timezone.now()

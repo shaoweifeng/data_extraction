@@ -40,6 +40,145 @@ from core.services.project_service import initialize_project
     CREDIT_BATCH_LEDGER_ENABLED=False,
 )
 class ScreeningAIDatabaseTests(TestCase):
+    def test_estimate_samples_real_abstract_and_prompt_and_changes_with_input(self):
+        from core.services.billing_estimate_service import screening_workload
+        with patch('core.services.screening_prompts.default_prompt',
+                   return_value='{screening_criteria}\n{literature_record}'):
+            before = screening_workload(self.project)
+            ScreeningReference.objects.filter(corpus=self.corpus).update(abstract='word ' * 4000)
+            after = screening_workload(self.project)
+        self.assertGreater(after['input_tokens_per_call'], before['input_tokens_per_call'] + 3000)
+        self.assertEqual(str(after['reserve_factor']), '1.10')
+
+    def test_run_freezes_prompt_fields_models_and_thinking_for_retries(self):
+        from core.screening.executors.ai_screen_handler import AIScreenHandler
+        from core.screening.services.prompt_builder import ScreeningPromptBuilder
+        run = self._prepare()
+        handler = object.__new__(AIScreenHandler)
+        handler.task_obj = self.task
+        handler.config = dict(self.task.config)
+        with patch.object(handler, '_get_prompt_template', return_value='original prompt'), \
+                patch.object(handler, '_get_extraction_fields', return_value=[{'name': 'original field'}]):
+            handler._freeze_run_inputs(run)
+        run.refresh_from_db()
+        # A resumed worker reads frozen DB values, even if current settings changed.
+        handler.config['ai_models'] = ['different-model']
+        handler.config['enable_thinking'] = True
+        with patch.object(handler, '_get_prompt_template', return_value='changed prompt'), \
+                patch.object(handler, '_get_extraction_fields', return_value=[]):
+            handler._freeze_run_inputs(run)
+        self.assertEqual(handler._screening_prompt_snapshot, 'original prompt')
+        self.assertEqual(handler._screening_fields_snapshot, [{'name': 'original field'}])
+        self.assertEqual(handler.config['ai_models'], run.model_config_snapshot['model_ids'])
+        self.assertEqual(handler.config['enable_thinking'], run.model_config_snapshot['enable_thinking'])
+        self.assertEqual(ScreeningPromptBuilder(handler)._get_prompt_template(), 'original prompt')
+
+    @override_settings(MODEL_WEIGHTED_BILLING_ENABLED=True,
+                       BILLING_RESERVATION_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True)
+    def test_public_quote_matches_whole_task_hold_and_expected_charge_snapshot(self):
+        from core.ai import AIQuotaService
+        from core.models_billing import CreditReservation
+        from core.services.credit_ledger_service import grant_batch_credits
+        from core.services.billing_estimate_service import screening_workload
+        from core.tests.test_screening_estimate_v2 import rates, FIXTURE
+        self.references.extend(self._reference(i) for i in range(3, 38))
+        self.corpus.active_reference_count = 37
+        self.corpus.save(update_fields=['active_reference_count'])
+        task_config = {'ai_models': ['deepseek-v4-flash'],
+                       'billing_pricing_version': FIXTURE['pricing_version']}
+        self.task.config = task_config
+        self.task.save(update_fields=['config'])
+        grant_batch_credits(self.user, 5000, batch_type='WELCOME', batch_key='quote:grant')
+        self.client.force_login(self.user)
+        with override_settings(MODEL_WEIGHTED_BILLING_PRICING_VERSION=FIXTURE['pricing_version']), \
+                patch('core.services.billing_estimate_service._rate_snapshots', return_value=rates()):
+            response = self.client.get('/api/billing/estimate/', {'project_id': self.project.pk,
+                'ref_count': 37, 'model_ids': 'deepseek-v4-flash'})
+            self.assertEqual(response.status_code, 200, response.content)
+            quote = response.json()
+            held = AIQuotaService.preflight(self.user, 37, ['deepseek-v4-flash'],
+                task=self.task, workload=screening_workload(self.project))
+        hold = CreditReservation.objects.get(task=self.task)
+        self.assertEqual(quote['reserve_credits'], held)
+        self.assertEqual(quote['expected_credits'], hold.estimate_snapshot['expected_credits'])
+        self.assertEqual(quote['overage_policy'], 'platform_covers_above_hold')
+        self.assertEqual(hold.user_charge_cap, held)
+        self.assertGreater(held, quote['expected_credits'])
+        # The second attempt returns the same full-task hold, not another charge.
+        self.user.credit_account.refresh_from_db()
+        self.assertEqual(self.user.credit_account.balance, 5000 - held)
+
+    def _paused_capped_run(self):
+        from core.services.credit_ledger_service import grant_batch_credits, reserve_credits
+        from core.screening.services.reservation_policy import bind_run_hold, finish_task_hold
+        grant_batch_credits(self.user, 100, batch_type='WELCOME', batch_key='pause:funds')
+        run = self._prepare()
+        hold = reserve_credits(self.user, 10, task=self.task, idempotency_key='pause:hold',
+            pricing_version='legacy-test', user_charge_cap=10)
+        bind_run_hold(run, self.task)
+        persist_result_batch(next_result_batch(run, 1), [{'decision': 'included',
+            'token_usage': {'prompt': 1000, 'completion': 0, 'total': 1000}}])
+        pause_screening_run(run.pk)
+        self.task.refresh_from_db()
+        self.task.status = 'stopped'
+        self.task.save(update_fields=['status'])
+        self.assertTrue(finish_task_hold(self.task))
+        hold.refresh_from_db()
+        self.assertEqual(hold.status, 'reserved')
+        return run, hold
+
+    @override_settings(BILLING_RESERVATION_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True)
+    def test_pause_resume_keeps_one_whole_run_cap_without_requiring_more_balance(self):
+        from core.ai import AIQuotaService
+        from core.services.credit_ledger_service import reserve_credits, account_reconciliation
+        run, hold = self._paused_capped_run()
+        # Other spending can use only the already-unreserved balance.
+        reserve_credits(self.user, 90, task=None, idempotency_key='pause:other', pricing_version='legacy-test')
+        resumed = Task.objects.create(project=self.project, task_type='ai_screen', created_by=self.user,
+            status='running', config=dict(self.task.config))
+        run, created = prepare_screening_run(project=self.project, task=resumed,
+            criteria=['changed'], model_ids=['test-model'], config=resumed.config)
+        self.assertFalse(created)
+        held = AIQuotaService.preflight(self.user, 1, ['test-model'], task=resumed)
+        self.assertEqual(held, 10)
+        hold.refresh_from_db()
+        self.assertEqual(hold.task_id, resumed.pk)
+        self.assertEqual(hold.user_charge_cap, 10)
+        persist_result_batch(next_result_batch(run, 1), [{'decision': 'included',
+            'token_usage': {'prompt': 1000, 'completion': 0, 'total': 1000}}])
+        _, stats = complete_screening_run(run.pk, task=resumed, model_ids=['test-model'])
+        self.assertEqual(stats['credits_consumed'], 2)
+        self.user.credit_account.refresh_from_db()
+        self.assertEqual(self.user.credit_account.balance, 8)
+        self.assertEqual(account_reconciliation(self.user.credit_account)['difference'], 0)
+
+    @override_settings(BILLING_RESERVATION_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True)
+    def test_abandon_settles_partial_usage_before_removing_results(self):
+        from core.artifacts.services import clear_ai_screen_outputs
+        run, hold = self._paused_capped_run()
+        clear_ai_screen_outputs(self.project, self.user)
+        hold.refresh_from_db()
+        self.user.credit_account.refresh_from_db()
+        self.assertFalse(ScreeningRun.objects.filter(pk=run.pk).exists())
+        self.assertEqual(hold.status, 'settled')
+        self.assertEqual(hold.settled_credits, 1)
+        self.assertEqual(self.user.credit_account.balance, 99)
+
+    @override_settings(BILLING_RESERVATION_ENABLED=True, CREDIT_BATCH_LEDGER_ENABLED=True)
+    def test_direct_task_delete_settles_usage_and_frozen_task_config_cannot_be_patched(self):
+        run, hold = self._paused_capped_run()
+        self.client.force_login(self.user)
+        response = self.client.patch(f'/api/tasks/{self.task.pk}/',
+            data={'config': {'screening_run_id': 0}}, content_type='application/json')
+        self.assertEqual(response.status_code, 400)
+        response = self.client.delete(f'/api/tasks/{self.task.pk}/')
+        self.assertEqual(response.status_code, 204, response.content)
+        hold.refresh_from_db(); self.user.credit_account.refresh_from_db()
+        self.assertEqual(hold.status, 'settled')
+        self.assertEqual(hold.settled_credits, 1)
+        self.assertIsNone(hold.task_id)
+        self.assertEqual(self.user.credit_account.balance, 99)
+
     def setUp(self):
         self.user = get_user_model().objects.create_user('screening-ai-user', password='pw')
         self.project = Project.objects.create(name='AI database project', owner=self.user)

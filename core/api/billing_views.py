@@ -58,6 +58,20 @@ def balance(request):
     })
 
 
+def _screening_workload(request, feature):
+    if feature != 'ai_screen' or not request.query_params.get('project_id'):
+        return None
+    from core.services.access_policy import ProjectAccessPolicy
+    from core.services.billing_estimate_service import screening_workload
+    from rest_framework.exceptions import ValidationError
+    try:
+        project_id = int(request.query_params['project_id'])
+    except (ValueError, TypeError):
+        raise ValidationError({'project_id': '项目编号必须为整数。'})
+    project = ProjectAccessPolicy.require_project(request.user, project_id)
+    return screening_workload(project, thinking=request.query_params.get('enable_thinking') == 'true')
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def estimate(request):
@@ -108,6 +122,7 @@ def estimate(request):
                     ref_count,
                     model_ids,
                     feature=feature,
+                    workload=_screening_workload(request, feature),
                 )
             except BillingEstimateError as exc:
                 return Response(
@@ -119,6 +134,12 @@ def estimate(request):
             estimated = estimate_credits(ref_count, model_ids, feature=feature)
     else:
         estimated = estimate_credits(ref_count, feature=feature) * model_count
+    public_estimate = {
+        'expected_credits': (estimate_detail or {}).get('expected_credits', estimated),
+        'reserve_credits': estimated,
+        'reservation_enabled': bool(getattr(settings, 'BILLING_RESERVATION_ENABLED', False)),
+        'overage_policy': (estimate_detail or {}).get('overage_policy'),
+    }
     user = request.user
     is_unlimited = is_unlimited_ai_user(user)
 
@@ -126,6 +147,7 @@ def estimate(request):
         response = {
             "ref_count": ref_count,
             "estimated_credits": estimated,
+            **public_estimate,
             "balance": None,
             "sufficient": True,
             "is_unlimited": True,
@@ -138,6 +160,7 @@ def estimate(request):
     response = {
         "ref_count": ref_count,
         "estimated_credits": estimated,
+        **public_estimate,
         "balance": bal,
         "sufficient": bal >= estimated,
         "is_unlimited": False,

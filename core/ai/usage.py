@@ -1,5 +1,6 @@
 """Shared token accumulation, audit logging and credit settlement."""
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Optional
 
@@ -215,6 +216,13 @@ class AIUsageSettlementService:
             stats['credits_actual'] = reservation.actual_credits
             stats['credits_estimate'] = reservation.estimated_credits
             stats['platform_covered_credits'] = reservation.platform_covered_credits
+            stats['user_charge_cap'] = reservation.user_charge_cap
+            stats['credits_expected'] = (reservation.estimate_snapshot or {}).get('expected_credits')
+            if reservation.user_charge_cap is not None and reservation.platform_covered_credits:
+                logging.getLogger(__name__).warning(
+                    '初筛估算差额由平台承担: task=%s reserved=%s actual=%s covered=%s',
+                    context.task.pk, reservation.reserved_credits,
+                    reservation.actual_credits, reservation.platform_covered_credits)
         else:
             transaction_record = consume_credits(
                 context.user,

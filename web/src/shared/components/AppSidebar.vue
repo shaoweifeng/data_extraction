@@ -16,10 +16,10 @@
     <!-- 导航区 -->
     <nav class="sidebar-nav">
       <template v-if="project.currentProject">
-        <!-- 6大阶段 -->
+        <!-- 按用户角色展示研究阶段 -->
         <p class="sidebar-section-label">研究阶段</p>
         <a
-          v-for="stage in stages"
+          v-for="stage in visibleStages"
           :key="stage.key"
           :aria-label="stage.name"
           :title="stage.name"
@@ -54,12 +54,15 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/features/account/store'
 import { useProjectStore } from '@/features/projects/store'
 import { useTaskStore } from '@/features/workflow/store'
 
 const router = useRouter()
 const route = useRoute()
+const auth = useAuthStore()
 const project = useProjectStore()
 const taskStore = useTaskStore()
 
@@ -71,6 +74,12 @@ const stages = [
   { key: 'EXTRACT',  name: '数据提取',     icon: 'fas fa-file-export' },
   { key: 'META',     name: 'Meta 分析',    icon: 'fas fa-chart-line' },
 ]
+
+const visibleStages = computed(() => (
+  auth.isAdmin || auth.isResearcher
+    ? stages
+    : stages.filter((stage) => !['EXTRACT', 'META'].includes(stage.key))
+))
 
 function getStageStatus(key) {
   return project.stagesData.find((s) => s.stage_key === key)?.status || null
